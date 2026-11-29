@@ -22,7 +22,7 @@
 | `sparklesIcon` | Lucide `sparkles` | 空状态：开始对话 |
 | `gitCompareIcon` | Lucide `git-compare` | Git diff：两边相同 |
 | `gitBranchIcon` | Lucide `git-branch` | 右侧图标栏：Git |
-| `listChecksIcon` | Lucide `list-checks` | 右侧图标栏：Tasks |
+| `listChecksIcon` | Lucide `list-checks` | Tasks（图标栏按钮已隐藏，保留备用） |
 | `folderTreeIcon` | Lucide `folder-tree` | 右侧图标栏：Files；空 workspace |
 | `folderIcon` / `folderOpenIcon` | Lucide `folder`、`folder-open` | Files：折叠/展开文件夹 |
 | `fileIcon` | Lucide `file` | Files：未知类型的文件 |

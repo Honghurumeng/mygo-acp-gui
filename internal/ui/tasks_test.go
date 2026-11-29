@@ -15,6 +15,14 @@ import (
 	taskstore "github.com/reed/acp-gui/internal/tasks"
 )
 
+// openTasksPanel shows the Tasks tab directly: the rail has no Tasks button,
+// but the panel still opens when a task run starts.
+func openTasksPanel(t *testing.T, app *App, tt *mui.Tester) {
+	t.Helper()
+	app.toggleRightPanel(rightTabTasks)
+	tt.Frame()
+}
+
 func TestTaskPanelCreateEditReorderDeleteAndPersist(t *testing.T) {
 	workspace := t.TempDir()
 	dataDir := t.TempDir()
@@ -25,10 +33,7 @@ func TestTaskPanelCreateEditReorderDeleteAndPersist(t *testing.T) {
 		app.Flush()
 	})
 
-	if err := tt.Click("Show Tasks panel"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openTasksPanel(t, app, tt)
 	if !app.GitPanelOpen || app.RightTab != rightTabTasks {
 		t.Fatalf("task tab did not open: open=%v tab=%q", app.GitPanelOpen, app.RightTab)
 	}
@@ -50,10 +55,7 @@ func TestTaskPanelCreateEditReorderDeleteAndPersist(t *testing.T) {
 	if !app.GitPanelOpen || app.RightTab != rightTabGit {
 		t.Fatalf("Git tab did not take over the right column: open=%v tab=%q", app.GitPanelOpen, app.RightTab)
 	}
-	if err := tt.Click("Show Tasks panel"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openTasksPanel(t, app, tt)
 	if !app.GitPanelOpen || app.RightTab != rightTabTasks {
 		t.Fatalf("Tasks tab did not return: open=%v tab=%q", app.GitPanelOpen, app.RightTab)
 	}
@@ -145,10 +147,7 @@ func TestTaskRunnerChecksContinuesAndCommits(t *testing.T) {
 		t.Fatalf("tasks = %+v", app.Tasks)
 	}
 
-	if err := tt.Click("Show Tasks panel"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openTasksPanel(t, app, tt)
 	if err := tt.Click("Run pending tasks"); err != nil {
 		t.Fatal(err)
 	}
@@ -371,10 +370,7 @@ func TestTaskFailureDiscardsWorkAndMarksFailure(t *testing.T) {
 	app.TaskEditText = "/refuse /writefile task-output.txt"
 	app.saveTaskEditor()
 
-	if err := tt.Click("Show Tasks panel"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openTasksPanel(t, app, tt)
 	if err := tt.Click("Run pending tasks"); err != nil {
 		t.Fatal(err)
 	}
@@ -635,10 +631,7 @@ func TestTaskPanelButtonsCreateEditReorderDelete(t *testing.T) {
 		app.Flush()
 	})
 
-	if err := tt.Click("Show Tasks panel"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	openTasksPanel(t, app, tt)
 	if err := tt.Click("New task"); err != nil {
 		t.Fatal(err)
 	}

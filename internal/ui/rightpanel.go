@@ -22,7 +22,8 @@ const (
 
 // rightRail draws the tab buttons to the right of the column. They replaced
 // the Git / Tasks text buttons that used to sit in the conversation header;
-// Files joined them as a third icon-only tab.
+// Files joined them as a second icon-only tab. Tasks has no rail button: the
+// panel still opens automatically when a task run starts.
 func (a *App) rightRail(c *mui.Context) {
 	t := c.Theme()
 	mui.Column(c).Width(rightRailWidth).FillHeight().Gap(2).Padding(8, 0).
@@ -30,7 +31,6 @@ func (a *App) rightRail(c *mui.Context) {
 		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
 		Role(mui.RoleTabList).Label(T("Right panel tabs")).Children(func() {
 		a.rightRailButton(c, gitBranchIcon, "Git", rightTabGit)
-		a.rightRailButton(c, listChecksIcon, T("Tasks"), rightTabTasks)
 		a.rightRailButton(c, folderTreeIcon, T("Files"), rightTabFiles)
 	})
 }

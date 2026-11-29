@@ -5,7 +5,7 @@
 ## 布局
 
 - 窗口右侧可折叠面板，宽度可拖动（左缘热区，默认 300 DIP、双击恢复，见 [layout.md](layout.md)），窗口最右缘还有一条 38 DIP 的窄图标栏（`rightRailWidth`），跟随当前会话的 workspace；没有会话时跟随草稿 workspace。
-- 图标栏常驻，背景由 `sunkenSurface` 从主题 Surface 派生（比面板深一阶，见 [themes.md](themes.md)），竖排三个无文字的图标按钮（Git `git-branch`、Tasks `list-checks`、Files `folder-tree`），是右侧列唯一的开关：点未显示的 tab 打开/切换，点当前 tab 关闭。当前 tab 的按钮为 Accent 底 + Accent 图标，另外两个为次要色；按钮 label / tooltip 为 `Show Git panel` / `Hide Git panel`（Tasks 同名规则）。面板内只显示当前面板名称。
+- 图标栏常驻，背景由 `sunkenSurface` 从主题 Surface 派生（比面板深一阶，见 [themes.md](themes.md)），竖排 Git / Files 两个无文字的图标按钮（`git-branch`、`folder-tree`），是右侧列的开关：点未显示的 tab 打开/切换，点当前 tab 关闭。Tasks 共用同一列和宽度，但不在图标栏出现，只在任务开始运行时自动打开。当前 tab 的按钮为 Accent 底 + Accent 图标，另一个为次要色；按钮 label / tooltip 为 `Show Git panel` / `Hide Git panel`（Files 同名规则）。面板内只显示当前面板名称。
 - 初始打开。面板不被持久化，重启后恢复默认打开。
 - 有仓库时从上到下：带边框的 commit message 输入框、Commit 按钮、错误/成功提示、暂存/更改列表、Git 图表和功能按钮；输入框和按钮之间不再放常驻状态条。
   commit message 输入框的正文与 Staged/Changes 行同为 10 DIP 基准，只受 Git 面板字号设置缩放。
