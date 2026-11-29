@@ -26,6 +26,7 @@ import (
 	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/logs"
 	"github.com/reed/acp-gui/internal/modelconfig"
+	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/session"
 	"github.com/reed/acp-gui/internal/settings"
 	taskstore "github.com/reed/acp-gui/internal/tasks"
@@ -80,6 +81,10 @@ type Options struct {
 	// uses updatecheck.Check against the npm registry; tests inject a fixed
 	// answer so discovery never reaches the network.
 	CheckUpdates func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
+	// OneOffRun executes a one-off pi prompt for a UI task such as a thinking
+	// summary. Nil uses oneshot.Run; tests inject a fake so no provider call
+	// happens.
+	OneOffRun func(context.Context, oneshot.Request) (string, error)
 }
 
 // MessageRole is how a chat row is drawn.
@@ -173,6 +178,13 @@ type Message struct {
 	// stays visible without the thinking block above it. It is draw state,
 	// rebuilt every frame from Chat.DetailsOpen.
 	hideThought bool
+	// Summary is the result of the thinking block's one-off Summarize action.
+	// SummaryBusy and SummaryErr cover the run and its failure. These three
+	// are UI state only: no archive, replay or settings path copies them, so
+	// a summary disappears when its chat is reopened.
+	Summary     string
+	SummaryBusy bool
+	SummaryErr  string
 }
 
 // Attachment is an image attached to a prompt.
@@ -401,6 +413,16 @@ type App struct {
 	// was sent yet. Comparing against it keeps UI updates from calling the
 	// platform when the count did not change.
 	dockBadgeCount int
+	// OneOff is the model one-off tasks use, such as summarizing a thinking
+	// block. It is persisted in settings.json; an empty value uses pi's
+	// default model.
+	OneOff settings.OneOff
+	// oneOffProvider filters the One-off tasks model list. It is draw state,
+	// like Chat.ModelProvider, and is not persisted.
+	oneOffProvider string
+	// oneOffRun executes a one-off pi call. Tests inject it; New defaults it
+	// to oneshot.Run.
+	oneOffRun func(context.Context, oneshot.Request) (string, error)
 
 	SavedLoading  bool
 	SavedError    string
@@ -607,6 +629,10 @@ func New(opts Options) *App {
 	if opts.CheckUpdates != nil {
 		a.checkUpdates = opts.CheckUpdates
 	}
+	a.oneOffRun = opts.OneOffRun
+	if a.oneOffRun == nil {
+		a.oneOffRun = oneshot.Run
+	}
 	a.readClipboardImage = opts.ReadClipboardImage
 	if a.readClipboardImage == nil {
 		a.readClipboardImage = mygo.Clipboard.ReadImage
@@ -688,6 +714,7 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.RightPanelWidth = normalizeRightPanelWidth(file.RightPanelWidth)
 	a.NotificationsEnabled = file.Notifications
 	a.DockBadgeEnabled = file.DockBadge
+	a.OneOff = file.OneOff.Normalize()
 	for _, workspace := range file.Workspaces {
 		a.ensureWorkspace(workspace)
 	}
@@ -1388,7 +1415,10 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 			a.subagentLabel(c, m)
 			if m.Thought != "" && !m.hideThought {
 				mui.Collapsible(c, T("Thinking"), &m.ShowThought, func() {
-					mutedText(c, m.Thought, a.chatFont(12)).Selectable()
+					mui.Column(c).Gap(6).Children(func() {
+						mutedText(c, m.Thought, a.chatFont(12)).Selectable()
+						a.thinkingSummary(c, m)
+					})
 				})
 			}
 			if m.Text == "" && !m.Done {

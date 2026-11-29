@@ -52,6 +52,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		ViewerWidth:         720,
 		Notifications:       true,
 		DockBadge:           true,
+		OneOff:              OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"},
 		CodexProvider: codexprovider.Config{
 			Enabled:            true,
 			Name:               "DeepSeek",
@@ -117,8 +118,27 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if got.ViewerWidth != want.ViewerWidth {
 		t.Errorf("viewerWidth = %v, want %v", got.ViewerWidth, want.ViewerWidth)
 	}
+	if got.OneOff != want.OneOff {
+		t.Errorf("oneOff = %+v, want %+v", got.OneOff, want.OneOff)
+	}
 	if !reflect.DeepEqual(got.CodexProvider, want.CodexProvider) {
 		t.Errorf("codexProvider = %+v, want %+v", got.CodexProvider, want.CodexProvider)
+	}
+}
+
+func TestOneOffNormalizesWhitespace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	if err := store.Save(File{Version: CurrentVersion, OneOff: OneOff{Model: "  command/deepseek-v4.1-flash  ", Thinking: "  high  "}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"}
+	if got.OneOff != want {
+		t.Fatalf("oneOff = %+v, want %+v", got.OneOff, want)
 	}
 }
 

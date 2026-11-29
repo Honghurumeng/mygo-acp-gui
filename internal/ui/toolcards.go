@@ -264,7 +264,10 @@ func (a *App) thinkToolCard(c *mui.Context, m *Message, status string, statusCol
 		})
 		parts.Panel(func() {
 			toolCardScroll(c, func() {
-				mutedText(c, m.Detail, a.chatFont(11)).Selectable()
+				mui.Column(c).Gap(6).Children(func() {
+					mutedText(c, m.Detail, a.chatFont(11)).Selectable()
+					a.thinkingSummary(c, m)
+				})
 			})
 		}).PaddingStart(16)
 	})

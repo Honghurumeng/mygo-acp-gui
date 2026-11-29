@@ -598,5 +598,16 @@
  "the selected agent": "所选 agent",
  "timed out": "超时",
  "unsaved changes": "未保存的更改",
- "↓ Latest": "↓ 最新"
+ "↓ Latest": "↓ 最新",
+ "Models come from pi's own list. Refresh after signing in to pi.": "模型列表来自 pi 自身。登录 pi 后请刷新。",
+ "One-off jobs run pi once without tools or a saved session. They are used for small jobs such as summarizing a thinking block.": "一次性任务会用 pi 无工具、无会话地执行一次，用于总结思考块这类小任务。",
+ "One-off jobs run pi once without tools or a saved session. They are used for small jobs such as summarizing a thinking block. Results are not saved.": "一次性任务会用 pi 无工具、无会话地执行一次，用于总结思考块这类小任务。结果不会保存。",
+ "One-off tasks": "一次性任务",
+ "pi is not available. Install pi, then reopen Settings.": "pi 不可用。请安装 pi，然后重新打开设置。",
+ "Summarize this thought": "总结这段思考",
+ "Summarize this thought with the one-off model": "用一次性任务的模型总结这段思考",
+ "Summarizing…": "正在总结…",
+ "Summary": "总结",
+ "Use pi's default": "使用 pi 默认模型",
+ "Using pi's default model": "正在使用 pi 默认模型"
 }

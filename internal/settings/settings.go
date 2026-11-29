@@ -73,6 +73,28 @@ type Paths struct {
 	Codex       string `json:"codex,omitempty"`
 }
 
+// OneOff is the model one-off tasks use. It is deliberately separate from the
+// per-agent draft selections: those describe an ACP conversation, while a
+// one-off job runs the pi CLI once with --model/--thinking. Empty values keep
+// pi's own default.
+type OneOff struct {
+	// Model is a pi model value, usually "provider/model".
+	Model string `json:"model,omitempty"`
+	// Thinking is a pi thinking level (off, minimal, low, medium, high, xhigh
+	// or max). pi clamps it to what the model supports.
+	Thinking string `json:"thinking,omitempty"`
+}
+
+// Normalize trims the two values. It does not check them against the model
+// catalog: a model can disappear from pi while the setting stays saved, and
+// the one-off run reports the error when it happens.
+func (o OneOff) Normalize() OneOff {
+	return OneOff{
+		Model:    strings.TrimSpace(o.Model),
+		Thinking: strings.TrimSpace(o.Thinking),
+	}
+}
+
 // Selection is the last model-panel choice for one agent: the current value
 // of every select config option (model, thinking, ...) plus the session mode.
 // A new draft starts from these values, and Connect skips any the agent no
@@ -134,6 +156,9 @@ type File struct {
 	// gives to Codex. It is applied to child processes only; ~/.codex is not
 	// read or written.
 	CodexProvider codexprovider.Config `json:"codexProvider,omitzero"`
+	// OneOff is the model one-off tasks use, such as summarizing a thinking
+	// block. An empty object uses pi's default model.
+	OneOff OneOff `json:"oneOff,omitzero"`
 }
 
 // Store reads and writes one settings file. A nil Store or an empty path is
@@ -199,6 +224,7 @@ func (s *Store) Save(file File) error {
 	file.Fonts = file.Fonts.withDefaults()
 	file.LastSelections = sanitizeSelections(file.LastSelections)
 	file.CodexProvider = file.CodexProvider.Normalize()
+	file.OneOff = file.OneOff.Normalize()
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("settings: encode: %w", err)
@@ -272,6 +298,7 @@ type rawFile struct {
 	LastSelections json.RawMessage `json:"lastSelections"`
 	// CodexProvider is a pointer so a missing object keeps the zero value.
 	CodexProvider *codexprovider.Config `json:"codexProvider"`
+	OneOff        *OneOff               `json:"oneOff"`
 }
 
 func decode(data []byte) (File, error) {
@@ -317,6 +344,9 @@ func decode(data []byte) (File, error) {
 		file.RightPanelWidth = raw.RightPanelWidth
 	}
 	file.LastSelections = decodeSelections(raw.LastSelections, &problems)
+	if raw.OneOff != nil {
+		file.OneOff = raw.OneOff.Normalize()
+	}
 	if raw.CodexProvider != nil {
 		provider := raw.CodexProvider.Normalize()
 		if err := provider.Validate(); err != nil {

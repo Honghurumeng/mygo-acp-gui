@@ -12,6 +12,7 @@ const (
 	settingsSectionAppearance    = "appearance"
 	settingsSectionFonts         = "fonts"
 	settingsSectionNotifications = "notifications"
+	settingsSectionOneOff        = "oneOff"
 )
 
 func (a *App) openSettings() {
@@ -41,6 +42,7 @@ func (a *App) settingsDialog(c *mui.Context) {
 						a.settingsCategory(c, settingsSectionAppearance, T("Appearance"))
 						a.settingsCategory(c, settingsSectionFonts, T("Fonts"))
 						a.settingsCategory(c, settingsSectionNotifications, T("Notifications"))
+						a.settingsCategory(c, settingsSectionOneOff, T("One-off tasks"))
 						a.settingsCategory(c, settingsSectionCodexProvider, T("Codex provider"))
 					})
 				mui.Column(c).Grow(1).FillHeight().Children(func() {
@@ -56,6 +58,8 @@ func (a *App) settingsDialog(c *mui.Context) {
 							a.fontSettings(c)
 						case settingsSectionNotifications:
 							a.notificationSettings(c)
+						case settingsSectionOneOff:
+							a.oneOffSettings(c)
 						case settingsSectionCodexProvider:
 							a.codexProviderSettings(c)
 						}
