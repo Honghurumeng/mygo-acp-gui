@@ -103,12 +103,12 @@ type ToolImage struct {
 - 耗时：`ToolStart` 到 `ToolEnd`，≥100ms 才显示；到终态后停止计时。
 - 状态：保留 `toolStatusLabel` 文案（测试与无障碍依赖）。`failed` 用 `t.Danger`，`in_progress` 用
   `Warning`；`execute` 有 exit code 时用 `exit N` 徽章代替状态词，非 0 一律 Danger。
-- 动作放在展开后的面板里，不放 header：Copy（diff patch / 命令 / JSON）与 `Open file`。header 整行是
-  折叠开关，嵌套可点击元素会让一次点击同时触发两个动作。
+- 卡片不提供 Copy / `Open file` 这类的操作按钮，只负责展示；要看文件内容用右侧 Files 面板。
+  展开面板里只有 `Show …` 行预算按钮；header 整行是折叠开关，不放嵌套可点击元素。
 - 不用 tooltip：header 一行已说清目标，被截断的命令/路径用展开态看全文。
 - 展开态正文统一套 `toolCardScroll`（`mui.Scroll().MaxHeight(toolCardMaxHeight)`，320 DIP）：输出、
-  文件文本、reasoning 都可能是无界长度，超出一张卡片的高度就在卡片内滚动，header 与 Copy /
-  `Open file` / `Show …` 按钮留在滚动区外。“`Show N earlier lines`” 是行预算，最大高度是像素预算，
+  文件文本、reasoning 都可能是无界长度，超出一张卡片的高度就在卡片内滚动，header 与 `Show …`
+  按钮留在滚动区外。“`Show N earlier lines`” 是行预算，最大高度是像素预算，
   两者独立：先截行，再按高度滚动。
 - 可展开判定是「有 diff 或文本」：两者都没有时画一行紧凑事件（编排调用 `wait_agent` 等），
   exit code 仍显示在这一行的状态位。
@@ -120,26 +120,27 @@ type ToolImage struct {
 |---|---|---|
 | `edit` / `delete` / `move` | 图标 + verb + 路径 + `+N −M` | `editor.DiffView` + `FitContent`：unified、`DiffInlineWordAlt`、只读、按路径上语言 |
 | write（新增） | `filePlusIcon` + 路径 + `+N` | old 空侧的全绿 diff（识别靠 `oldText: null` / `_meta.kind: add`） |
-| `execute` | `$ 命令`（等宽）+ exit 徽章 | 等宽输出块（尾部 200 行），Copy 命令 |
-| `read` | 类型图标 + `Read` + 路径 + 行范围 | 图片：缩略图（点击看大图）；文本：`codeLines` 高亮 + 行号（从 offset 起），尾部 300 行，`Open file` |
+| `execute` | `$ 命令`（等宽）+ exit 徽章 | 等宽输出块（尾部 200 行），底部 cwd 一行 |
+| `read` | 类型图标 + `Read` + 路径 + 行范围 | 图片：缩略图（点击看大图）；文本：`codeLines` 高亮 + 行号（从 offset 起），尾部 300 行 |
 | `search` | `Search` + 标题 + 命中统计 | 等宽结果，pattern 高亮，尾部 200 行 |
 | `think` | `sparklesIcon` + 标题（muted，无卡片表面） | 完整文本 |
 | `fetch` | `Fetch` + 主机名 | 完整 URL（`mui.Link`）+ 摘要文本 |
 | `switch_mode` | 一行事件 | 无 |
-| `other`（含 MCP） | 标题 | 图片（若有，点击看大图）；JSON 高亮（`codeLines`）或 muted 文本，带 Copy |
+| `other`（含 MCP） | 标题 | 图片（若有，点击看大图）；JSON 高亮（`codeLines`）或 muted 文本 |
 
 ### edit / write / delete / move
 
-- diff 内联在卡片里，不跳查看器；`Open file` 打开的是文件当前内容（Files 面板的查看器），不是历史版本。
+- diff 内联在卡片里，不跳查看器，也没有打开文件的按钮；要看当前文件内容走右侧 Files 面板。
+- diff 下方的平铺文本只在 `failed` / `cancelled` 时显示（`toolDetailUnderDiff`）：command-code 的完成文案是
+  `Edited <path>` 加一段新内容片段，与已渲染的 diff 重复，完成态不再打印。
 - `editor.DiffState` 缓存为 `Message` 的非导出字段（diffs 或字体变化时重建），构造与 `viewerDiff`
   （viewer.go:292）一致：`Wrap: true`、`LineHeight: 1.4`、`Font: {Size: chatFont(11)}`、
   `editor.LanguageFor(path)`。
 - 整文件块：`ContextLines: 3`、显示行号；hunk 块：`ContextLines: -1`、`NoLineNumbers: true`。
 - 高度：总行数 ≤ 400 时 `FitContent`；更大的 diff 固定 280 DIP 高、在卡片内滚动；多文件叠加时再受
   展开态 320 DIP 的正文上限约束。
-- 多文件 patch 每个文件先画一行文件头（图标 + 路径），再画自己的 diff；`Open file` 暂时只开第一个文件。
+- 多文件 patch 每个文件先画一行文件头（图标 + 路径），再画自己的 diff。
 - 移动显示 `旧路径 → 新路径`（`Operation = move`），两侧语言按新路径；删除的 new 为空。
-- Copy 生成 `--- path` / `+++ path` 加 `-old` / `+new` 的简单 patch（按 hunk 边界分段）。
 
 ### execute
 
@@ -182,7 +183,7 @@ type ToolImage struct {
 ### other / MCP
 
 - MCP 标题形如 `MCP <tool> on <server>`，暂时原样显示，未拆 chip。
-- 正文是 JSON 时用 `codeLines` 高亮 + Copy（全文，不做 `compactJSON` 的 240 字符截断）；否则 muted 文本。
+- 正文是 JSON 时用 `codeLines` 高亮（全文，不做 `compactJSON` 的 240 字符截断）；否则 muted 文本。
 - codex 的 image generation 是 `kind: "other"`：展开后先画返回的图片（ACP image block 的 base64），
   再显示 `Revised prompt` 等文本；没有图片时保持原样。
 
@@ -196,20 +197,20 @@ type ToolImage struct {
 - 图片只来自 ACP `content` / `rawOutput` 的 image 与 resource_link，或这次调用自己报告过的图片路径；
   不做目录扫描。路径读取沿用 `files.ReadImage` / `files.ReadImageFile`：拒绝符号链接、上限 15 MB，
   工作区外只读 agent 明确报告的那一个绝对路径，不扩大成任意浏览。
-- `Open file` 走 Files 面板既有的 `internal/files.ReadText`（512 KiB、越界与符号链接校验），且路径
-  必须落在当前 workspace 内；越界时只显示 Copy，不显示按钮。
+- 卡片不读工作区文件、也不打开文件：删除 `toolCardActions` / `toolOpenFileButton` /
+  `toolWorkspaceEntry` / `toolDiffText`，路径只为 header 展示而解析。
 
 ## i18n
 
 - 新增动词与文案：`Edited` / `Created` / `Deleted` / `Moved` / `Read` / `Search` / `Fetch` /
-  `exit %d` / `Show %d earlier lines` / `Show all` / `Show less` / `Open file` /
+  `exit %d` / `Show %d earlier lines` / `Show all` / `Show less` /
   `1 match in 1 file` / `1 match in %d files` / `%d matches in 1 file` / `%d matches in %d files`。
 - 图片相关：`Loading image…` / `View image in tool call` / `Cannot show this image: %s` /
   `The image data is not valid base64.` / `The image is empty.` / `The image is too large to show.` 等，
   全部走 `T` / `Tf` 并进入 `zh-Hans.json`。
 - 回合折叠：`1 thought` / `%d thoughts` / `1 tool call` / `%d tool calls` /
   `Toggle thinking and tool details: %s`。
-- 走 `T` / `Tf`，`go test ./internal/i18n` 校验字面量与动词顺序；`Copy` 复用既有 key 与 `copyButton`。
+- 走 `T` / `Tf`，`go test ./internal/i18n` 校验字面量与动词顺序。
 - 状态文案（`Pending` / `In progress` / `Completed` / `Failed` / `Cancelled`）不变，测试与无障碍名稳定。
 
 ## 片段折叠
@@ -253,13 +254,13 @@ go test ./internal/i18n
   ANSI/控制字符、read 范围、search 统计、fetch URL、未知 kind、`Detail` 兜底。
 - UI（`mui.Tester`）：edit 折叠不出现 diff 正文与 JSON、展开后可展开；execute 显示命令、exit 徽章与输出；
   read 显示 `Read`/路径/行范围；search 显示命中统计；think 只有一行；fetch 显示主机与链接；结构化 JSON
-  展开后可读；`Open file` 切到 Files 并打开查看器；超长平铺文本可 `Show all`；展开态正文超出
+  展开后可读；超长平铺文本可 `Show all`；展开态正文超出
   320 DIP 时只在卡片内滚动（`TestToolCardBodyStopsAtMaxHeight`）；稀疏/异常载荷不 panic。
   回归覆盖折叠开关、`chatMaxWidth`、编排调用不暴露传输 JSON。
 
 ## 已知取舍与后续
 
-- header 的 Copy/Open 放在展开面板里（避免嵌套点击冲突）；悬停显示的紧凑动作未做。
-- 多文件 patch 的 `Open file` 只开第一个文件；MCP 标题未拆 `server · tool` chip；hunk 数量未标注。
+- 卡片不放 Copy / `Open file` 动作按钮（需要看文件时从右侧 Files 面板打开）。
+- MCP 标题未拆 `server · tool` chip；多文件 patch 的 hunk 数量未标注。
 - `ls` / `find` 结果未用文件图标；`think` 与 assistant 的 Thinking 仍是两套 collapsible。
 - search 统计每帧重算，输出很大时可加缓存。

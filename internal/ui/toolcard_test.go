@@ -274,6 +274,42 @@ func TestEditToolCardShowsDiffNotJSON(t *testing.T) {
 	}
 }
 
+// An edit's completion text can repeat the change: command-code answers with
+// "Edited <path>" plus a snippet of the new lines. Once the card renders the
+// diff, that text is not drawn again; a failure's message still is.
+func TestEditToolCardDropsResultTextBesidesDiff(t *testing.T) {
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{{ID: "fake", Name: "fake-agent"}},
+	})
+	tt := mui.NewTester(app.View, 1060, 760)
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+
+	chat := app.activeChat()
+	message := &Message{
+		ID: app.nextID(), Role: RoleTool, Done: true, Title: "edit a.go",
+		Status: "completed", ToolKind: "edit", DetailOpen: true,
+		ToolDiffs: []ToolDiff{{Path: "a.go", Old: "one\n", New: "ONE\n", Operation: "update"}},
+		Detail:    "Edited /w/a.go (1 replacement)\n\n1  ONE",
+	}
+	chat.Messages = append(chat.Messages, message)
+	tt.Frame()
+	if tt.HasText("replacement") {
+		t.Errorf("result text repeats the diff; texts: %q", tt.Texts())
+	}
+
+	message.Status = "failed"
+	message.Detail = "No occurrences of the specified text were found"
+	tt.Frame()
+	if !tt.HasText("No occurrences") {
+		t.Errorf("failure message missing; texts: %q", tt.Texts())
+	}
+}
+
 // A command card shows the command, the exit code and, once opened, the
 // output; an exit code reads as a failure however the agent labelled it.
 func TestExecuteToolCardShowsExitAndOutput(t *testing.T) {
@@ -415,49 +451,6 @@ func TestThinkFetchAndStructuredToolCards(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("query") {
 		t.Errorf("structured body missing after expanding; texts: %q", tt.Texts())
-	}
-}
-
-// The card's Open file action switches the right column to Files and opens the
-// change's file in the shared viewer.
-func TestToolCardOpenFileOpensViewer(t *testing.T) {
-	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "a.go"), []byte("package a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	app := New(Options{
-		Version:   "test",
-		Workspace: workspace,
-		Agents:    []agent.LaunchSpec{{ID: "fake", Name: "fake-agent"}},
-	})
-	tt := mui.NewTester(app.View, 1060, 760)
-	t.Cleanup(func() {
-		app.Shutdown()
-		app.Flush()
-	})
-
-	chat := app.activeChat()
-	chat.Messages = append(chat.Messages, &Message{
-		ID: app.nextID(), Role: RoleTool, Done: true, Title: "edit a.go",
-		Status: "completed", ToolKind: "edit",
-		ToolDiffs: []ToolDiff{{Path: "a.go", Old: "x", New: "y", Operation: "update"}},
-	})
-	tt.Frame()
-	if err := tt.Click("Toggle tool output: edit a.go"); err != nil {
-		t.Fatal(err)
-	}
-	// The panel animates open over 200ms; hit testing needs it settled.
-	tt.Advance(250 * time.Millisecond)
-	tt.Frame()
-	if err := tt.Click("Open file"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !app.Files.ViewerOpen || app.Files.ViewerPath != "a.go" {
-		t.Fatalf("viewer = open:%v path:%q", app.Files.ViewerOpen, app.Files.ViewerPath)
-	}
-	if app.RightTab != rightTabFiles {
-		t.Errorf("right tab = %q, want files", app.RightTab)
 	}
 }
 

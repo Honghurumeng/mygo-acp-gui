@@ -2,11 +2,8 @@ package ui
 
 import (
 	"encoding/json"
-	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/session"
 )
 
@@ -296,32 +293,6 @@ func TestParseToolCallKeepsFetchURL(t *testing.T) {
 	}
 	if got := toolURLHost("https://example.com/a?b=c"); got != "example.com" {
 		t.Errorf("host = %q", got)
-	}
-}
-
-// The copied change reads as a patch, and the Files viewer is only offered a
-// path inside the active workspace.
-func TestToolDiffTextAndWorkspaceEntry(t *testing.T) {
-	app := New(Options{Version: "test", Workspace: t.TempDir(), Agents: []agent.LaunchSpec{}})
-	t.Cleanup(func() {
-		app.Shutdown()
-		app.Flush()
-	})
-	text := toolDiffText([]ToolDiff{{Path: "a.go", Old: "one\ntwo\n", New: "one\nTWO\n"}})
-	for _, want := range []string{"--- a.go", "+++ a.go", "-two", "+TWO"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("patch misses %q: %q", want, text)
-		}
-	}
-	workspace := app.activeFileWorkspace()
-	if workspace == "" {
-		t.Skip("no active workspace")
-	}
-	if entry, ok := app.toolWorkspaceEntry(filepath.Join(workspace, "a.go")); !ok || entry.Path != "a.go" {
-		t.Errorf("workspace entry = %+v ok=%v", entry, ok)
-	}
-	if _, ok := app.toolWorkspaceEntry(filepath.Join(workspace, "..", "outside.go")); ok {
-		t.Error("a path outside the workspace must not open")
 	}
 }
 

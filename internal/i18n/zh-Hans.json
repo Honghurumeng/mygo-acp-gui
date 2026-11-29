@@ -302,7 +302,6 @@
  "Off keeps your own Codex provider; Models, Reasoning levels and Title model below still apply.": "关闭时仍使用你自己的 Codex 供应商；下方的模型、推理等级和标题模型依然生效。",
  "One model id per line, for example:\ndeepseek-chat\ndeepseek-reasoner": "每行一个模型 id，例如：\ndeepseek-chat\ndeepseek-reasoner",
  "Only pending tasks can be edited.": "只有待处理的任务可以编辑。",
- "Open file": "打开文件",
  "Open saved session: %s": "打开历史会话：%s",
  "OpenAI Responses API root, for example https://api.example.com/v1.": "OpenAI Responses API 根地址，例如 https://api.example.com/v1。",
  "Optional": "可选",

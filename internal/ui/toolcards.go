@@ -11,7 +11,6 @@ import (
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/reed/acp-gui/internal/files"
 )
 
 // toolDiffInlineMaxLines is how many lines of a change stay inline. A larger
@@ -24,8 +23,8 @@ const toolDiffInlineMaxLines = 400
 const toolCardMaxHeight float32 = 320
 
 // toolCardScroll builds a card's body as a scroller that stops growing at
-// toolCardMaxHeight. The header and the body's own buttons stay outside it, so
-// the toggle and the actions never scroll out of reach.
+// toolCardMaxHeight. The header and the body's own toggles stay outside it, so
+// the card's open/close and Show … buttons never scroll out of reach.
 func toolCardScroll(c *mui.Context, fn func()) {
 	mui.Scroll(c).MaxHeight(toolCardMaxHeight).Children(fn)
 }
@@ -145,12 +144,11 @@ func (a *App) diffToolCard(c *mui.Context, m *Message, status string, statusColo
 								view.Height(280)
 							}
 						}
-						if m.Detail != "" {
+						if m.Detail != "" && toolDetailUnderDiff(m.Status) {
 							mutedText(c, m.Detail, a.chatFont(11)).Selectable()
 						}
 					})
 				})
-				a.toolCardActions(c, m)
 			})
 		}).PaddingStart(16)
 	})
@@ -196,7 +194,6 @@ func (a *App) textToolCard(c *mui.Context, m *Message, status string, statusColo
 				toolCardScroll(c, func() {
 					a.toolCodeBlock(c, "json", text, 1)
 				})
-				copyButton(c, m.Detail)
 			default:
 				toolCardScroll(c, func() {
 					mutedText(c, text, a.chatFont(11)).Selectable()
@@ -391,7 +388,6 @@ func (a *App) readToolCard(c *mui.Context, m *Message, status string, statusColo
 				}
 				a.toolCodeBlock(c, toolLanguageName(path), tail, displayStart)
 			})
-			a.toolCardActions(c, m)
 		}).PaddingStart(16)
 	})
 }
@@ -637,12 +633,9 @@ func (a *App) executeToolCard(c *mui.Context, m *Message, status string, statusC
 			toolCardScroll(c, func() {
 				a.toolOutputBlock(c, tail)
 			})
-			mui.Row(c).Gap(6).AlignItems(mui.Center).Children(func() {
-				if cwd := strings.TrimSpace(m.ToolCwd); cwd != "" {
-					mutedText(c, cwd, a.chatFont(9)).Grow(1).MinWidth(0).SingleLine()
-				}
-				copyButton(c, command)
-			})
+			if cwd := strings.TrimSpace(m.ToolCwd); cwd != "" {
+				mutedText(c, cwd, a.chatFont(9)).SingleLine()
+			}
 		}).PaddingStart(16)
 	})
 }
@@ -688,96 +681,17 @@ func (a *App) toolExitBadge(c *mui.Context, code int) {
 		Background(color.Alpha(0.1)).Padding(1, 6).Radius(999).Shrink(0)
 }
 
-// toolCardActions offers the chat-side actions of a file tool: copy the change
-// and open the file in the Files viewer. The buttons live in the panel, not in
-// the header, so a click never doubles as the card's open/close.
-func (a *App) toolCardActions(c *mui.Context, m *Message) {
-	path := toolDiffPath(m)
-	if path == "" {
-		path = toolFirstPath(m)
+// toolDetailUnderDiff reports whether a card that already renders a diff
+// should print its flat text too. Only a failure's message says something the
+// diff cannot: a completed edit's result text often repeats the file's own
+// lines (command-code sends "Edited <path>" followed by a snippet of the new
+// content), which read as a second, unrendered copy of the change.
+func toolDetailUnderDiff(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "failed", "error", "cancelled", "canceled":
+		return true
 	}
-	copyText := toolDiffText(m.ToolDiffs)
-	mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
-		if copyText != "" {
-			copyButton(c, copyText)
-		}
-		a.toolOpenFileButton(c, path)
-	})
-}
-
-// toolFirstPath is the tool's own file, for a read that carries no diff.
-func toolFirstPath(m *Message) string {
-	if len(m.ToolPaths) > 0 {
-		return m.ToolPaths[0]
-	}
-	return toolPathFromTitle(m.Title)
-}
-
-// toolDiffText is the change as a patch the user can copy: each file's old
-// lines as -, its new lines as +. Hunks keep the agent's own boundaries.
-func toolDiffText(diffs []ToolDiff) string {
-	if len(diffs) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, diff := range diffs {
-		path := diff.Path
-		if path == "" {
-			path = "?"
-		}
-		b.WriteString("--- " + path + "\n+++ " + path + "\n")
-		for _, line := range strings.Split(strings.TrimSuffix(diff.Old, "\n"), "\n") {
-			if line != "" || strings.TrimSpace(diff.Old) != "" {
-				b.WriteString("-" + line + "\n")
-			}
-		}
-		for _, line := range strings.Split(strings.TrimSuffix(diff.New, "\n"), "\n") {
-			if line != "" || strings.TrimSpace(diff.New) != "" {
-				b.WriteString("+" + line + "\n")
-			}
-		}
-	}
-	return b.String()
-}
-
-// toolOpenFileButton opens the tool's file in the Files viewer, switching the
-// right column to it. A path outside the workspace, or no workspace at all,
-// shows no button.
-func (a *App) toolOpenFileButton(c *mui.Context, path string) {
-	entry, ok := a.toolWorkspaceEntry(path)
-	if !ok {
-		return
-	}
-	button := quietButton(c, T("Open file")).FontSize(a.chatFont(9)).Padding(2, 6)
-	if button.Clicked() {
-		a.GitPanelOpen = true
-		a.RightTab = rightTabFiles
-		a.ensureFilePanel()
-		a.openFileViewer(entry)
-	}
-}
-
-// toolWorkspaceEntry maps a tool path onto the Files panel's workspace-relative
-// entry, refusing paths that leave the workspace.
-func (a *App) toolWorkspaceEntry(path string) (files.Entry, bool) {
-	workspace := a.activeFileWorkspace()
-	path = strings.TrimSpace(path)
-	if workspace == "" || path == "" {
-		return files.Entry{}, false
-	}
-	rel := path
-	if filepath.IsAbs(path) {
-		inside, err := filepath.Rel(workspace, path)
-		if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
-			return files.Entry{}, false
-		}
-		rel = inside
-	}
-	rel = strings.TrimPrefix(filepath.ToSlash(rel), "./")
-	if rel == "" || rel == "." {
-		return files.Entry{}, false
-	}
-	return files.Entry{Path: rel}, true
+	return false
 }
 
 // toolPathLabel draws the call's target: the directory muted and the file name
