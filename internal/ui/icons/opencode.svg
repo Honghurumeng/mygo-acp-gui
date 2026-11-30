@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="80 80 352 352">
+  <!-- OpenCode mark from https://opencode.ai/favicon.svg. The dark background
+       and the grey fill are dropped so the glyph follows the theme text color;
+       the inner bar keeps a lower opacity to preserve the two-tone look. -->
+  <path d="M320 224V352H192V224H320Z" fill="currentColor" fill-opacity=".45"/>
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="currentColor"/>
+</svg>

@@ -1,0 +1,193 @@
+# OpenCode 集成
+
+## 结论
+
+OpenCode 支持 ACP。`opencode acp` 是一个 ACP v1 server（`protocolVersion: 1`），
+本机 2026-11-30 用 `opencode 2.2.5` / `2.4.3` 完整跑通：`initialize` → `session/new` →
+`session/set_config_option` → `session/prompt` → `session/load`。
+
+| 项 | 值 |
+| --- | --- |
+| agent id | `opencode` |
+| 显示名 | OpenCode |
+| 启动 | `<opencode> acp` |
+| 登录 | `opencode auth login`（只展示，不代登录） |
+| Node | 不需要（见下文“安装形态”） |
+| npm 更新检测 | 不做（见下文“更新检测”） |
+
+## initialize 实测
+
+请求（与本应用 `DefaultClientCapabilities` 一致的能力，`fs`/`terminal` 关闭）：
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}
+```
+
+响应（2026-11-30，opencode 2.4.3；2.2.5 同样的字段，后者没有顶层 `_meta`）：
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{
+  "protocolVersion":1,
+  "agentCapabilities":{
+    "loadSession":true,
+    "mcpCapabilities":{"http":true,"sse":false},
+    "promptCapabilities":{"embeddedContext":true,"image":true},
+    "sessionCapabilities":{"additionalDirectories":{},"close":{},"delete":{},"fork":{},"list":{},"resume":{}},
+    "_meta":{"opencode/child-session-updates":true}},
+  "authMethods":[{"id":"opencode-login","name":"Login with opencode",
+                  "description":"Run `opencode auth login` in the terminal"}],
+  "agentInfo":{"name":"OpenCode","version":"2.4.3"},
+  "_meta":{"steering":{"supported":true}}}}
+```
+
+要点：
+
+- `agentCapabilities` 里没有 `fs` / `terminal`：OpenCode 不要求客户端读写文件或开终端，
+  与本应用 `fs: false`、`terminal: false` 的铁律兼容。
+- `loadSession: true`：存档会话可用 `session/load` 唤醒（实测重放 3 条 `session/update`），
+  休眠/唤醒和会话存档导入都走通用路径。
+- `promptCapabilities.image` / `embeddedContext`：支持图片和嵌入上下文，走通用 composer。
+- `sessionCapabilities` 的 `list` / `fork` / `resume` / `delete` / `close` / `additionalDirectories`
+  是 v1 会话管理能力；本应用暂不调用（与 codex 相同），不影响连接。
+- 顶层 `_meta.steering` 与 `agentCapabilities._meta["opencode/child-session-updates"]` 都是
+  OpenCode 私有扩展（2.4.3 起新增 `steering`），不解析。
+- 认证只有一个方法 `opencode-login`，`description` 已给出终端命令；本应用只在
+  “需要登录”状态里展示 `authMethods` 和 `LoginHint`，不代登录。
+
+## 会话与模型
+
+`session/new` 返回 `sessionId`、`configOptions` 和 `available_commands_update` 通知
+（`init`、`review`、`goal` 等）。2.4.3 实测 `configOptions` 是三个 select：
+
+| id | 样例/数量 | 本应用映射 |
+| --- | --- | --- |
+| `model` | 45 个，`opencode/*`、`opencode-go/*`、`ollama/*` | 模型面板 |
+| `effort` | `minimal/low/medium/high/xhigh/max/default` | Thinking（`acp.ThinkingOption` 已认 `effort`） |
+| `mode` | `build/plan` | 模型面板的额外 select |
+
+2.2.5 只有 `model`，`effort`/`mode` 是 2.4.x 加的。OpenCode 不返回 `modes` 数组，所以没有
+mode chip；`mode` 作为普通 select 出现在模型面板里，不需要特判。
+
+- 模型/思考档位完全走通用 `configOptions` 路径：`session/set_config_option` 的响应
+  整组替换选项，本应用已有逻辑即可（模型面板、`lastSelections`、
+  `<data>/model-config.json` 扫描）。
+- **模型/effort/mode 是 per-session 的**：同一进程里给会话 A 切到
+  `opencode-go/hy4`、effort `high`、mode `plan`，会话 B 仍是创建时的默认值
+  （`opencode/seaglass-alpha-free`、`default`、`build`），新会话也回到默认；
+  两个会话并发 prompt 时各用各的模型（磁盘上 `session_v2.model` 与 assistant
+  message 的 `modelID`/`providerID` 分别是 `hy4/opencode-go` 和 `big-pickle/opencode`），
+  `session/load` 后 A 仍保留自己的三组选择。
+- `session/prompt` 返回 `stopReason` 和 `usage`（`inputTokens`/`outputTokens`/
+  `thoughtTokens`/`cachedReadTokens`），上下文环和用量显示走通用 `usage_update` 路径。
+- 单进程多会话：一个 `opencode acp` 可以同时持有多个会话、并发 prompt，且允许不同 cwd；
+  `session/cancel`（通知）和 `session/close` 都按 `sessionId` 只影响目标会话。实测细节和
+  两个坑（cancel 必须发通知、close 空会话后 load 会 not found）见
+  [multi-session.md](multi-session.md#opencode243-实测)。
+- 本应用已使用该能力：OpenCode 的会话共享一个 `opencode acp` 进程（`session.Shared` +
+  `Shared.Attach`），`session/update`/`session/request_permission` 按 `sessionId` 路由到
+  对应会话视图；进程 cwd 是第一个会话的工作区，其它会话在 `session/new`/`session/load`
+  里各带自己的 cwd。Force stop / 休眠只 detach 自己的会话；进程在崩溃、应用退出时关闭，
+  Refresh agents 只关闭没有会话在用的进程。空闲 sleeper 不会休眠 OpenCode 会话（进程常驻，关闭会话只会换来一次
+  `session/load` 重放）。实现与生命周期见 [multi-session.md](multi-session.md)。
+
+注意首次启动的模型扫尾：本机 `session/new` 返回 45 个 model（含 `ollama/*` 本地模型）。
+配置探测会把 `<data>/model-config.json` 里缺的模型逐个 `set_config_option`，受 30 秒总预算
+约束，首轮可能扫不完；每次启动只补缺的，扫到一条就落盘一条。扫不到的模型在草稿里只隐藏
+thinking 档位（提示 `Connect to load levels`），Connect 后由真实 session 补齐，不影响聊天。
+`ollama/*` 没有本地服务时切换会报错，该模型记作“缺快照”，下次启动重试。
+
+## 安装形态与 Node
+
+OpenCode 有两种安装方式，本应用都不捆绑：
+
+1. **自包含二进制**（官方安装脚本）：`~/.opencode/bin/opencode`，Mach-O/ELF 单文件，
+   `opencode --version` 输出 `opencode v2.4.3`（2.2.5 输出裸 `2.2.5`，CLI 会自更新）。不需要 Node。
+2. **npm 包 `opencode-ai`**：全局 bin 是 Node shim。此时子进程继承登录 shell 的 PATH，
+   `node` 由用户自备；本应用不检查 Node 版本，缺失时由探测如实报错。
+
+因此 `OpenCodeLaunchSpec` 与 command-code 不同：**不要求 Node**，只要求能解析出
+`opencode` 绝对路径。
+
+## 路径解析
+
+与其它内置 agent 同一条链路（见 [discovery.md](discovery.md)）：
+
+- 登录 shell 的 `command -v opencode`；交互式兜底一次（`~/.zshrc` 里加 PATH 的安装脚本很常见）。
+- 兜底目录 `~/.opencode/bin`（官方安装脚本），以及 npm 全局 bin、`~/.local/bin` 等通用目录。
+- 覆盖项：`ACP_GUI_OPENCODE` 环境变量 > `settings.json` 的 `paths.openCode` > 登录 shell；
+  非绝对路径会被拒绝并保留 shell 结果。
+- 版本：`opencode --version`，与其他 CLI 并发探测（3 秒上限），失败只影响版本显示。
+  输出可能是 `2.2.5`（裸版本）或 `opencode v2.4.3`（2.4.x 起带产品名和 `v`）；
+  `openCodeVersion` 取最后一个字段并去掉 `v`，侧栏统一显示 `v2.4.3`。
+
+## 进程与清理
+
+实测（macOS）：
+
+- `opencode acp` 会再拉起一个子进程 `opencode serve --stdio --port 0`，与 ACP 进程同组；
+  退出时按进程组 SIGTERM/强杀，两者一起结束。本应用的 OpenCode 会话都挂在这一个 ACP
+  进程下；单个会话关闭不会结束它。
+- OpenCode CLI 自身还会在首次运行时启动一个 **detached** 的后台服务
+  `opencode serve --service`（PPID 1，`opencode --version` 也会触发）。它不属于本应用的
+  进程组，退出时不会被清理；需要时由用户执行 `opencode service stop`。这是 OpenCode 的
+  既有设计，不是本应用要清理的 agent 进程。
+- 不传 `--standalone`：该 flag 只属于顶层 `opencode`，`opencode acp` 不接受；ACP 本身已
+  使用私有 stdio server。
+
+## 更新检测
+
+OpenCode 横跨两条 npm 线，所以先看**实际装的是哪个版本**，再决定查哪个包：
+
+| 本地 `opencode --version` major | npm 包 | 实测 latest（2026-11-30） |
+| --- | --- | --- |
+| `0.x` / `1.x` | `opencode-ai` | `1.19.6` |
+| `2.x` 及以上 | `@opencode/core` | `2.4.3`（与 CLI 同步发布） |
+
+- 判断来源是发现阶段的 CLI 版本（`opencode --version`，已归一化成 `2.4.3` 这种裸 semver）；
+  分发在 `BuiltinAgent.PackageForVersion`（`agent.openCodeUpdatePackage`），UI 的
+  `LaunchResult.UpdatePackage()` 在组装更新目标时调用。
+- 版本为空或解析不出 major 时回退到内置表的 `Package`（`@opencode/core`），不猜 1.x。
+- `@opencode/core` 没有 `bin`（核心运行时包），这里只读它的 `dist-tags.latest` 做 semver
+  比较；`opencode-ai` 仍是 1.x 的官方 npm 入口。两者都只读，不下载、不安装、不执行。
+- 1.x 用户看到 `Update available: v1.19.6`；升级仍由用户执行 `opencode upgrade`
+  （官方 CLI 会自行升到 2.x 线）。本应用只提示，不判断升级路径。
+- 离线、超时、包不存在都静默忽略，不改变 agent 状态。
+- 不用 1.x 包去比 2.x 安装，也不把 `opencode-ai` 的 `1.x` 版本当成 2.x 的“旧版本”。
+
+## 状态与测试
+
+- 内置表第 4 项（顺序：pi、command-code、codex、opencode），状态机与其它 agent 相同：
+  `ready` / `not-installed` / `installed-not-acp` / `needs-auth` / `error`。
+- `internal/agent/agent_test.go`：`TestOpenCodeLaunchSpec`（无 Node 也能构建 spec、args、
+  login hint、PATH 注入、缺失报错）、`TestBuiltinLaunchResultsKeepsAvailableAgents`
+  （四行、坏 pi 不隐藏其它）、`TestResolveEnvironmentLoginShell`（路径与版本）。
+- `internal/ui/discovery_test.go`：四行状态、可连接列表、缺 agent 汇总、更新检测不包含
+  opencode、非 ACP/超时分类。
+- `internal/ui/agenticons_test.go` 自动要求内置 agent 有图标：`icons/opencode.svg` 取自
+  <https://opencode.ai/favicon.svg>，去掉深色背景和灰色填充，改成 `currentColor`。
+
+## 手动测试
+
+```bash
+# 握手
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}' \
+  | timeout 6 opencode acp
+
+# 版本
+opencode --version     # opencode v2.4.3
+
+# 登录（用户自己执行）
+opencode auth login
+```
+
+`opencode acp` 的 stderr 可能带服务端日志；stdout 必须只有协议 JSON，探测失败时按通用规则
+收集 stderr 末尾。若机器较慢、`initialize` 超过 5 秒，会显示 `error`，点侧栏
+`Refresh agents` 重试。
+
+## 非目标
+
+- 不实现 OpenCode 的 `session/list` / `fork` / `resume` / `delete` 专用 UI。
+- 不解析 `_meta` 私有字段，不接 `opencode serve` 的 HTTP API。
+- 不代登录、不捆绑 OpenCode、不自动安装或升级。
+- 不做 npm 更新提示（理由见上）。

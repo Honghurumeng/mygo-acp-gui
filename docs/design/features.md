@@ -15,17 +15,23 @@
 
 ## 多会话
 
-每个会话是一个独立的 `Chat`：拥有自己的 agent 进程、ACP session、工作区、消息、配置、草稿和权限请求。会话之间并行运行，切换只改变显示，不会暂停后台流式回复。
+每个会话是一个独立的 `Chat`：拥有自己的 ACP session、工作区、消息、配置、草稿和权限请求。会话之间并行运行，切换只改变显示，不会暂停后台流式回复。
 
-选择“每会话独立进程”而不是共享进程里的多个 ACP session：进程级隔离让 cwd、取消、权限和崩溃互不影响，代价是每个会话各有一套 agent 运行时资源。agent 侧的单进程多会话能力并不一致：Command Code 可同进程多会话但必须共用 cwd，pi-acp 当前只保留最新一个活会话；codex-acp 由应用按会话独立进程启动，见 [multi-session.md](multi-session.md) 与 [codex.md](codex.md)。
+进程模型按 agent 能力分两种（见 [multi-session.md](multi-session.md)）：
+
+- **每会话一个进程**：pi-acp、command-code、codex-acp。进程级隔离让 cwd、取消、权限和崩溃互不影响，代价是每个会话各有一套 agent 运行时资源。
+- **每个 agent 一个共享进程**：OpenCode。`opencode acp` 实测支持并发会话、跨 cwd、按会话 `set_config_option`/`cancel`/`close`，所以 `internal/ui/shared.go` 懒启动一个 `session.Shared`，每个 `Chat` 通过 `Attach` 拿到自己的 `*session.Session` 视图（同一 PID、独立回调/缓冲/prompting 状态）。`session/update` 按 envelope 的 `sessionId` 路由，`session/request_permission` 同样按 `sessionId` 落到所属会话；Attach 返回前到达的 update 按 id 暂存后补发，history replay 不会丢。
+  - `Close`（Force stop / 休眠 / 断开）只 detach 该会话（`session/close`），共享进程继续服务其它会话；进程在共享进程崩溃、应用退出时关闭；Refresh agents 只关闭没有会话在用的共享进程，避免把已打开的对话踢下线。
+  - 共享进程的 cwd 是第一个会话的工作区，其它会话的 `session/new`/`session/load` 各自带自己的 cwd（OpenCode 允许同进程多 cwd）。
+  - 权衡：OpenCode 会话共享一个进程，崩溃会同时断开该 agent 的所有会话；`opencode serve --service` 后台守护进程仍为 OpenCode 自己管理。
 
 - `App` 只保存全局状态（内置 agent、发现结果、工作区列表、会话列表、当前会话）和 `[]*Chat`。
 - session 回调在创建时捕获所属 `*Chat`，按 session 指针路由，不读取“当前会话”，所以后台会话的 `session/update`、退出和权限都能落到正确位置。
 - 左侧工作区栏按 `Chat.Workspace` 分组：打开会话与该目录的已保存会话合并成一张列表，按最后对话时间倒序（`Chat.createdAt` 与存档 `updatedAt` 取较新者），新建会话因此排在最前；发送消息和回合结束都会刷新存档时间把会话提到顶部，时间相同时打开会话优先、同组内 ID 大者在前。打开会话的状态用行背景表达（`internal/ui/chatstatus.go`）：流式中是自左向右移动的绿色斜线，其他会话结束/报错是绿色底，当前会话结束是蓝色选区底，等待权限是蓝/白（深色主题为蓝/背景色）交替闪烁。两者合并计算，默认只显示前 5 条，超过时显示 `Show N more` 展开全部，展开后可 `Show less` 收回；展开状态只存在内存里，下次启动恢复为默认折叠。
 - 会话名前的内联图标是 agent 标记：pi 用 `pi.dev` 的方块 mark，Command Code 用其扩展里的 `#` 徽标，Codex 用终端 mark（`internal/ui/icons/*.svg`，`//go:embed` 进二进制）。`mui.Icon` 以文字颜色绘制，所以跟随主题；未知 agent（如测试的 fake）不画图标。已保存会话按存档 `agentId` 画图标，标题栏也显示当前会话的 agent 图标，hover 提示 “pi agent” / “Command Code agent” / “Codex agent”。
 - 工作区头部右侧 `⋯` 提供 `Remove workspace`：软删除只隐藏该分组，已打开会话、已保存会话和目录本身都不动，记录仍在 `workspaces` 里。移除后侧栏出现 “Show removed (N)”，展开后分组显示为 `[removed]`，同一菜单可 `Restore workspace`；重新通过 `＋` 添加或打开该目录下的存档也会恢复。
-- 会话右侧 `⋯` 打开重命名/删除；`Force stop` 只在会话 live 时可用：弹确认框，关闭 agent 进程并中断当前回合，但保留 transcript、session id、配置和输入，标签页进入休眠状态（行首 `◷`），下次发送用 `session/load` 恢复；它不会把标签页重置成新草稿。删除会关闭该会话的进程，并把对应存档记录标为 `show=false`。工作区上的 `＋` 在该目录下新建独立会话，并先丢弃该目录里未使用的空草稿（没有进程、会话、消息、输入、附件、重命名或连接错误），避免反复新建后堆积空标签。
-- 空闲休眠（`internal/ui/hibernate.go`）：会话空闲 15 分钟后，后台 sleeper 关闭它的 agent 进程，但保留 transcript、session id、配置/mode 和输入框；列表行继续用存档行的 `◷` 图标表示进程未运行。下一次发送会用 `session/load` 重放历史，再发 prompt；休眠期间改的 model/thinking/mode 在唤醒后补发。连接中、流式中、等权限、重放中、有进行中回合和任务会话不休眠。
+- 会话右侧 `⋯` 打开重命名/删除；`Force stop` 只在会话 live 时可用：弹确认框，关闭该会话（共享进程的 agent 只 detach 自己的 ACP session）并中断当前回合，但保留 transcript、session id、配置和输入，标签页进入休眠状态（行首 `◷`），下次发送用 `session/load` 恢复；它不会把标签页重置成新草稿。删除会关闭该会话的进程，并把对应存档记录标为 `show=false`。工作区上的 `＋` 在该目录下新建独立会话，并先丢弃该目录里未使用的空草稿（没有进程、会话、消息、输入、附件、重命名或连接错误），避免反复新建后堆积空标签。
+- 空闲休眠（`internal/ui/hibernate.go`）：会话空闲 15 分钟后，后台 sleeper 关闭它的 agent 进程；共享进程的 agent（OpenCode）不休眠——进程本来就常驻，关闭单个会话不释放运行时，只会让下次发送走一遍 `session/load` 重放，但保留 transcript、session id、配置/mode 和输入框；列表行继续用存档行的 `◷` 图标表示进程未运行。下一次发送会用 `session/load` 重放历史，再发 prompt；休眠期间改的 model/thinking/mode 在唤醒后补发。连接中、流式中、等权限、重放中、有进行中回合和任务会话不休眠。
 - 启动时默认创建一个草稿会话；在草稿里输入第一条消息时自动连接，成功后立即发送。
 
 ### 子代理

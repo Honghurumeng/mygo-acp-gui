@@ -19,11 +19,12 @@
 - `docs/design/command-code.md`：Command Code 启动、已验证 ACP 流程、权限/取消、测试。
 - `docs/design/codex.md`：codex-acp 本地补丁 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/codex-provider.md`：设置里的 Codex 自定义供应商、自定义模型、标题模型、安全与测试。
+- `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
 - `docs/design/features.md`：多会话、发现探测、配置/模式、历史、图片、MCP、命令面板、消息跳转、计划/用量。
 - `docs/design/toolcards.md`：对话流工具卡片：`parseToolCall` 解析管道、按 ACP kind 的形态（edit 内联 diff、execute 输出/exit、read/search 代码块、think/fetch/MCP）、截断与 i18n。
 - `docs/design/viewer.md`：Git / Tasks / Files 共用的浮动查看卡片：Diff/View/Edit、Markdown、保存、可调宽度。
 - `docs/design/mermaid.md`：Markdown 里的 Mermaid 图表：streameraid / go-mermaid SVG、主题调色板、尺寸、缓存、回退。
-- `docs/design/multi-session.md`：pi / Command Code 单进程多会话能力调查与结论。
+- `docs/design/multi-session.md`：pi / Command Code / OpenCode 单进程多会话能力调查与结论。
 - `docs/design/git.md`：右侧 Git 面板、仓库探测、状态/图表、提交与 fetch/pull/push、异步与安全。
 - `docs/design/files.md`：右侧 Files 文件树、懒加载、Git 状态、右键操作、拖动移动与异步/安全。
 - `docs/design/tasks.md`：右侧 Tasks 面板、任务持久化、串行执行/检查双 agent、成功提交与失败回滚。
@@ -40,5 +41,6 @@
 - 退出清理 agent 进程组；initialize 探测 5 秒超时，配置探测异步执行，失败不阻塞启动。
 - 不做 registry 全量发现/在线目录/自动安装；只支持内置表，新 agent 走代码 + 发版。
 - pi / codex 不走 npx；直接用 `resources/agents/{pi-acp,codex-acp}/*.bundle.mjs`，不在启动时打包；pi 重打走 `scripts/vendor-pi-acp-local.sh` 或 `scripts/vendor-pi-acp.sh`，codex 重打走 `scripts/vendor-codex-acp-local.sh`（本地补丁源码，`CODEX_PATH` 指向系统 codex）。
+- opencode 直接用用户安装的 `opencode acp`（不捆绑、不需要 Node）；OpenCode 的会话共享一个 agent 进程（`session.Shared`，按 sessionId 路由与 detach）；OpenCode 自己的 `opencode serve --service` 后台守护进程不由本应用启动或清理。
 - 每次打包发版前先升级 `mygo.json` 的 `version`（semver，当前从 0.4.0 起），并同步 `docs/design/architecture.md` 的版本号，再执行 `go tool mygo build`。
 - 对页面UI进行修改时，需要同步修改i18n。

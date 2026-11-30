@@ -489,6 +489,13 @@ type App struct {
 	sessionsMu sync.Mutex
 	sessions   map[*session.Session]struct{}
 
+	// sharedMu guards sharedProcesses, one reusable agent process per agent
+	// that supports several ACP sessions (OpenCode). Each entry has its own
+	// mutex so starting a second conversation attaches while the first is
+	// still connecting instead of spawning a second process.
+	sharedMu        sync.Mutex
+	sharedProcesses map[string]*sharedProcess
+
 	discoverMu     sync.Mutex
 	discoverCancel context.CancelFunc
 
@@ -573,6 +580,7 @@ func New(opts Options) *App {
 		Files:              newFilePanelState(""),
 		MD:                 markdown.Options{},
 		sessions:           make(map[*session.Session]struct{}),
+		sharedProcesses:    make(map[string]*sharedProcess),
 		logs:               make(map[string]*logs.Log),
 		resolveOpts:        opts.Resolve,
 		preferredLanguages: append([]string(nil), opts.PreferredLanguages...),
@@ -668,6 +676,9 @@ func New(opts Options) *App {
 	}
 	if a.resolveOpts.CodexPath == "" {
 		a.resolveOpts.CodexPath = firstNonEmpty(os.Getenv("ACP_GUI_CODEX"), a.settingsPaths.Codex)
+	}
+	if a.resolveOpts.OpenCodePath == "" {
+		a.resolveOpts.OpenCodePath = firstNonEmpty(os.Getenv("ACP_GUI_OPENCODE"), a.settingsPaths.OpenCode)
 	}
 	// Start with a draft conversation so the compose box and its controls are
 	// visible; the first message connects it.
@@ -861,6 +872,7 @@ func (a *App) Shutdown() {
 		for _, s := range sessions {
 			_ = s.Close()
 		}
+		a.closeSharedProcesses()
 		a.cleanup.Wait()
 		a.closeLogs()
 	})
@@ -1148,7 +1160,7 @@ func (a *App) emptyState(c *mui.Context) {
 		})
 	case a.Resolving:
 		centered(c, func() {
-			busyLine(c, T("Probing pi, Command Code and Codex…"))
+			busyLine(c, T("Probing pi, Command Code, Codex and OpenCode…"))
 		})
 	default:
 		glyph, title, text := emptyStateCopy(chat, len(a.Agents))
@@ -1166,7 +1178,7 @@ func emptyStateCopy(chat *Chat, agents int) (glyph *mui.SVG, title, text string)
 	case chat != nil && chat.Session != nil:
 		return messagesSquareIcon, T("Connected. Send a message to start."), T("Agent updates stream into this list.")
 	case agents == 0:
-		return unplugIcon, T("No ACP agent available"), T("Install pi, Command Code or Codex, then refresh discovery in the sidebar.")
+		return unplugIcon, T("No ACP agent available"), T("Install pi, Command Code, Codex or OpenCode, then refresh discovery in the sidebar.")
 	case chat != nil:
 		return sparklesIcon, T("Start the conversation."), T("Type below and press Enter; the app connects on the first message.")
 	default:

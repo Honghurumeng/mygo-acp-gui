@@ -160,7 +160,11 @@ func (a *App) checkAgentUpdates(ctx context.Context, results []agent.LaunchResul
 	}
 	targets := make([]updatecheck.Target, 0, len(results))
 	for _, result := range results {
-		if result.Err != nil || result.ID == "" || result.Package == "" {
+		if result.Err != nil || result.ID == "" {
+			continue
+		}
+		pkg := result.UpdatePackage()
+		if pkg == "" {
 			continue
 		}
 		current := strings.TrimSpace(result.Spec.Version)
@@ -169,7 +173,7 @@ func (a *App) checkAgentUpdates(ctx context.Context, results []agent.LaunchResul
 		}
 		targets = append(targets, updatecheck.Target{
 			ID:      result.ID,
-			Package: result.Package,
+			Package: pkg,
 			Current: current,
 		})
 	}
@@ -415,6 +419,10 @@ func (a *App) retryDiscovery() {
 	a.ResolveError = ""
 	a.AgentConfigs = make(map[string][]acp.ConfigOption)
 	a.AgentModes = make(map[string]AgentModeState)
+	// A refresh may follow an agent upgrade: drop shared processes that no
+	// conversation is using, so the next connect starts the new CLI without
+	// disconnecting open chats.
+	a.closeIdleSharedProcesses()
 	for i := range a.AgentStatuses {
 		a.AgentStatuses[i].Status = AgentProbing
 		a.AgentStatuses[i].Detail = ""
@@ -541,7 +549,12 @@ func (a *App) connectChat(chat *Chat) {
 				a.applyExit(chat, exit)
 			})
 		}
-		s, err := session.Start(ctx, cfg)
+		var s *session.Session
+		if usesSharedProcess(spec) {
+			s, err = a.attachSharedSession(ctx, spec, cfg)
+		} else {
+			s, err = session.Start(ctx, cfg)
+		}
 		if err != nil {
 			a.appendAgentLog(spec.ID, []byte("connect failed: "+err.Error()+"\n"))
 			a.Post(func() {

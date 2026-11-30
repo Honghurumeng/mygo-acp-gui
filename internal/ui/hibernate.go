@@ -58,6 +58,12 @@ func (c *Chat) canHibernate(now time.Time) bool {
 	if c == nil || c.Closed || c.taskActive || c.Session == nil {
 		return false
 	}
+	// Shared-process agents (OpenCode) keep one process for the whole app, so
+	// closing just this conversation's ACP session frees no runtime and makes
+	// the next prompt replay history through session/load. Leave it attached.
+	if usesSharedProcess(c.Agent) {
+		return false
+	}
 	if c.Connecting || c.Streaming || c.Busy != "" || c.ConfigBusy != "" || c.replaying {
 		return false
 	}
@@ -80,7 +86,8 @@ func (c *Chat) canHibernate(now time.Time) bool {
 // hibernateChat closes chat's process but keeps the conversation in memory.
 // It only runs on idle chats, so no turn is interrupted: the transcript and
 // the ACP session id stay, the row switches to the saved-session clock icon,
-// and the next prompt reloads the session.
+// and the next prompt reloads the session. Shared-process agents never reach
+// this path (see canHibernate).
 func (a *App) hibernateChat(chat *Chat) {
 	s := chat.Session
 	if s == nil {

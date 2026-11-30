@@ -296,7 +296,7 @@ func TestForceStopFromSidebarKeepsTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Force stop this agent process?") {
+	if !tt.HasText("Force stop the agent for this conversation?") {
 		t.Fatalf("force stop confirmation missing; texts: %q", tt.Texts())
 	}
 	if err := tt.Click("Force stop"); err != nil {

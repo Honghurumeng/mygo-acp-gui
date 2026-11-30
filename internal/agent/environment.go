@@ -25,12 +25,13 @@ type ResolveOptions struct {
 	// Shell is the login shell to ask, usually $SHELL. Empty picks zsh,
 	// bash or sh.
 	Shell string
-	// NodePath, PiPath, CommandCodePath and CodexPath override the shell's
-	// answers. They must be absolute paths.
+	// NodePath, PiPath, CommandCodePath, CodexPath and OpenCodePath
+	// override the shell's answers. They must be absolute paths.
 	NodePath        string
 	PiPath          string
 	CommandCodePath string
 	CodexPath       string
+	OpenCodePath    string
 	// Env is the base environment. Nil inherits the app's environment.
 	Env []string
 	// Timeout bounds each shell call. Zero uses 5 seconds.
@@ -47,10 +48,12 @@ type Environment struct {
 	PiPath             string
 	CommandCodePath    string
 	CodexPath          string
+	OpenCodePath       string
 	NodeVersion        string
 	PiVersion          string
 	CommandCodeVersion string
 	CodexVersion       string
+	OpenCodeVersion    string
 	NodeMajor          int
 	Warnings           []string
 }
@@ -59,7 +62,8 @@ type Environment struct {
 func (e Environment) Summary() string {
 	if e.NodePath == "" && e.PiPath == "" && e.NodeVersion == "" && e.PiVersion == "" &&
 		e.CommandCodePath == "" && e.CommandCodeVersion == "" &&
-		e.CodexPath == "" && e.CodexVersion == "" {
+		e.CodexPath == "" && e.CodexVersion == "" &&
+		e.OpenCodePath == "" && e.OpenCodeVersion == "" {
 		return ""
 	}
 	var parts []string
@@ -91,6 +95,13 @@ func (e Environment) Summary() string {
 			parts = append(parts, "codex "+e.CodexPath)
 		}
 	}
+	if e.OpenCodePath != "" {
+		if e.OpenCodeVersion != "" {
+			parts = append(parts, "opencode "+e.OpenCodeVersion)
+		} else {
+			parts = append(parts, "opencode "+e.OpenCodePath)
+		}
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -116,6 +127,7 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 		env.PiPath = findExecutable("pi", env.Path)
 		env.CommandCodePath = findExecutable("command-code", env.Path)
 		env.CodexPath = findExecutable("codex", env.Path)
+		env.OpenCodePath = findExecutable("opencode", env.Path)
 	} else {
 		shell, warning := resolveShell(opts.Shell)
 		env.Shell = shell
@@ -124,14 +136,15 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 		}
 		if shell != "" {
 			result := shellEnvDump(ctx, shell, base, timeout, "-lc")
-			if result.node == "" || result.pi == "" || result.commandCode == "" || result.codex == "" {
+			if result.node == "" || result.pi == "" || result.commandCode == "" || result.codex == "" || result.openCode == "" {
 				// Some PATHs live only in .zshrc/.bashrc, which a
 				// non-interactive login shell does not source.
 				alt := shellEnvDump(ctx, shell, base, timeout, "-ilc")
 				useAlternative := (result.node == "" && alt.node != "") ||
 					(result.pi == "" && alt.pi != "") ||
 					(result.commandCode == "" && alt.commandCode != "") ||
-					(result.codex == "" && alt.codex != "")
+					(result.codex == "" && alt.codex != "") ||
+					(result.openCode == "" && alt.openCode != "")
 				if useAlternative {
 					if result.node == "" {
 						result.node = alt.node
@@ -144,6 +157,9 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 					}
 					if result.codex == "" {
 						result.codex = alt.codex
+					}
+					if result.openCode == "" {
+						result.openCode = alt.openCode
 					}
 					if alt.env != nil {
 						result.env = alt.env
@@ -161,6 +177,7 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 			env.PiPath = result.pi
 			env.CommandCodePath = result.commandCode
 			env.CodexPath = result.codex
+			env.OpenCodePath = result.openCode
 		}
 		env.Path = envValue(env.Env, "PATH")
 		if env.NodePath == "" {
@@ -174,6 +191,9 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 		}
 		if env.CodexPath == "" {
 			env.CodexPath = fallbackTool(ctx, "codex", env.Env)
+		}
+		if env.OpenCodePath == "" {
+			env.OpenCodePath = fallbackTool(ctx, "opencode", env.Env)
 		}
 	}
 
@@ -225,8 +245,20 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 			env.CodexPath = path
 		}
 	}
+	if opts.OpenCodePath != "" {
+		path, err := absoluteExecutable(opts.OpenCodePath, "opencode")
+		if err != nil {
+			warning := err.Error()
+			if env.OpenCodePath != "" {
+				warning += "; using " + env.OpenCodePath
+			}
+			env.Warnings = append(env.Warnings, warning)
+		} else {
+			env.OpenCodePath = path
+		}
+	}
 
-	env.Env = ensurePath(env.Env, dirsOf(env.NodePath, env.PiPath, env.CommandCodePath, env.CodexPath)...)
+	env.Env = ensurePath(env.Env, dirsOf(env.NodePath, env.PiPath, env.CommandCodePath, env.CodexPath, env.OpenCodePath)...)
 	env.Path = envValue(env.Env, "PATH")
 
 	// The version probes are independent, so they run together: discovery
@@ -239,7 +271,7 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 		path  string
 		apply func(string)
 	}
-	probes := make([]versionProbe, 0, 4)
+	probes := make([]versionProbe, 0, 5)
 	if env.NodePath != "" {
 		probes = append(probes, versionProbe{"node", env.NodePath, func(version string) {
 			env.NodeVersion = version
@@ -259,6 +291,11 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 	if env.CodexPath != "" {
 		probes = append(probes, versionProbe{"codex", env.CodexPath, func(version string) {
 			env.CodexVersion = codexVersion(version)
+		}})
+	}
+	if env.OpenCodePath != "" {
+		probes = append(probes, versionProbe{"opencode", env.OpenCodePath, func(version string) {
+			env.OpenCodeVersion = openCodeVersion(version)
 		}})
 	}
 	versions := make([]string, len(probes))
@@ -317,6 +354,7 @@ type shellDump struct {
 	pi          string
 	commandCode string
 	codex       string
+	openCode    string
 	warning     string
 }
 
@@ -337,6 +375,7 @@ printf '\001NODE=%s\0' "$(command -v node 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
 printf '\001PI=%s\0' "$(command -v pi 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
 printf '\001COMMAND_CODE=%s\0' "$(command -v command-code 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
 printf '\001CODEX=%s\0' "$(command -v codex 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
+printf '\001OPENCODE=%s\0' "$(command -v opencode 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
 `
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -353,8 +392,8 @@ printf '\001CODEX=%s\0' "$(command -v codex 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
 		}
 		return shellDump{warning: msg}
 	}
-	env, node, pi, commandCode, codex := parseEnvDump(data)
-	result := shellDump{env: env, node: node, pi: pi, commandCode: commandCode, codex: codex}
+	env, node, pi, commandCode, codex, openCode := parseEnvDump(data)
+	result := shellDump{env: env, node: node, pi: pi, commandCode: commandCode, codex: codex, openCode: openCode}
 	if runCtx.Err() != nil {
 		result.warning = "login shell timed out"
 	}
@@ -367,7 +406,7 @@ printf '\001CODEX=%s\0' "$(command -v codex 2>/dev/null)" >> "$ACP_GUI_ENV_FILE"
 // parseEnvDump reads the NUL-separated output. Entries starting with 0x01
 // are our markers; everything else is an environment entry. Shell startup
 // noise before the first NUL would be ignored safely.
-func parseEnvDump(data []byte) (env []string, node, pi, commandCode, codex string) {
+func parseEnvDump(data []byte) (env []string, node, pi, commandCode, codex, openCode string) {
 	const marker = 0x01
 	for _, entry := range bytes.Split(data, []byte{0}) {
 		if len(entry) == 0 {
@@ -387,6 +426,8 @@ func parseEnvDump(data []byte) (env []string, node, pi, commandCode, codex strin
 				commandCode = string(value)
 			case "CODEX":
 				codex = string(value)
+			case "OPENCODE":
+				openCode = string(value)
 			}
 			continue
 		}
@@ -399,7 +440,7 @@ func parseEnvDump(data []byte) (env []string, node, pi, commandCode, codex strin
 		}
 		env = append(env, text)
 	}
-	return env, absoluteOrEmpty(node), absoluteOrEmpty(pi), absoluteOrEmpty(commandCode), absoluteOrEmpty(codex)
+	return env, absoluteOrEmpty(node), absoluteOrEmpty(pi), absoluteOrEmpty(commandCode), absoluteOrEmpty(codex), absoluteOrEmpty(openCode)
 }
 
 func absoluteOrEmpty(path string) string {
@@ -451,6 +492,19 @@ func codexVersion(version string) string {
 	return strings.TrimSpace(version)
 }
 
+// openCodeVersion trims the "opencode " prefix and a leading "v" so the
+// sidebar shows "v2.4.3" rather than "vopencode v2.4.3". Older builds print a
+// bare version, newer ones prefix the product name.
+func openCodeVersion(version string) string {
+	fields := strings.Fields(strings.TrimSpace(version))
+	if len(fields) == 0 {
+		return ""
+	}
+	value := fields[len(fields)-1]
+	value = strings.TrimSpace(strings.TrimPrefix(value, "opencode"))
+	return strings.TrimPrefix(strings.TrimPrefix(value, "v"), "V")
+}
+
 func majorVersion(version string) int {
 	version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(version), "v"))
 	if i := strings.IndexAny(version, ".-+ "); i >= 0 {
@@ -474,6 +528,7 @@ func fallbackTool(ctx context.Context, name string, env []string) string {
 			filepath.Join(home, ".local", "bin"),
 			filepath.Join(home, ".bun", "bin"),
 			filepath.Join(home, ".codex", "bin"),
+			filepath.Join(home, ".opencode", "bin"),
 			filepath.Join(home, "Library", "pnpm"),
 			filepath.Join(home, ".local", "share", "pnpm"),
 			filepath.Join(home, ".volta", "bin"),

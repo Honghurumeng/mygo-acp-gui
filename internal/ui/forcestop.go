@@ -87,7 +87,7 @@ func (a *App) forceStopDialog(c *mui.Context) {
 	}
 	mui.Modal(c, &a.ForceStopOpen, func() {
 		mui.Column(c).Gap(10).Width(380).Children(func() {
-			mui.Text(c, T("Force stop this agent process?")).FontSize(a.workspaceFont(16)).Bold()
+			mui.Text(c, T("Force stop the agent for this conversation?")).FontSize(a.workspaceFont(16)).Bold()
 			mui.Text(c, chat.name()).FontSize(a.workspaceFont(12)).Bold().SingleLine()
 			mui.Text(c, hint).FontSize(a.workspaceFont(10)).TextColor(t.TextMuted)
 			mui.Row(c).Gap(8).Justify(mui.End).Children(func() {

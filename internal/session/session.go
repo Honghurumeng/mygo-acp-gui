@@ -70,8 +70,15 @@ type Config struct {
 }
 
 // Session is a running agent process and ACP session.
+//
+// When shared is non-nil the Session is a view over a Shared process: it owns
+// one ACP session id and its callbacks, while the process, pipes and
+// initialize result belong to the anchor. shared == sh for the anchor too;
+// the anchor is the process owner and s == s.shared.anchor tells them apart.
 type Session struct {
 	cfg Config
+
+	shared *Shared
 
 	cmd    *exec.Cmd
 	pid    int
@@ -467,6 +474,7 @@ func (s *Session) LoadSessionAt(ctx context.Context, sessionID, cwd string) (Inf
 	if strings.TrimSpace(sessionID) == "" {
 		return Info{}, errors.New("session/load: empty session id")
 	}
+	oldID := s.currentSessionID()
 	if cwd == "" {
 		cwd = s.cfg.Workspace
 	}
@@ -490,6 +498,9 @@ func (s *Session) LoadSessionAt(ctx context.Context, sessionID, cwd string) (Inf
 	applySessionState(&s.info, state)
 	info := cloneInfo(s.info)
 	s.infoMu.Unlock()
+	if s.shared != nil {
+		s.shared.rekey(s, oldID)
+	}
 	return info, nil
 }
 
@@ -502,6 +513,7 @@ func (s *Session) NewSession(ctx context.Context, cwd string, mcpServers []any) 
 	if mcpServers == nil {
 		mcpServers = s.cfg.MCPServers
 	}
+	oldID := s.currentSessionID()
 	raw, err := s.client.Call(ctx, "session/new", acp.NewSessionParams{Cwd: cwd, MCPServers: mcpServers})
 	if err != nil {
 		return Info{}, fmt.Errorf("session/new: %w", err)
@@ -518,6 +530,9 @@ func (s *Session) NewSession(ctx context.Context, cwd string, mcpServers []any) 
 	applySessionState(&s.info, state)
 	info := cloneInfo(s.info)
 	s.infoMu.Unlock()
+	if s.shared != nil {
+		s.shared.rekey(s, oldID)
+	}
 	return info, nil
 }
 
@@ -533,6 +548,9 @@ func (s *Session) CloseSessionID(ctx context.Context, sessionID string) error {
 	}
 	if _, err := s.client.Call(ctx, "session/close", acp.CloseSessionParams{SessionID: sessionID}); err != nil {
 		return fmt.Errorf("session/close: %w", err)
+	}
+	if s.shared != nil {
+		s.shared.unregister(s, sessionID)
 	}
 	s.infoMu.Lock()
 	if s.info.SessionID == sessionID {
@@ -625,10 +643,14 @@ func (s *Session) currentSessionID() string {
 	return s.info.SessionID
 }
 
-// Close closes the ACP session, closes stdin, terminates the process group,
-// then waits for it. It is idempotent. A process killed on purpose is not an
-// error.
+// Close closes the session. A view of a Shared process only detaches its ACP
+// session and leaves the process and other conversations running; a
+// standalone session closes stdin, terminates the process group, then waits
+// for it. It is idempotent. A process killed on purpose is not an error.
 func (s *Session) Close() error {
+	if s.shared != nil && !s.ownsSharedProcess() {
+		return s.shared.detach(s)
+	}
 	s.closeRequested.Store(true)
 	s.closeOnce.Do(func() {
 		if sessionID := s.currentSessionID(); sessionID != "" {
@@ -715,6 +737,10 @@ func (s *Session) waitLoop() {
 
 	s.finishOnce.Do(func() { close(s.done) })
 
+	if s.ownsSharedProcess() {
+		s.shared.onExit(err, s.closeRequested.Load())
+		return
+	}
 	if s.ready.Load() && s.cfg.OnExit != nil {
 		expected := s.closeRequested.Load()
 		s.cfg.OnExit(Exit{
@@ -752,6 +778,16 @@ func (s *Session) handleNotification(method string, params json.RawMessage) {
 	if method != "session/update" {
 		return
 	}
+	if s.ownsSharedProcess() {
+		s.shared.dispatchNotification(params)
+		return
+	}
+	s.deliver(params)
+}
+
+// deliver parses one session/update for this view, applies its session metadata
+// and forwards it to OnUpdate. DeferUpdates buffers it until Activate.
+func (s *Session) deliver(params json.RawMessage) {
 	ev := parseEvent(s, cloneRaw(params))
 	if ev == nil {
 		return
@@ -803,6 +839,18 @@ func (s *Session) handleRequest(ctx context.Context, method string, params json.
 	if err := json.Unmarshal(params, &request); err != nil {
 		return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid permission params: " + err.Error()}
 	}
+	// In a shared process the permission belongs to the conversation named by
+	// the request's sessionId. OpenCode sends the parent ACP session id even
+	// for sub-agent tool calls.
+	if s.ownsSharedProcess() {
+		if view := s.shared.view(request.SessionID); view != nil {
+			return view.answerPermission(ctx, request)
+		}
+	}
+	return s.answerPermission(ctx, request)
+}
+
+func (s *Session) answerPermission(ctx context.Context, request acp.RequestPermissionParams) (any, error) {
 	if s.cfg.OnPermission == nil {
 		return acp.CancelledPermission(), nil
 	}
@@ -818,6 +866,13 @@ func (s *Session) protocolError(err error) {
 	if err != nil && s.cfg.OnProtocolError != nil {
 		s.cfg.OnProtocolError(err)
 	}
+}
+
+// ownsSharedProcess reports whether this Session is the anchor of a Shared
+// process (the process owner) rather than a per-conversation view or a
+// standalone session.
+func (s *Session) ownsSharedProcess() bool {
+	return s.shared != nil && s.shared.anchor == s
 }
 
 func (s *Session) withStderr(err error) error {

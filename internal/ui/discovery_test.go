@@ -31,6 +31,7 @@ func fakeDiscoveryEnvironment(t *testing.T, missing ...string) (string, agent.Re
 		"pi":           "1.5.2",
 		"command-code": "1.88.5",
 		"codex":        "codex-cli 0.169.0",
+		"opencode":     "2.2.5",
 	}
 	for name, version := range versions {
 		path := filepath.Join(bin, name)
@@ -91,7 +92,7 @@ func newDiscoveryApp(t *testing.T, resources string, resolve agent.ResolveOption
 	// these tests focused on the discovery status machine.
 	app.probeConfig = nil
 	app.probeModels = nil
-	app.savedSynced = map[string]bool{"pi": true, "command-code": true, "codex": true}
+	app.savedSynced = map[string]bool{"pi": true, "command-code": true, "codex": true, "opencode": true}
 	return app
 }
 
@@ -124,27 +125,28 @@ func TestDiscoveryPublishesStatusesAndKeepsAvailableAgents(t *testing.T) {
 	if app.ResolveError != "" {
 		t.Errorf("resolve error = %q", app.ResolveError)
 	}
-	if len(app.AgentStatuses) != 3 {
+	if len(app.AgentStatuses) != 4 {
 		t.Fatalf("statuses = %+v", app.AgentStatuses)
 	}
 	want := map[string]string{
 		agent.PiID:          AgentMissing,
 		agent.CommandCodeID: AgentReady,
 		agent.CodexID:       AgentReady,
+		agent.OpenCodeID:    AgentReady,
 	}
 	for _, status := range app.AgentStatuses {
 		if got := want[status.ID]; status.Status != got {
 			t.Errorf("%s status = %q, want %q (%s)", status.ID, status.Status, got, status.Detail)
 		}
 	}
-	if len(app.Agents) != 2 || app.Agents[0].ID != agent.CommandCodeID || app.Agents[1].ID != agent.CodexID {
+	if len(app.Agents) != 3 || app.Agents[0].ID != agent.CommandCodeID || app.Agents[1].ID != agent.CodexID || app.Agents[2].ID != agent.OpenCodeID {
 		t.Fatalf("available agents = %+v", app.Agents)
 	}
 	seen := map[string]bool{}
 	for _, id := range probed {
 		seen[id] = true
 	}
-	if len(probed) != 2 || !seen[agent.CommandCodeID] || !seen[agent.CodexID] {
+	if len(probed) != 3 || !seen[agent.CommandCodeID] || !seen[agent.CodexID] || !seen[agent.OpenCodeID] {
 		t.Errorf("probed = %v", probed)
 	}
 	// A draft created before discovery finished must pick up a ready agent.
@@ -154,7 +156,7 @@ func TestDiscoveryPublishesStatusesAndKeepsAvailableAgents(t *testing.T) {
 
 	tt := mui.NewTester(app.View, 1200, 760)
 	tt.Frame()
-	for _, text := range []string{"not-installed", "ready"} {
+	for _, text := range []string{"not-installed", "ready", "OpenCode v2.2.5"} {
 		if !tt.HasText(text) {
 			t.Errorf("sidebar status %q missing; texts: %q", text, tt.Texts())
 		}
@@ -173,6 +175,7 @@ func TestDiscoveryReportsNewerAgentVersions(t *testing.T) {
 			agent.PiID:          {Current: "1.5.2", Latest: "1.6.0"},
 			agent.CommandCodeID: {Current: "1.88.5", Latest: "1.88.5"},
 			agent.CodexID:       {Current: "0.169.0", Latest: "0.170.0"},
+			agent.OpenCodeID:    {Current: "2.2.5", Latest: "2.5.0"},
 		}
 	}
 
@@ -183,6 +186,7 @@ func TestDiscoveryReportsNewerAgentVersions(t *testing.T) {
 		agent.PiID:          "@earendil-works/pi-coding-agent",
 		agent.CommandCodeID: "command-code",
 		agent.CodexID:       "@openai/codex",
+		agent.OpenCodeID:    "@opencode/core",
 	}
 	if len(targets) != len(wantPackages) {
 		t.Fatalf("update targets = %+v", targets)
@@ -206,11 +210,60 @@ func TestDiscoveryReportsNewerAgentVersions(t *testing.T) {
 	if got := byID[agent.CodexID].LatestVersion; got != "0.170.0" {
 		t.Errorf("codex latest = %q, want 0.170.0", got)
 	}
+	if got := byID[agent.OpenCodeID].LatestVersion; got != "2.5.0" {
+		t.Errorf("opencode latest = %q, want 2.5.0", got)
+	}
 
 	tt := mui.NewTester(app.View, 1200, 760)
 	tt.Frame()
 	if !tt.HasText("Update available: v1.6.0") {
 		t.Errorf("update notice missing; texts: %q", tt.Texts())
+	}
+}
+
+// TestDiscoveryChecksOpenCodePackageForInstalledMajor covers the second npm
+// line: a 1.x CLI must be compared against opencode-ai, not @opencode/core.
+func TestDiscoveryChecksOpenCodePackageForInstalledMajor(t *testing.T) {
+	resources, resolve, bin := fakeDiscoveryEnvironment(t)
+	// The fake environment ships an opencode that prints 2.2.5; rewrite it
+	// as an installed 1.x CLI.
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '1.19.6'; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app := newDiscoveryApp(t, resources, resolve, func(context.Context, agent.LaunchSpec) error {
+		return nil
+	})
+	var targets []updatecheck.Target
+	app.checkUpdates = func(_ context.Context, got []updatecheck.Target) map[string]updatecheck.Result {
+		targets = append([]updatecheck.Target(nil), got...)
+		return map[string]updatecheck.Result{
+			agent.OpenCodeID: {Current: "1.19.6", Latest: "1.20.0"},
+		}
+	}
+
+	app.discover(context.Background())
+	app.Flush()
+
+	var openCode *updatecheck.Target
+	for i := range targets {
+		if targets[i].ID == agent.OpenCodeID {
+			openCode = &targets[i]
+		}
+	}
+	if openCode == nil {
+		t.Fatalf("no opencode target in %+v", targets)
+	}
+	if openCode.Package != "opencode-ai" || openCode.Current != "1.19.6" {
+		t.Errorf("opencode target = %+v, want opencode-ai at 1.19.6", *openCode)
+	}
+
+	byID := map[string]AgentStatus{}
+	for _, status := range app.AgentStatuses {
+		byID[status.ID] = status
+	}
+	if got := byID[agent.OpenCodeID].LatestVersion; got != "1.20.0" {
+		t.Errorf("opencode latest = %q, want 1.20.0", got)
 	}
 }
 
@@ -226,6 +279,8 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 			return errors.New("stdout is not clean ACP JSON")
 		case agent.CodexID:
 			return context.DeadlineExceeded
+		case agent.OpenCodeID:
+			return nil
 		default:
 			return nil
 		}
@@ -234,10 +289,10 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 	app.discover(context.Background())
 	app.Flush()
 
-	if got := calls.Load(); got != 3 {
+	if got := calls.Load(); got != 4 {
 		t.Fatalf("probe calls = %d, want one per builtin; statuses = %+v", got, app.AgentStatuses)
 	}
-	if len(app.AgentStatuses) != 3 {
+	if len(app.AgentStatuses) != 4 {
 		t.Fatalf("statuses = %+v", app.AgentStatuses)
 	}
 	byID := map[string]AgentStatus{}
@@ -255,7 +310,7 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 	if codex.Status != AgentError || codex.Detail != "initialize probe timed out after 5s" {
 		t.Errorf("codex = %+v", codex)
 	}
-	if len(app.Agents) != 1 || app.Agents[0].ID != agent.PiID {
+	if len(app.Agents) != 2 || app.Agents[0].ID != agent.PiID || app.Agents[1].ID != agent.OpenCodeID {
 		t.Fatalf("available agents = %+v", app.Agents)
 	}
 	if app.ResolveError != "" {
@@ -264,7 +319,7 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 }
 
 func TestDiscoveryReportsWhenNoAgentIsAvailable(t *testing.T) {
-	resources, resolve, _ := fakeDiscoveryEnvironment(t, "node", "pi", "command-code", "codex")
+	resources, resolve, _ := fakeDiscoveryEnvironment(t, "node", "pi", "command-code", "codex", "opencode")
 	app := newDiscoveryApp(t, resources, resolve, func(context.Context, agent.LaunchSpec) error {
 		t.Fatal("probe ran without a resolved launch spec")
 		return nil
@@ -279,7 +334,7 @@ func TestDiscoveryReportsWhenNoAgentIsAvailable(t *testing.T) {
 	if len(app.Agents) != 0 {
 		t.Fatalf("available agents = %+v", app.Agents)
 	}
-	for _, name := range []string{"pi", "Command Code", "Codex"} {
+	for _, name := range []string{"pi", "Command Code", "Codex", "OpenCode"} {
 		if !strings.Contains(app.ResolveError, name+": "+AgentMissing) {
 			t.Errorf("resolve error missing %s: %q", name, app.ResolveError)
 		}
@@ -313,7 +368,7 @@ func TestDiscoveryRestoresPreferredAgentAndRefreshes(t *testing.T) {
 	tt := mui.NewTester(app.View, 1200, 760)
 	app.retryDiscovery()
 	waitFor(t, app, tt, func() bool {
-		return !app.Resolving && len(app.AgentStatuses) == 3
+		return !app.Resolving && len(app.AgentStatuses) == 4
 	})
 	if got := probes.Load(); got < 6 {
 		t.Errorf("retry probed %d agents, want a second full sweep", got)

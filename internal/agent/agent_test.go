@@ -293,6 +293,108 @@ func TestCommandCodeLaunchSpec(t *testing.T) {
 	}
 }
 
+func TestOpenCodeLaunchSpec(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake executables use a shebang")
+	}
+	bin := t.TempDir()
+	openCode := fakeExecutable(t, bin, "opencode")
+	// No Node in this environment: a self-contained OpenCode binary must
+	// launch on its own.
+	env := Environment{
+		Env:             []string{"PATH=/usr/bin:/bin"},
+		OpenCodePath:    openCode,
+		OpenCodeVersion: "2.2.5",
+	}
+
+	spec, err := OpenCodeLaunchSpec(env)
+	if err != nil {
+		t.Fatalf("OpenCodeLaunchSpec: %v", err)
+	}
+	if spec.ID != OpenCodeID {
+		t.Errorf("id = %q", spec.ID)
+	}
+	if spec.Name != "OpenCode" {
+		t.Errorf("name = %q", spec.Name)
+	}
+	if spec.Command != openCode {
+		t.Errorf("command = %q, want %q", spec.Command, openCode)
+	}
+	if len(spec.Args) != 1 || spec.Args[0] != "acp" {
+		t.Errorf("args = %q, want [acp]", spec.Args)
+	}
+	if spec.Source != SourceBuiltin {
+		t.Errorf("source = %q", spec.Source)
+	}
+	if spec.Version != "2.2.5" {
+		t.Errorf("version = %q", spec.Version)
+	}
+	if spec.LoginHint != "opencode auth login" {
+		t.Errorf("login hint = %q", spec.LoginHint)
+	}
+	if !strings.Contains(envValue(spec.Env, "PATH"), bin) {
+		t.Errorf("PATH %q does not contain %q", envValue(spec.Env, "PATH"), bin)
+	}
+
+	env.OpenCodePath = ""
+	if _, err := OpenCodeLaunchSpec(env); err == nil {
+		t.Error("missing opencode was accepted")
+	}
+}
+
+func TestOpenCodeVersion(t *testing.T) {
+	cases := map[string]string{
+		"2.2.5":           "2.2.5",
+		"v2.4.3":          "2.4.3",
+		"opencode v2.4.3": "2.4.3",
+		"opencode 2.4.3":  "2.4.3",
+		"  2.4.3 ":        "2.4.3",
+		"":                "",
+	}
+	for input, want := range cases {
+		if got := openCodeVersion(input); got != want {
+			t.Errorf("openCodeVersion(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestOpenCodeUpdatePackage(t *testing.T) {
+	cases := map[string]string{
+		"1.19.6": "opencode-ai",
+		"1.0.0":  "opencode-ai",
+		"0.9.3":  "opencode-ai",
+		"2.0.0":  "@opencode/core",
+		"2.4.3":  "@opencode/core",
+		"3.1.0":  "@opencode/core",
+		"v2.4.3": "@opencode/core",
+		// Unknown versions keep the table's current package.
+		"":        "",
+		"nightly": "",
+	}
+	for input, want := range cases {
+		if got := openCodeUpdatePackage(input); got != want {
+			t.Errorf("openCodeUpdatePackage(%q) = %q, want %q", input, got, want)
+		}
+	}
+
+	// A result without a resolvable version falls back to the 2.x package.
+	result := LaunchResult{BuiltinAgent: BuiltinAgent{
+		Package:           "@opencode/core",
+		PackageForVersion: openCodeUpdatePackage,
+	}}
+	if got := result.UpdatePackage(); got != "@opencode/core" {
+		t.Errorf("UpdatePackage() without version = %q", got)
+	}
+	result.Spec.Version = "1.19.6"
+	if got := result.UpdatePackage(); got != "opencode-ai" {
+		t.Errorf("UpdatePackage() for 1.19.6 = %q", got)
+	}
+	result.Spec.Version = "2.4.3"
+	if got := result.UpdatePackage(); got != "@opencode/core" {
+		t.Errorf("UpdatePackage() for 2.4.3 = %q", got)
+	}
+}
+
 func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake executables use a shebang")
@@ -317,11 +419,13 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 		CommandCodeVersion: "1.88.5",
 		CodexPath:          fakeExecutable(t, bin, "codex"),
 		CodexVersion:       "codex-cli 0.169.0",
+		OpenCodePath:       fakeExecutable(t, bin, "opencode"),
+		OpenCodeVersion:    "2.2.5",
 	}
 
 	results := BuiltinLaunchResults(root, env, nil)
-	if len(results) != 3 {
-		t.Fatalf("results = %+v, want pi, command-code and codex", results)
+	if len(results) != 4 {
+		t.Fatalf("results = %+v, want pi, command-code, codex and opencode", results)
 	}
 	for _, result := range results {
 		if result.Err != nil {
@@ -331,14 +435,14 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 			t.Errorf("missing metadata: %+v", result.BuiltinAgent)
 		}
 	}
-	if results[0].ID != PiID || results[1].ID != CommandCodeID || results[2].ID != CodexID {
-		t.Errorf("order = %q, %q, %q", results[0].ID, results[1].ID, results[2].ID)
+	if results[0].ID != PiID || results[1].ID != CommandCodeID || results[2].ID != CodexID || results[3].ID != OpenCodeID {
+		t.Errorf("order = %q, %q, %q, %q", results[0].ID, results[1].ID, results[2].ID, results[3].ID)
 	}
 
-	// A broken pi must not hide working Command Code and Codex installs.
+	// A broken pi must not hide working Command Code, Codex and OpenCode installs.
 	env.PiPath = ""
 	results = BuiltinLaunchResults(root, env, nil)
-	if len(results) != 3 {
+	if len(results) != 4 {
 		t.Fatalf("results = %+v, want all rows", results)
 	}
 	if results[0].Err == nil || !strings.Contains(results[0].Err.Error(), "pi") {
@@ -349,6 +453,9 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 	}
 	if results[2].Err != nil || results[2].Spec.ID != CodexID {
 		t.Errorf("codex = %+v", results[2])
+	}
+	if results[3].Err != nil || results[3].Spec.ID != OpenCodeID {
+		t.Errorf("opencode = %+v", results[3])
 	}
 }
 
@@ -361,6 +468,7 @@ func TestResolveEnvironmentLoginShell(t *testing.T) {
 	fakeExecutable(t, bin, "pi")
 	fakeExecutable(t, bin, "command-code")
 	fakeExecutable(t, bin, "codex")
+	fakeExecutable(t, bin, "opencode")
 	shell := filepath.Join(t.TempDir(), "fake-shell")
 	script := "#!/bin/sh\nexec /bin/sh -c \"$2\"\n"
 	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
@@ -397,6 +505,12 @@ func TestResolveEnvironmentLoginShell(t *testing.T) {
 	}
 	if env.CodexVersion != "0.169.0" {
 		t.Errorf("codex version = %q", env.CodexVersion)
+	}
+	if env.OpenCodePath != filepath.Join(bin, "opencode") {
+		t.Errorf("opencode = %q, want fake opencode; warnings=%v", env.OpenCodePath, env.Warnings)
+	}
+	if env.OpenCodeVersion != "2.2.5" {
+		t.Errorf("opencode version = %q", env.OpenCodeVersion)
 	}
 	if !strings.Contains(envValue(env.Env, "PATH"), bin) {
 		t.Errorf("resolved PATH lost the fake bin: %q", envValue(env.Env, "PATH"))
@@ -548,6 +662,9 @@ func fakeExecutable(t *testing.T, dir, name string) string {
 	}
 	if name == "codex" {
 		version = "codex-cli 0.169.0"
+	}
+	if name == "opencode" {
+		version = "2.2.5"
 	}
 	script := "#!/bin/sh\necho " + version + "\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/reed/acp-gui/internal/codexprovider"
 )
@@ -17,6 +18,15 @@ type BuiltinAgent struct {
 	// disables the check. It is not a catalog and is never installed by the
 	// app.
 	Package string
+	// PackageForVersion picks the npm package from the installed CLI version
+	// when one agent spans several npm lines. OpenCode publishes 1.x as
+	// opencode-ai and 2.x as @opencode/core, so the lookup has to follow the
+	// installed major. Nil means the fixed Package.
+	PackageForVersion func(version string) string
+	// SharedProcess spawns one agent process and attaches several ACP
+	// sessions to it instead of starting a process per conversation. Only set
+	// it for agents whose adapter keeps concurrent sessions alive (OpenCode).
+	SharedProcess bool
 }
 
 // Builtins is the fixed list this app supports.
@@ -39,6 +49,20 @@ var Builtins = []BuiltinAgent{
 		InstallHint: "Install Node.js 22+ and the Codex CLI, then run: codex login (see docs/design/codex.md).",
 		Package:     "@openai/codex",
 	},
+	{
+		ID:          OpenCodeID,
+		Name:        "OpenCode",
+		InstallHint: "Install OpenCode, then run: opencode auth login (see docs/design/opencode.md).",
+		// OpenCode spans two npm lines: opencode-ai publishes 1.x, and
+		// @opencode/core is released in lockstep with the 2.x CLI. The lookup
+		// follows the installed major; @opencode/core is the fallback when the
+		// version cannot be parsed.
+		Package:           "@opencode/core",
+		PackageForVersion: openCodeUpdatePackage,
+		// opencode acp keeps concurrent sessions in one process, including
+		// sessions from different workspaces (see docs/design/multi-session.md).
+		SharedProcess: true,
+	},
 }
 
 // IsBuiltinID reports whether id belongs to the hand-maintained table.
@@ -59,6 +83,18 @@ type LaunchResult struct {
 	Err  error
 }
 
+// UpdatePackage is the npm package to ask about for this install. It follows
+// the installed CLI version when the builtin spans several npm lines and is
+// empty when the agent has no update source.
+func (r LaunchResult) UpdatePackage() string {
+	if r.PackageForVersion != nil {
+		if pkg := r.PackageForVersion(strings.TrimSpace(r.Spec.Version)); pkg != "" {
+			return pkg
+		}
+	}
+	return r.Package
+}
+
 // BuiltinLaunchResults resolves every builtin agent independently. A
 // missing or invalid agent does not hide the others.
 func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *codexprovider.Config) []LaunchResult {
@@ -73,6 +109,8 @@ func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *c
 			spec, err = CommandCodeLaunchSpec(env)
 		case CodexID:
 			spec, err = CodexLaunchSpec(resourcesDir, env, codexProvider)
+		case OpenCodeID:
+			spec, err = OpenCodeLaunchSpec(env)
 		default:
 			err = fmt.Errorf("unknown builtin agent: %s", builtin.ID)
 		}
