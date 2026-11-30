@@ -38,8 +38,10 @@
   repo 根相对、目录不带末尾 `/`；`Load`（Git 面板）不读忽略列表，因为面板不展示被忽略文件。
 - 解析按 NUL 分隔，文件名不经过 shell；重命名记录保留 `OrigPath` 用于提示。
 - 同一文件可以同时出现在 Staged 和 Changes（例如 `RM`）。冲突显示为 `!`，归入 Changes。
-- “Staged” 和 “Changes” 都显示状态字母、文件名和目录；目录在文件名同一行后面（灰色小字，超长截断），
-  不再另起一行。`＋` 暂存、`－` 取消暂存，标题旁提供 Discard all / Unstage all / Stage all；
+- “Staged” 和 “Changes” 都显示状态字母、文件名和目录；目录在文件名同一行后面（灰色小字），
+  不再另起一行。整行按实际宽度截断：文件名先占够，目录跟在后面由布局在行尾裁掉并加省略号，
+  不用固定字符数（固定字符数会在还有空位的行里提前出现省略号）。
+  `＋` 暂存、`－` 取消暂存，标题旁提供 Discard all / Unstage all / Stage all；
   Discard all 用危险色放在 Stage all 左侧，点击先弹确认框。
 - 点文件名打开 diff 卡片后，对应文件行保持主题 `Selection` 选中底色（同路径的 staged / unstaged
   两侧分别判断），指针移开也不消失；关闭卡片、打开另一个文件或切换 workspace 时清除。
@@ -64,6 +66,8 @@
   只比较第一父提交；二进制文件计文件数但不计行数。读取在 goroutine 中异步进行，带 generation + workspace + hash 守卫；
   卡片打开时显示 `Reading…`，失败显示 git 错误，不阻塞图表。
 - 点击提交行展开该提交相对第一父提交的文件列表，再点收起；同屏只展开一个。文件行显示状态字母 + 文件名 + 目录（同一行），
+  截断规则与 Staged/Changes 行相同：共用 `gitPathLabel` 把文件名和灰色目录画成一个 `RichText`，
+  文件名先占够、目录在行尾按实际宽度裁，不会在还有空位时提前出现省略号；
   `A` 绿、`D` 红、`M`/`T` 黄、`R`/`C` 用强调色。展开高度计入 lane 的 y 坐标，泳道在文件列表左侧继续。
 - 文件行可点，打开与 Staged/Changes 相同的 diff 卡片并保持该行的 `Selection` 选中底色，标题为
   `Commit <7 位 hash> · <path>`；侧文本用

@@ -861,6 +861,66 @@ func TestGitPanelExpandsCommitFiles(t *testing.T) {
 	}
 }
 
+// TestGitFileRowsCutPathsAtTheRowEdge keeps the changes list and the
+// history's file list from ending a name or directory with an ellipsis at a
+// fixed rune count: the row carries the whole path, and layout shortens it
+// only where the row runs out of room.
+func TestGitFileRowsCutPathsAtTheRowEdge(t *testing.T) {
+	workspace := initGitPanelRepo(t)
+	committed := "internal/ui/components/panels/deeply-nested/very-long-file-name.txt"
+	changed := "changed/long/path/for/the/changes/list/file.go"
+	writeGitPanelFile(t, workspace, committed, "one\n")
+	writeGitPanelFile(t, workspace, changed, "one\n")
+	runGitPanelCommand(t, workspace, "add", ".")
+	runGitPanelCommand(t, workspace, "commit", "-q", "-m", "long paths")
+	writeGitPanelFile(t, workspace, changed, "two\n")
+
+	app, tt := newGitPanelApp(t, workspace)
+	waitFor(t, app, tt, func() bool {
+		return app.Git.Checked && !app.Git.Loading && len(app.Git.Commits) == 1 && len(app.Git.Changes) == 1
+	})
+	app.RightPanelWidth = rightPanelMaxWidthCap
+	tt.Frame()
+	if err := tt.Click("long paths"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool {
+		return app.Git.CommitOpen != "" && !app.Git.CommitFilesBusy
+	})
+
+	rows := []struct{ path, row string }{
+		{committed, "Commit diff of " + committed},
+		{changed, "Diff of " + changed},
+	}
+	// wide checks that each row's path text holds the whole name and
+	// directory and stops at the row's edge. The widest panel has room for
+	// both paths; narrow then puts them in rows where layout must cut them.
+	wide := true
+	check := func() {
+		t.Helper()
+		tt.Frame()
+		for _, r := range rows {
+			name, dir := filepath.Base(r.path), filepath.Dir(r.path)
+			text, ok := tt.Find(name + " " + dir)
+			if !ok {
+				t.Errorf("wide = %v: %q row does not carry its whole path; texts: %q", wide, name, tt.Texts())
+				continue
+			}
+			row, ok := tt.Find(r.row)
+			if !ok {
+				t.Fatalf("no row for %q; texts: %q", r.path, tt.Texts())
+			}
+			if text.X+text.W > row.X+row.W+0.5 {
+				t.Errorf("wide = %v: %q text ends at %.1f, past the row's %.1f",
+					wide, name, text.X+text.W, row.X+row.W)
+			}
+		}
+	}
+	check()
+	wide, app.RightPanelWidth = false, rightPanelMinWidth
+	check()
+}
+
 func TestGitPanelHoverShowsCommitDetailsAndCopiesHash(t *testing.T) {
 	workspace := initGitPanelRepo(t)
 	writeGitPanelFile(t, workspace, "hello.txt", "hello\nworld\n")

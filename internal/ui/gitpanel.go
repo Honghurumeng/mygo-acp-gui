@@ -922,11 +922,6 @@ func (a *App) gitFileRow(c *mui.Context, file git.File, staged bool) {
 		color = t.Warning
 	}
 	path := file.Path
-	name := filepath.Base(path)
-	dir := filepath.Dir(path)
-	if dir == "." {
-		dir = ""
-	}
 	busy := a.Git.Busy != "" || a.Git.Loading
 	selected := a.gitPreviewSelected(path, "", staged)
 
@@ -947,10 +942,7 @@ func (a *App) gitFileRow(c *mui.Context, file git.File, staged bool) {
 			preview.Background(preview.AnimateColor("bg", t.SurfaceHover.Alpha(hover), mui.Snappy))
 		}
 		preview.Children(func() {
-			mui.Text(c, truncate(name, 24)).FontSize(a.gitFont(10)).SingleLine()
-			if dir != "" {
-				mutedText(c, truncate(dir, 20), a.gitFont(8)).SingleLine()
-			}
+			gitPathLabel(c, path, a.gitFont(10), a.gitFont(8))
 		})
 		if preview.Clicked() {
 			a.openGitPreview(file, staged)
@@ -973,6 +965,23 @@ func (a *App) gitFileRow(c *mui.Context, file git.File, staged bool) {
 			}
 		}
 	})
+}
+
+// gitPathLabel is the name of a changed file with its muted directory after
+// it, on one line: the name takes the room it needs and layout cuts the
+// directory where the row ends. Cutting either at a fixed rune count, as the
+// rows first did, ended the path in an ellipsis while the row still had room
+// for the rest of it.
+func gitPathLabel(c *mui.Context, path string, nameSize, dirSize float32) mui.Element {
+	name, dir := filepath.Base(path), filepath.Dir(path)
+	if dir == "." {
+		dir = ""
+	}
+	spans := []mui.Span{{Text: name}}
+	if dir != "" {
+		spans = append(spans, mui.Span{Text: " " + dir, Size: dirSize, Color: c.Theme().TextMuted})
+	}
+	return mui.RichText(c, spans...).FontSize(nameSize).Grow(1).MinWidth(0).SingleLine()
 }
 
 // gitPreviewSelected reports whether the floating diff card shows this side

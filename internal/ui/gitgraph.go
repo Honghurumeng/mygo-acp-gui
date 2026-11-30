@@ -6,7 +6,6 @@
 package ui
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -457,11 +456,6 @@ func (a *App) gitGraphFile(c *mui.Context, hash string, file git.CommitFile) {
 	t := c.Theme()
 	code, color := commitFileMark(file.Status, t)
 	path := file.Path
-	name := filepath.Base(path)
-	dir := filepath.Dir(path)
-	if dir == "." {
-		dir = ""
-	}
 	selected := a.gitPreviewSelected(path, hash, false)
 	row := mui.ButtonBase(c).FillWidth().Height(gitGraphFileHeight).Gap(5).
 		Justify(mui.Start).AlignItems(mui.Center).Padding(0, 4).Radius(4).
@@ -476,10 +470,7 @@ func (a *App) gitGraphFile(c *mui.Context, hash string, file git.CommitFile) {
 	}
 	row.Children(func() {
 		mui.Text(c, code).Font("monospace").FontSize(a.gitFont(8)).TextColor(color).Shrink(0)
-		mui.Text(c, truncate(name, 22)).FontSize(a.gitFont(9)).SingleLine()
-		if dir != "" {
-			mutedText(c, truncate(dir, 18), a.gitFont(8)).SingleLine()
-		}
+		gitPathLabel(c, path, a.gitFont(9), a.gitFont(8))
 	})
 	if row.Clicked() {
 		a.openGitCommitPreview(hash, file)
