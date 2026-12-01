@@ -130,6 +130,12 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `agent_thought_chunk`（实时 `thinking_delta` 和历史回放都走这个类型）累积到当前助手行的 `Thought`，渲染为回答上方的「Thinking」折叠块，默认收起；只有推理没有正文的空行不会画出来。
 - 片段折叠：连续的思考块、工具卡片和状态通知收进一行 `N 段思考 · M 个工具调用 · K 条状态通知`（`RoleDetails`，计数条出现在该段第一条被折叠行的位置，点开按原顺序插回）；遇到 assistant 正文、未折叠的系统提示（错误、`Stopped by user.`、扩展 notify）、回合结尾或新 prompt 就断开并重新计数，所以默认只看到正文和最终总结。展开状态按该段首行 id 存在 `Chat.DetailsOpen`（内存，不落盘），相邻片段互不影响；没有 prompt 的前置行和子代理 transcript 保持原样（见 [toolcards.md](toolcards.md)）。
 
+## 输入框焦点与光标
+
+- 点击 composer 卡片内任何位置（chip、grip、空白 padding、模型/mode/分支 popover）都要把焦点还给输入框：MyGo 按下时会把焦点交给被按的控件，否则之后的按键会落空，光标也不再绘制。composer 在 `stack.PressedInside()` 后调用 `input.Focus()`（可覆盖 chip、grip、空白、popover 以及输入框上方的 question/mention/附件面板）；Jump/权限等 modal 打开时 MyGo 把焦点移进弹窗，关闭后自动归还给打开前的输入框。
+- 输入框获得焦点时 composer 每 530ms 主动请求一帧：MyGo 在最后一次输入 30 秒后停止调度光标闪烁帧，最后一帧可能停在隐藏相位，光标会一直不出现；主动续帧让光标像普通编辑器一样持续闪烁。
+- 测试：`internal/ui/composer_test.go` 的 `TestComposerControlsKeepTheCaret`、`TestComposerCaretKeepsBlinking`。
+
 ## 图片
 
 - 文件对话框选择 png/jpg/jpeg/gif/webp/bmp，最多 4 张、每张 15 MB。

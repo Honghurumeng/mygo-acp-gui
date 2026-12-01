@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
@@ -478,6 +480,96 @@ func TestCommandPaletteKeepsComposerFocus(t *testing.T) {
 	tt.Type("p")
 	if got := current(app).Input; got != "/p" {
 		t.Fatalf("input after palette opened = %q", got)
+	}
+}
+
+// Using the composer's own controls must not strand the keyboard on them: a
+// chip, a popover item or Send would otherwise take the focus, the caret
+// would leave the input, and the next keystrokes would go nowhere.
+func TestComposerControlsKeepTheCaret(t *testing.T) {
+	app, tt := newFakeApp(t)
+	connect(t, app, tt)
+	tt.Frame()
+	if err := tt.Click("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("hello")
+	tt.Frame()
+
+	if err := tt.Click("Session mode: Standard"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.Focused("Message") {
+		t.Fatal("the mode chip took the focus from the composer")
+	}
+	if err := tt.Click("Plan"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.Focused("Message") {
+		t.Fatal("picking a mode took the focus from the composer")
+	}
+	waitFor(t, app, tt, func() bool { return current(app).ConfigBusy == "" })
+	tt.Type("!")
+	tt.Frame()
+	if got := current(app).Input; got != "hello!" {
+		t.Fatalf("input after the mode pick = %q, want %q", got, "hello!")
+	}
+
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool { return current(app).Input == "" })
+	if !tt.Focused("Message") {
+		t.Fatal("Send took the focus from the composer")
+	}
+	tt.Type("more")
+	tt.Frame()
+	if got := current(app).Input; got != "more" {
+		t.Fatalf("input after sending with the mouse = %q, want %q", got, "more")
+	}
+}
+
+// MyGo stops asking for frames 30 seconds after the last change and can
+// leave the caret frozen hidden. The composer keeps the blink going, so
+// two frames a blink apart differ with no input at all.
+func TestComposerCaretKeepsBlinking(t *testing.T) {
+	app, tt := newFakeApp(t)
+	// The Git panel's spinners animate on their own; keep the window quiet
+	// so only the composer's blink asks for frames.
+	app.GitPanelOpen = false
+	tt.Frame()
+	if err := tt.Click("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("abc")
+	tt.Frame()
+	r, ok := tt.Find("Message")
+	if !ok {
+		t.Fatalf("composer input missing; texts: %q", tt.Texts())
+	}
+	crop := func() []byte {
+		img := tt.Image()
+		out := make([]byte, 0, int(r.W)*int(r.H)*4)
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			i := img.PixOffset(int(r.X), y)
+			out = append(out, img.Pix[i:i+int(r.W)*4]...)
+		}
+		return out
+	}
+
+	tt.Advance(31 * time.Second)
+	first := crop()
+	tt.Advance(composerBlink)
+	second := crop()
+	if bytes.Equal(first, second) {
+		t.Fatal("the caret stopped blinking after the 30s cutoff")
+	}
+	tt.Advance(composerBlink)
+	third := crop()
+	if !bytes.Equal(first, third) {
+		t.Fatal("the caret does not come back a blink later")
 	}
 }
 

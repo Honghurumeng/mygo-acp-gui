@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
@@ -14,6 +15,10 @@ const (
 	minComposerHeight     = 120
 	maxComposerHeight     = 340
 	commandPanelWidth     = 520
+	// composerBlink is MyGo's caret blink interval. The composer keeps
+	// asking for a frame each blink: MyGo stops scheduling them 30s after
+	// the last change, and the caret can then freeze in its hidden phase.
+	composerBlink = 530 * time.Millisecond
 )
 
 // composer draws the draggable input card and its row of session controls.
@@ -24,7 +29,8 @@ func (a *App) composer(c *mui.Context) {
 	}
 	t := c.Theme()
 	c.Key("composer")
-	mui.Column(c).Padding(0, 16, 12, 16).Children(func() {
+	stack := mui.Column(c).Padding(0, 16, 12, 16)
+	stack.Children(func() {
 		a.questionPanel(c, chat)
 		a.planPanel(c, chat)
 		a.mentionPalette(c, chat)
@@ -149,6 +155,17 @@ func (a *App) composer(c *mui.Context) {
 					a.sendButton(c, chat)
 				})
 			})
+
+			// A press on a chip, the grip, the card's padding, one of its
+			// popovers or a panel above it gives the keyboard focus to what
+			// was pressed, and the caret leaves the input. Give it back, so
+			// using the composer's controls never breaks typing.
+			if chat.canType() && stack.PressedInside() && !input.Focused() {
+				input.Focus()
+			}
+			if input.Focused() {
+				c.After(composerBlink)
+			}
 		})
 	})
 }
