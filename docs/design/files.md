@@ -21,7 +21,7 @@
   第二行是 workspace 目录名、`⑂ 分支`、`N changed`。没有 Git 时显示 `no Git`，Git 读取失败但树正常时
   显示 `status unavailable` 并把完整错误放在 tooltip。
 - 面板正文：错误 / 提示 / Git status 警告 → 文件树。workspace 根下的项目立即可见，文件夹默认折叠。
-- 文件行：折叠箭头 / 文件占位、folder/open-folder 或按类型区分图标（代码 `<>`、JSON `{}`、图片画框、
+- 文件行：`expandArrow` 折叠标记（方块内两段线；收起朝右、展开朝下）/ 文件占位、folder/open-folder 或按类型区分图标（代码 `<>`、JSON `{}`、图片画框、
   文档文本线、shell `>_`、配置齿轮、未知类型页面）、名称、Git 状态字母（文件）或
   Accent 圆点（该文件夹下有变化）。行高随 Git 字号缩放，右侧留 12 DIP 给滚动条；每深一层左侧多缩进
   12 DIP，根层缩进也是 12 DIP，子项与仓库列表左缘对齐、层级一眼可辨。缩进放在左侧 padding，不能用

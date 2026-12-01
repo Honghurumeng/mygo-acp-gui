@@ -329,14 +329,14 @@ func (a *App) zoomPreview(factor, boxW, boxH, cx, cy float32) {
 func (a *App) previewToolbar(c *mui.Context, boxW, boxH float32) {
 	view := &a.ImageView
 	mui.Row(c).Gap(6).AlignItems(mui.Center).Justify(mui.End).Children(func() {
-		if previewGlyphButton(c, "−", T("Zoom out")) {
+		if previewGlyphButton(c, T("Zoom out"), false) {
 			a.zoomPreview(1/previewZoomStep, boxW, boxH, boxW/2, boxH/2)
 		}
 		percent := Tf("%d%%", int(math.Round(float64(view.Zoom*100))))
 		if quietButton(c, percent).Tooltip(T("Reset zoom")).Clicked() {
 			view.fit()
 		}
-		if previewGlyphButton(c, "+", T("Zoom in")) {
+		if previewGlyphButton(c, T("Zoom in"), true) {
 			a.zoomPreview(previewZoomStep, boxW, boxH, boxW/2, boxH/2)
 		}
 		if a.canDownloadPreview() && quietButton(c, T("Download")).Clicked() {
@@ -348,21 +348,10 @@ func (a *App) previewToolbar(c *mui.Context, boxW, boxH float32) {
 	})
 }
 
-// previewGlyphButton is a compact action of the preview: the quiet button's
-// look at the toolbar's size, with its glyph as text and a full label for
-// assistive technology and tests.
-func previewGlyphButton(c *mui.Context, glyph, label string) bool {
-	t := c.Theme()
-	b := buttonBase(c, label).Size(26, 22).Center().Tooltip(label)
-	fill := t.Background
-	switch {
-	case b.Pressed():
-		fill = t.SurfacePressed
-	case b.Hovered():
-		fill = t.SurfaceHover
-	}
-	b.Background(fill).TextColor(t.Text)
-	b.Children(func() { mui.Text(c, glyph) })
+// previewGlyphButton is a compact action of the preview: a signButton at the
+// toolbar's size and a full label for assistive technology and tests.
+func previewGlyphButton(c *mui.Context, label string, plus bool) bool {
+	b := signButton(c, label, plus, 13).Size(26, 22).Center().Tooltip(label)
 	return b.Clicked()
 }
 

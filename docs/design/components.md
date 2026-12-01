@@ -53,13 +53,21 @@
   `.Selectable()` / `.Grow()` / `.Tooltip()`。
 - `caption(c, text)`：9px 单行次要文字，用于计数、状态、微提示。
 - `sectionLabel(c, text)`：9px 加粗组标题；padding、Grow、旁边的数量由调用方叠加。
+- `expandArrow(c, open, size)`：展开/折叠标记，在 `size × size` 的方块里用两条圆头线段画 chevron
+  （收起朝右、展开朝下），替代 `▸` / `▾` 字形；两条线在尖端张成 110° 钝角，图形只占方块的 90%，
+  方块本身保持不动，换向时行高、缩进和后面文字的位置都不变，两段线也比实心三角更贴近正文笔画。
+  Workspace 标题、文件树、Git 提交、工具卡片、turn details、subagent 卡片共用。
+- `signButton(c, label, plus, size)`：面是画出来的 `+` / `−` 的安静按钮（`quietButtonBase` 去掉文字后
+  加 `signGlyph`），用于字号步进、预览缩放、New task、Add workspace、附件和 Stage/Unstage。
+  `signGlyph` 与 `expandArrow` 同一套规则：`size × size` 方块、线宽 `max(1.2, size*0.12)`、圆头圆角，
+  两条线各占方块 54%；不再混用 `＋` / `+` / `−` 字形。颜色取 `t.Text`，禁用时随按钮整体半透明。
 - `surfaceCard(c, e)`：给任意元素加 8 DIP 圆角与 `t.Surface` 背景；Gap/Padding/方向仍由调用方决定，
   用于工具调用卡片和附件行。
 - `sunkenSurface(t)`：比面板 Surface 深一阶的派生色，用于窗口最右缘的图标栏；比例与原因见 [themes.md](themes.md)。
 - `buttonBase(c, label)`：所有按钮的共同形状，取自侧栏「⋯」按钮：8 DIP 圆角、`Padding(4, 6)`、无边框；
   只设 label 与几何，文字和填充由下面三个变体加。
 - `quietButton(c, label)`：默认按钮（「⋯」那种扁平胶囊）：`t.Background` 填充、hover/pressed 变色、无边框；
-  `Cancel`、`Refresh`、菜单/弹窗里的普通动作都用它。
+  `Cancel`、`Refresh`、菜单/弹窗里的普通动作都用它。`quietButtonBase` 是它去掉文字后的形状，供只有图标面的按钮复用。
 - `primaryButton(c, label)`：主操作，同一形状但用 `t.Accent` 填充；窗口非激活时退回 `quietButton` 的灰底，
   与 MyGo 自带 `PrimaryButton` 行为一致。`Send`、`Save`、`Apply`、`Commit` 用它。
 - `dangerButton(c, label)`：破坏性操作，`quietButton` 形状 + `t.Danger` 文字颜色（`Delete`、`Stop`、拒绝授权）。
@@ -74,9 +82,9 @@
 - 这些样式函数保持无状态，不用 `mui.Local`；有跨帧状态的组件放 `components.go`。
 - `caption` 强制 `SingleLine`，可能很长、需要换行的文本用 `mutedText`。
 - 可交互组件保留 label，`Tester` 断言（`tt.Click("Allow once")` 一类）不依赖具体样式。
-- 项目里不再直接调用 `mui.Button` / `mui.PrimaryButton`；新增按钮一律走上面三个变体，需要更宽的点击区或
+- 项目里不再直接调用 `mui.Button` / `mui.PrimaryButton`；新增按钮一律走上面几个变体，需要更宽的点击区或
   字号时在返回值上叠加 `.Padding` / `.FontSize`。ButtonBase 的列表行（会话、存档、workspace 标题、git 文件行）
-  不是按钮外观，保留各自的选中/hover 背景。
+  不是按钮外观，保留各自的选中/hover 背景。加号、减号按钮用 `signButton`，不要再写字形 `＋` / `−`。
 - 只有图标的按钮（右侧 `rightRailButton`）同样从 `buttonBase` 起手，用 `Label()` 保留完整句子（同时作 tooltip），
   例如 `Hide Git panel`；激活态用 `t.Accent.Alpha(0.14)` 底 + Accent 图标，不用文字。
 

@@ -120,7 +120,7 @@ func (a *App) sidebar(c *mui.Context) {
 			mui.Column(c).Gap(8).Padding(0, 0, 10, 0).Grow(1).Children(func() {
 				mui.Row(c).Gap(6).AlignItems(mui.Center).Padding(0, 14, 0, 12).Children(func() {
 					mui.Text(c, T("Workspaces")).FontSize(a.workspaceFont(10)).Bold().TextColor(t.TextMuted).Grow(1)
-					if quietButton(c, "＋").Label(T("Add workspace")).FontSize(a.workspaceFont(13)).Clicked() {
+					if signButton(c, T("Add workspace"), true, a.workspaceFont(13)).Clicked() {
 						a.addWorkspace()
 					}
 				})
@@ -210,11 +210,7 @@ func (a *App) workspaceGroup(c *mui.Context, workspace string) {
 		head := mui.ButtonBase(c).Grow(1).Gap(5).Padding(4, 8).Radius(8).
 			Background(t.Background)
 		head.Children(func() {
-			arrow := "▸"
-			if !collapsed {
-				arrow = "▾"
-			}
-			mutedText(c, arrow, a.workspaceFont(10))
+			expandArrow(c, !collapsed, a.workspaceFont(10))
 			title := mui.Text(c, display).FontSize(a.workspaceFont(11)).Bold().Grow(1).SingleLine()
 			if removed {
 				title.TextColor(t.TextMuted)
@@ -257,7 +253,7 @@ func (a *App) workspaceGroup(c *mui.Context, workspace string) {
 		}
 
 		if !removed {
-			plus := quietButton(c, "＋").Label(Tf("New conversation in %s", label)).FontSize(a.workspaceFont(12))
+			plus := signButton(c, Tf("New conversation in %s", label), true, a.workspaceFont(12))
 			if plus.Clicked() {
 				a.newConversationIn(workspace)
 			}

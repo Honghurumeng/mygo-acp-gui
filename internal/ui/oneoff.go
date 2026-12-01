@@ -106,6 +106,7 @@ func (a *App) oneOffSettings(c *mui.Context) {
 		return
 	}
 
+	t := c.Theme()
 	mui.Column(c).Gap(10).Children(func() {
 		mui.Text(c, T("One-off tasks")).FontSize(15).Bold()
 		mutedText(c, T("One-off jobs run pi once without tools or a saved session. They are used for small jobs such as summarizing a thinking block. Results are not saved."), 10)
@@ -120,12 +121,12 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			} else {
 				mutedText(c, T("Using pi's default model"), 10).Grow(1)
 			}
-			refresh := quietButton(c, T("Refresh")).FontSize(10)
+			refresh := quietButton(c, T("Refresh")).FontSize(10).Border(1, t.Border)
 			refresh.Disabled(a.agentConfigBusy[agent.PiID])
 			if refresh.Clicked() {
 				a.probeAgentConfig(spec, true)
 			}
-			reset := quietButton(c, T("Use pi's default")).FontSize(10)
+			reset := quietButton(c, T("Use pi's default")).FontSize(10).Border(1, t.Border)
 			reset.Disabled(a.OneOff.Model == "" && a.OneOff.Thinking == "")
 			if reset.Clicked() {
 				a.OneOff = settings.OneOff{}
@@ -153,7 +154,7 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			}
 		}
 
-		mui.Row(c).Height(240).Gap(1).Children(func() {
+		mui.Row(c).Height(240).Gap(1).Clip().Radius(8).Border(1, t.Border).Children(func() {
 			a.modelColumn(c, T("Provider"), func(inner *mui.Context) {
 				if len(providers) == 0 {
 					a.composerCaption(inner, T("No options yet"))
@@ -167,6 +168,8 @@ func (a *App) oneOffSettings(c *mui.Context) {
 					}
 				}
 			})
+
+			modelColumnDivider(c)
 
 			a.modelColumn(c, T("Model"), func(inner *mui.Context) {
 				choices := modelChoices(model, provider)
@@ -187,6 +190,8 @@ func (a *App) oneOffSettings(c *mui.Context) {
 				}
 			})
 
+			modelColumnDivider(c)
+
 			a.modelColumn(c, T("Thinking"), func(inner *mui.Context) {
 				thinking := thinkingOptionOf(options)
 				if thinking == nil || len(thinking.Options) == 0 {
@@ -205,6 +210,12 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			})
 		})
 	})
+}
+
+// modelColumnDivider separates the one-off picker's columns without turning
+// each list into a box of its own.
+func modelColumnDivider(c *mui.Context) {
+	mui.Box(c).Width(1).FillHeight().Shrink(0).Background(c.Theme().Border)
 }
 
 // thinkingText returns the reasoning a thinking block shows. Assistant

@@ -93,7 +93,10 @@ type ToolImage struct {
 
 所有 kind 共用一行 header，折叠时只有这一行：
 
-`[▸] [图标/verb] [目标] [统计] … [耗时] [exit/状态]`
+`[箭头] [图标/verb] [目标] [统计] … [耗时] [exit/状态]`
+
+- 箭头是 `widgets.go` 的 `expandArrow`：两条圆头线段画在固定方块里，收起朝右、展开朝下，
+  不用 `▸` / `▾` 字形（字形宽度和行高随字体变，换向会挤动后面的 header）。
 
 - 图标沿用 `icons.go` 现有集合：`terminalIcon`（execute）、`codeIcon`（edit）、`filePlusIcon`（新增）、
   `folderTreeIcon`（search）、`sparklesIcon`（think）、`gitCompareIcon`（move），read 用

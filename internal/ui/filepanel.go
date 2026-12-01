@@ -610,11 +610,7 @@ func (a *App) fileRow(c *mui.Context, entry files.Entry, depth int) {
 	}
 	row.Children(func() {
 		if entry.Dir {
-			arrow := "▸"
-			if expanded {
-				arrow = "▾"
-			}
-			mutedText(c, arrow, a.gitFont(9)).Width(9).Shrink(0)
+			expandArrow(c, expanded, a.gitFont(9))
 			icon := folderIcon
 			if expanded {
 				icon = folderOpenIcon

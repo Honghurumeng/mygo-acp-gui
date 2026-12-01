@@ -163,7 +163,7 @@ func (a *App) taskPanelHeader(c *mui.Context) {
 					mui.Spinner(c)
 				}
 				mui.Spacer(c)
-				if quietButton(c, "＋").Label(T("New task")).FontSize(a.gitFont(12)).Clicked() {
+				if signButton(c, T("New task"), true, a.gitFont(12)).Clicked() {
 					a.openNewTask()
 				}
 			})

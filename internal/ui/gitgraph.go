@@ -230,11 +230,7 @@ func (a *App) gitGraphCommit(c *mui.Context, commit git.LogCommit, indent float3
 			}
 		}
 		mui.Text(c, commit.Message).FontSize(a.gitFont(10)).Grow(1).MinWidth(0).SingleLine()
-		mark := "▸"
-		if open {
-			mark = "▾"
-		}
-		mui.Text(c, mark).FontSize(a.gitFont(8)).TextColor(t.TextMuted).Shrink(0)
+		expandArrow(c, open, a.gitFont(9))
 	})
 	if row.Clicked() {
 		a.hideCommitHover(commit.Hash)

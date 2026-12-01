@@ -150,7 +150,7 @@ func (a *App) fontScaleRow(c *mui.Context, title, note string, value *int) {
 			mui.Text(c, title).FontSize(12)
 			mutedText(c, note, 10)
 		})
-		smaller := quietButton(c, "−").Label(Tf("Decrease %s font size", title)).FontSize(11)
+		smaller := signButton(c, Tf("Decrease %s font size", title), false, 11)
 		smaller.Disabled(*value <= minFontScale)
 		if smaller.Clicked() && *value > minFontScale {
 			*value = normalizeFontScale(*value - fontScaleStep)
@@ -158,7 +158,7 @@ func (a *App) fontScaleRow(c *mui.Context, title, note string, value *int) {
 		}
 		mui.Text(c, fmt.Sprintf("%d%%", *value)).FontSize(11).
 			Width(42).TextAlign(mui.Center).Shrink(0)
-		larger := quietButton(c, "+").Label(Tf("Increase %s font size", title)).FontSize(11)
+		larger := signButton(c, Tf("Increase %s font size", title), true, 11)
 		larger.Disabled(*value >= maxFontScale)
 		if larger.Clicked() && *value < maxFontScale {
 			*value = normalizeFontScale(*value + fontScaleStep)

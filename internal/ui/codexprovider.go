@@ -302,8 +302,7 @@ func (a *App) codexProviderSettings(c *mui.Context) {
 		mui.Row(c).Gap(12).AlignItems(mui.Center).Padding(10, 12).Radius(8).
 			Background(t.Surface).Children(func() {
 			mui.Column(c).Gap(3).Grow(1).Children(func() {
-				mui.Text(c, T("Custom provider")).FontSize(12)
-				mutedText(c, T("Off keeps your own Codex provider; Models, Reasoning levels and Title model below still apply."), 10)
+				codexProviderHeading(c, T("Custom provider"), T("Off keeps your own Codex provider; Models, Reasoning levels and Title model below still apply."))
 			})
 			sw := mui.Switch(c, &a.CodexProviderDraft.Enabled).Label(T("Toggle custom Codex provider"))
 			if sw.Changed() {
@@ -315,12 +314,13 @@ func (a *App) codexProviderSettings(c *mui.Context) {
 			&a.CodexProviderDraft.Name, T("Custom Codex provider"))
 		a.codexProviderField(c, T("Base URL"), T("OpenAI Responses API root, for example https://api.example.com/v1."),
 			&a.CodexProviderDraft.BaseURL, "https://api.example.com/v1")
+		codexProviderHeading(c, T("API key"), T("The key is stored in settings.json (mode 0600) and passed to Codex only through its environment."))
 		mui.TextInput(c, &a.CodexProviderDraft.APIKey).
 			Label(T("API key")).
 			Placeholder(T("Optional when the provider needs no key")).
 			Password()
-		mutedText(c, T("The key is stored in settings.json (mode 0600) and passed to Codex only through its environment."), 9)
 
+		codexProviderHeading(c, T("Models"), T("These ids are added to the Codex model list even while the provider switch is off. For DeepSeek targets, the switch on also writes a Codex model catalog with the configured context, compact threshold and checked reasoning levels so Codex does not fall back to unknown-model metadata. The first id is the default model; leave the list empty to use only Codex's own catalog."))
 		mui.TextAreaBase(c, &a.CodexProviderModelsText).
 			Label(T("Models")).
 			Placeholder(T("One model id per line, for example:\ndeepseek-chat\ndeepseek-reasoner")).
@@ -330,20 +330,19 @@ func (a *App) codexProviderSettings(c *mui.Context) {
 			Radius(t.Radius).
 			Border(1, t.Border).
 			Background(t.Background)
-		mutedText(c, T("These ids are added to the Codex model list even while the provider switch is off. For DeepSeek targets, the switch on also writes a Codex model catalog with the configured context, compact threshold and checked reasoning levels so Codex does not fall back to unknown-model metadata. The first id is the default model; leave the list empty to use only Codex's own catalog."), 9)
 
 		mui.Row(c).Gap(10).Children(func() {
 			mui.Column(c).Grow(1).Gap(2).Children(func() {
+				codexProviderHeading(c, T("Context window"), T("Full context size in tokens for the configured models. Blank keeps catalog/Codex defaults. The generated DeepSeek catalog reserves 5% headroom."))
 				mui.TextInput(c, &a.CodexProviderContextWindowText).
 					Label(T("Context window")).
 					Placeholder("1048576")
-				mutedText(c, T("Full context size in tokens for the configured models. Blank keeps catalog/Codex defaults. The generated DeepSeek catalog reserves 5% headroom."), 9)
 			})
 			mui.Column(c).Grow(1).Gap(2).Children(func() {
+				codexProviderHeading(c, T("Compact at (%)"), T("Trigger percentage of the configured context window; at most 90%. Leave both numeric fields blank for defaults."))
 				mui.TextInput(c, &a.CodexProviderCompactPercentText).
 					Label(T("Compact at (%)")).
 					Placeholder("90")
-				mutedText(c, T("Trigger percentage of the configured context window; at most 90%. Leave both numeric fields blank for defaults."), 9)
 			})
 		})
 		if preview, ok := a.codexCompactionPreview(); ok {
@@ -351,7 +350,7 @@ func (a *App) codexProviderSettings(c *mui.Context) {
 		}
 
 		mui.Column(c).Gap(2).Children(func() {
-			mui.Text(c, T("Reasoning levels")).FontSize(12)
+			codexProviderHeading(c, T("Reasoning levels"), T("Shown in Thinking for model ids that Codex's catalog does not know. Medium is the default when it is checked; otherwise the first checked level is the default."))
 			mui.Row(c).Gap(14).Wrap().Children(func() {
 				for _, level := range codexprovider.ReasoningLevels {
 					level := level
@@ -362,7 +361,6 @@ func (a *App) codexProviderSettings(c *mui.Context) {
 					}
 				}
 			})
-			mutedText(c, T("Shown in Thinking for model ids that Codex's catalog does not know. Medium is the default when it is checked; otherwise the first checked level is the default."), 9)
 		})
 
 		a.codexProviderField(c, T("Title model"), T("Optional. Empty follows the conversation model; this replaces the fixed gpt-5.6-luna title model."),
@@ -393,7 +391,26 @@ func codexReasoningLabel(level string) string {
 
 func (a *App) codexProviderField(c *mui.Context, label, note string, value *string, placeholder string) {
 	mui.Column(c).Gap(2).Children(func() {
+		codexProviderHeading(c, label, note)
 		mui.TextInput(c, value).Label(label).Placeholder(placeholder)
-		mutedText(c, note, 9)
+	})
+}
+
+// codexProviderHeading is the small heading above one input or selection. Its
+// explanation lives in the tip of the question mark, so the form reads as
+// labelled controls instead of a paragraph under every field.
+func codexProviderHeading(c *mui.Context, title, note string) {
+	t := c.Theme()
+	mui.Row(c).Gap(4).AlignItems(mui.Center).Children(func() {
+		mui.Text(c, title).FontSize(12).Bold()
+		help := mui.ButtonBase(c).Size(14, 14).Center().Radius(7).
+			Border(1, t.Border).Label(Tf("Explain %s", title))
+		if help.Hovered() {
+			help.Background(t.SurfaceHover)
+		}
+		help.Children(func() {
+			mui.Text(c, "?").FontSize(9).Bold().TextColor(t.TextMuted)
+		})
+		help.Tooltip(note)
 	})
 }

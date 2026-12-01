@@ -127,7 +127,7 @@ func (a *App) composer(c *mui.Context) {
 			// never has to truncate or overlap its neighbors.
 			mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
 				mui.Row(c).Gap(6).AlignItems(mui.Center).Shrink(0).Children(func() {
-					attach := a.composerControl(quietButton(c, "＋").Label(T("Attach images")).FontSize(a.composerFont(14))).Tooltip(T("Attach or paste images"))
+					attach := a.composerControl(signButton(c, T("Attach images"), true, a.composerFont(14))).Tooltip(T("Attach or paste images"))
 					attach.Disabled(!chat.canAttach())
 					if attach.Clicked() {
 						a.chooseImages()

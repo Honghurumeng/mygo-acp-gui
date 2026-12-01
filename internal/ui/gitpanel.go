@@ -947,11 +947,11 @@ func (a *App) gitFileRow(c *mui.Context, file git.File, staged bool) {
 		if preview.Clicked() {
 			a.openGitPreview(file, staged)
 		}
-		label, action := "＋", T("Stage ")
+		action, plus := T("Stage "), true
 		if staged {
-			label, action = "－", T("Unstage ")
+			action, plus = T("Unstage "), false
 		}
-		button := quietButton(c, label).Label(action + path).FontSize(a.gitFont(9))
+		button := signButton(c, action+path, plus, a.gitFont(9))
 		button.Disabled(busy)
 		if button.Clicked() && !busy {
 			if staged {

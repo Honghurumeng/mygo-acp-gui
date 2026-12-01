@@ -1527,11 +1527,7 @@ func (a *App) detailsRow(c *mui.Context, chat *Chat, m *Message) {
 	trigger.Children(func() {
 		mui.Icon(c, sparklesIcon).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 		mutedText(c, label, a.chatFont(11)).SingleLine().Grow(1).MinWidth(0)
-		mark := "▸"
-		if *open {
-			mark = "▾"
-		}
-		mutedText(c, mark, a.chatFont(10)).Shrink(0)
+		expandArrow(c, *open, a.chatFont(10))
 	})
 }
 
@@ -1659,11 +1655,7 @@ func (a *App) subagentMessage(c *mui.Context, chat *Chat, m *Message) {
 			})
 			mui.Text(c, status).FontSize(a.chatFont(10)).TextColor(statusColor).
 				Background(statusColor.Alpha(0.1)).Padding(2, 7).Radius(999).Shrink(0)
-			mark := "▸"
-			if m.DetailOpen {
-				mark = "▾"
-			}
-			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			expandArrow(c, m.DetailOpen, a.chatFont(10))
 		})
 		if m.Text != "" {
 			mutedText(c, m.Text, a.chatFont(11)).SingleLine().MinWidth(0)

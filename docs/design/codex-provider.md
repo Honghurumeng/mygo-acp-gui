@@ -58,7 +58,7 @@ settings.json (codexProvider)
 - `reasoningEfforts`：可选；模型设置里的复选框决定这些自定义模型的 Thinking 档位，对应 `CODEX_ACP_REASONING_EFFORTS`。为空或旧文件没有该字段时仍只有 `medium`。保存时按 `none, minimal, low, medium, high, xhigh, max, ultra` 的顺序写入，并至少勾选一项。`medium` 被勾选时作为自定义模型的默认档位；否则第一个勾选项作为默认。Codex 目录里已有的同名模型仍使用它自己的档位，不受这里的勾选影响。
 - `titleModel`：可选；对应 `CODEX_ACP_TITLE_MODEL`，无论 `enabled` 是否开启都生效。空值时标题跟随会话当前模型；再从适配器里回退到 `gpt-5.6-luna`。
 
-设置面板在打开时把已保存值复制到 `CodexProviderDraft`，并把 `EffortLevels()` 映射到 `CodexProviderEfforts` 复选框；context 和 compact 在编辑期间保留为字符串，空值不等于 0，而是“不覆盖默认”。只有点击 `Save provider` 才解析数字、校验、落盘并重建 Codex launch spec。URL、模型 id、上下文范围、压缩范围非法，只设置压缩比例却没设上下文，或一个推理档位都没勾选时显示 `⚠` 错误且不保存。输入允许逗号/下划线分隔的数字。关闭再打开会丢弃未保存的编辑。
+设置面板在打开时把已保存值复制到 `CodexProviderDraft`，并把 `EffortLevels()` 映射到 `CodexProviderEfforts` 复选框；context 和 compact 在编辑期间保留为字符串，空值不等于 0，而是“不覆盖默认”。每个输入框、模型列表和推理档位上方是 12px 小标题；标题右侧的圆形 `?` 按钮把字段说明放进 tooltip，表单不再在每个输入框下面铺一段灰色解释。只有点击 `Save provider` 才解析数字、校验、落盘并重建 Codex launch spec。URL、模型 id、上下文范围、压缩范围非法，只设置压缩比例却没设上下文，或一个推理档位都没勾选时显示 `⚠` 错误且不保存。输入允许逗号/下划线分隔的数字。关闭再打开会丢弃未保存的编辑。
 
 ## 生成的 Codex 配置
 

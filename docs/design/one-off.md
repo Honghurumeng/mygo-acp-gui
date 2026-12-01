@@ -31,6 +31,7 @@
 - 绘制直接调 `modelColumn`、`modelItem`、`modelProviders`、`modelChoices`、`configChoiceName`，外观和输入框的模型面板一致，只有 Provider / Model / Thinking 三列，没有 Agent、Mode。
 - 切换模型时，若新模型有缓存就用缓存里的默认思考等级；没有缓存就清空思考等级，避免把上一个模型的等级套到新模型上（与 composer 的 stale thinking 处理一致）。
 - Provider 列只是过滤器（`oneOffProvider`，仅绘制期状态，不持久化）。
+- 三列选择器共用一圈 1 DIP 边框和 8 DIP 圆角，列与列之间用 1 DIP 分割线分开；`Refresh` 与 `Use pi's default` 两个按钮也带边框，避免在设置页里看起来像纯文字。
 - 顶部显示当前选择（模型名用 ACP 的显示名），没有选择时显示 “Using pi's default model”。
 - `Refresh` 调 `probeAgentConfig(pi, true)`；空列表时提示“登录 pi 后刷新”。设置页打开时不主动探测，避免重复启动进程。
 
