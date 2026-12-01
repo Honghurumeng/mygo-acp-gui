@@ -105,8 +105,9 @@ const (
 	// session. Its transcript rows keep their normal roles and use SubagentID
 	// so they remain searchable and replayable in the parent chat.
 	RoleSubagent
-	// RoleDetails is the synthetic one-line row that folds a run of thinking
-	// and tool calls. It is built at draw time, never stored in Chat.Messages.
+	// RoleDetails is the synthetic one-line row that folds a run of thinking,
+	// tool calls and status notices. It is built at draw time, never stored in
+	// Chat.Messages.
 	RoleDetails
 )
 
@@ -168,12 +169,13 @@ type Message struct {
 	// Elapsed is the runtime shown in a RoleTurn summary row. It is kept as
 	// a duration rather than text so the label can be formatted at draw time.
 	Elapsed time.Duration
-	// GroupKey, GroupThoughts and GroupTools describe a RoleDetails row: the
-	// turn it folds (the key into Chat.DetailsOpen) and the counts its label
-	// shows.
+	// GroupKey, GroupThoughts, GroupTools and GroupNotices describe a
+	// RoleDetails row: the turn it folds (the key into Chat.DetailsOpen) and
+	// the counts its label shows.
 	GroupKey      int
 	GroupThoughts int
 	GroupTools    int
+	GroupNotices  int
 	// hideThought is set on a reply while its turn is folded, so the body
 	// stays visible without the thinking block above it. It is draw state,
 	// rebuilt every frame from Chat.DetailsOpen.
@@ -1360,10 +1362,10 @@ func subagentTranscript(chat *Chat, subagentID string) []*Message {
 	return rows
 }
 
-// foldTurnDetails replaces each run of thinking and tool rows with one
+// foldTurnDetails replaces each run of thinking, tool and status rows with one
 // summary row, so a reply reads as body text plus the final summary until the
 // user opens the details. A run ends where the conversation shows something
-// else — a reply's body text, a notice, the runtime caption or the next
+// else — a reply's body text, an error notice, the runtime caption or the next
 // prompt — so the counts row always sits next to the work it hides instead of
 // summarizing a whole turn. Rows before the first prompt (startup notices,
 // replay fragments) keep their flat shape, and so does a child row whose card
@@ -1378,6 +1380,7 @@ func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 		key       int // first hidden row's id, 0 while no run is open
 		thoughts  int
 		tools     int
+		notices   int
 		firstHide = -1 // where the run starts in out, -1 while none is open
 		open      bool
 		started   bool // a prompt has been seen
@@ -1395,11 +1398,12 @@ func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 			GroupKey:      key,
 			GroupThoughts: thoughts,
 			GroupTools:    tools,
+			GroupNotices:  notices,
 		}
 		out = append(out, nil)
 		copy(out[firstHide+1:], out[firstHide:])
 		out[firstHide] = header
-		key, thoughts, tools, firstHide = 0, 0, 0, -1
+		key, thoughts, tools, notices, firstHide = 0, 0, 0, 0, -1
 	}
 	start := func(message *Message) {
 		if key != 0 {
@@ -1447,6 +1451,12 @@ func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 			if message.Text != "" {
 				flush()
 			}
+		case statusNotice(message):
+			start(message)
+			notices++
+			if open {
+				out = append(out, message)
+			}
 		default:
 			flush()
 			out = append(out, message)
@@ -1456,10 +1466,27 @@ func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 	return out
 }
 
+// statusNotice reports whether a system row is a transient adapter status
+// line: retries, automatic compaction, queue depth and cancelled extension UI
+// requests. They fold into the run like thinking and tool calls. Errors, the
+// stop confirmation and extension messages stay visible, because they explain
+// why a turn ended instead of reporting progress.
+func statusNotice(message *Message) bool {
+	if message.Role != RoleSystem || message.NoticeLevel == "error" {
+		return false
+	}
+	switch message.NoticeKind {
+	case "queue", "auto_retry", "auto_compaction", "unsupported":
+		return true
+	}
+	return false
+}
+
 // detailsLabel is the count line of a folded run, for example
-// "2 thoughts · 5 tool calls". Only the counters that exist are named.
-func detailsLabel(thoughts, tools int) string {
-	parts := make([]string, 0, 2)
+// "2 thoughts · 5 tool calls · 1 status notice". Only the counters that exist
+// are named.
+func detailsLabel(thoughts, tools, notices int) string {
+	parts := make([]string, 0, 3)
 	if thoughts > 0 {
 		if thoughts == 1 {
 			parts = append(parts, T("1 thought"))
@@ -1474,19 +1501,26 @@ func detailsLabel(thoughts, tools int) string {
 			parts = append(parts, Tf("%d tool calls", tools))
 		}
 	}
+	if notices > 0 {
+		if notices == 1 {
+			parts = append(parts, T("1 status notice"))
+		} else {
+			parts = append(parts, Tf("%d status notices", notices))
+		}
+	}
 	return strings.Join(parts, " · ")
 }
 
-// detailsRow is the disclosure that stands in for one run of thinking and
-// tool rows. Clicking it inserts those rows under the same line; the body
-// text and the final summary never move.
+// detailsRow is the disclosure that stands in for one run of thinking, tool
+// and status rows. Clicking it inserts those rows under the same line; the
+// body text and the final summary never move.
 func (a *App) detailsRow(c *mui.Context, chat *Chat, m *Message) {
 	t := c.Theme()
 	open := chat.detailsOpen(m.GroupKey)
-	label := detailsLabel(m.GroupThoughts, m.GroupTools)
+	label := detailsLabel(m.GroupThoughts, m.GroupTools, m.GroupNotices)
 	parts := mui.CollapsibleBase(c, open)
 	trigger := parts.Trigger.FillWidth().MaxWidth(chatMaxWidth).Gap(8).AlignItems(mui.Center).
-		Padding(4, 8).Radius(8).Label(Tf("Toggle thinking and tool details: %s", label))
+		Padding(4, 8).Radius(8).Label(Tf("Toggle turn details: %s", label))
 	if trigger.Hovered() {
 		trigger.Background(t.SurfaceHover)
 	}

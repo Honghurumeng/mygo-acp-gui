@@ -64,7 +64,7 @@ func TestTurnDetailsFoldsThinkingAndTools(t *testing.T) {
 		t.Error("reply above the fold still draws its thinking block")
 	}
 
-	if err := tt.Click("Toggle thinking and tool details: 1 thought · 1 tool call"); err != nil {
+	if err := tt.Click("Toggle turn details: 1 thought · 1 tool call"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -77,7 +77,7 @@ func TestTurnDetailsFoldsThinkingAndTools(t *testing.T) {
 		t.Fatalf("expanded rows = %d, want 7: %v", len(rows), rowRoles(rows))
 	}
 
-	if err := tt.Click("Toggle thinking and tool details: 1 thought · 1 tool call"); err != nil {
+	if err := tt.Click("Toggle turn details: 1 thought · 1 tool call"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -144,21 +144,69 @@ func TestTurnDetailsKeepFlatWithoutPrompt(t *testing.T) {
 
 func TestDetailsLabel(t *testing.T) {
 	cases := []struct {
-		thoughts, tools int
-		want            string
+		thoughts, tools, notices int
+		want                     string
 	}{
-		{0, 0, ""},
-		{1, 0, "1 thought"},
-		{2, 0, "2 thoughts"},
-		{0, 1, "1 tool call"},
-		{0, 3, "3 tool calls"},
-		{1, 1, "1 thought · 1 tool call"},
-		{4, 2, "4 thoughts · 2 tool calls"},
+		{0, 0, 0, ""},
+		{1, 0, 0, "1 thought"},
+		{2, 0, 0, "2 thoughts"},
+		{0, 1, 0, "1 tool call"},
+		{0, 3, 0, "3 tool calls"},
+		{0, 0, 1, "1 status notice"},
+		{0, 0, 2, "2 status notices"},
+		{1, 1, 0, "1 thought · 1 tool call"},
+		{4, 2, 0, "4 thoughts · 2 tool calls"},
+		{1, 2, 3, "1 thought · 2 tool calls · 3 status notices"},
 	}
 	for _, c := range cases {
-		if got := detailsLabel(c.thoughts, c.tools); got != c.want {
-			t.Errorf("detailsLabel(%d, %d) = %q, want %q", c.thoughts, c.tools, got, c.want)
+		if got := detailsLabel(c.thoughts, c.tools, c.notices); got != c.want {
+			t.Errorf("detailsLabel(%d, %d, %d) = %q, want %q", c.thoughts, c.tools, c.notices, got, c.want)
 		}
+	}
+}
+
+// Status notices are transient adapter progress (retries, compaction, queue),
+// so they fold with the work around them. Errors, the stop confirmation and
+// extension messages never fold: they explain why a turn ended.
+func TestTurnDetailsFoldsStatusNotices(t *testing.T) {
+	chat := &Chat{Messages: []*Message{
+		{ID: 1, Role: RoleUser, Text: "answer", Done: true},
+		{ID: 2, Role: RoleTool, ToolKind: "read", Title: "read a.go", Done: true},
+		{ID: 3, Role: RoleSystem, Text: "Retrying (attempt 1/3, waiting 2s)...",
+			Done: true, NoticeKind: "auto_retry", NoticeLevel: "warning"},
+		{ID: 4, Role: RoleSystem, Text: "Retry finished, resuming.",
+			Done: true, NoticeKind: "auto_retry", NoticeLevel: "info"},
+		{ID: 5, Role: RoleSystem, Text: "Failed: no credit.",
+			Done: true, NoticeKind: "turn_error", NoticeLevel: "error"},
+	}}
+	rows := conversationRows(chat)
+	if got := rowRoles(rows); got != "user,details,system" {
+		t.Fatalf("rows = %s, want user,details,system", got)
+	}
+	if rows[1].GroupNotices != 2 || rows[1].GroupTools != 1 {
+		t.Errorf("run = %d tools / %d notices, want 1/2", rows[1].GroupTools, rows[1].GroupNotices)
+	}
+
+	// Opening the run restores the notices in place.
+	*chat.detailsOpen(rows[1].GroupKey) = true
+	if got := rowRoles(conversationRows(chat)); got != "user,details,tool,system,system,system" {
+		t.Fatalf("opened rows = %s", got)
+	}
+}
+
+// The stop confirmation and extension notices are not progress: they keep
+// their own visible row instead of folding into a counts line.
+func TestTurnDetailsKeepsStopAndExtensionNotices(t *testing.T) {
+	chat := &Chat{Messages: []*Message{
+		{ID: 1, Role: RoleUser, Text: "answer", Done: true},
+		{ID: 2, Role: RoleSystem, Text: "Stopped by user.",
+			Done: true, NoticeKind: "force_stop", NoticeLevel: "warning"},
+		{ID: 3, Role: RoleSystem, Text: "Index rebuilt.",
+			Done: true, NoticeKind: "extension", NoticeLevel: "info"},
+	}}
+	rows := conversationRows(chat)
+	if got := rowRoles(rows); got != "user,system,system" {
+		t.Fatalf("rows = %s, want every notice visible", got)
 	}
 }
 
@@ -280,7 +328,7 @@ func TestTurnDetailsSplitsAtReplyText(t *testing.T) {
 			first.Y, body.Y, second.Y, tail.Y)
 	}
 
-	if err := tt.Click("Toggle thinking and tool details: 1 tool call"); err != nil {
+	if err := tt.Click("Toggle turn details: 1 tool call"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

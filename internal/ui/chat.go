@@ -158,7 +158,8 @@ type Chat struct {
 	Closed bool
 
 	turn *turnState
-	// DetailsOpen remembers which runs of thinking and tool rows are unfolded.
+	// DetailsOpen remembers which runs of thinking, tool and status rows are
+	// unfolded.
 	// The key is the run's first hidden row, so one turn can hold several runs
 	// and opening one leaves the others folded. A missing key stays folded, so
 	// the conversation reads as body text plus the final summary.

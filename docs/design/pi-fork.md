@@ -144,7 +144,7 @@ pi-acp 会自己生成一些状态文本，它们不是模型回答：
 - 重试、自动压缩、排队、未支持的扩展 UI 请求统一走 `emitNotice()`，带 `_meta.piAcp.notice: { kind, level }`。`auto_retry` / `auto_compaction` / `queue` 的开始和结束使用同一 kind，客户端可原地更新一行。
 - 扩展 `ctx.ui.notify` 继续带 `_meta.piAcp.notify.level`；GUI 也把它当系统提示。
 
-GUI 侧丢弃 `startupInfo`（状态栏已有 pi 版本），把 notice 画成居中的系统行；notice 会关闭当前 assistant 行，后续文本另起一行，避免状态文字混进回答。这样 pi 的“Retrying…”和真正的回复不会粘在一起。
+GUI 侧丢弃 `startupInfo`（状态栏已有 pi 版本），把 notice 画成居中的系统行；notice 会关闭当前 assistant 行，后续文本另起一行，避免状态文字混进回答。这样 pi 的“Retrying…”和真正的回复不会粘在一起。重试、自动压缩、排队和未支持 UI 请求这四类状态通知还会和思考、工具调用一起折进该回合的计数条（`RoleDetails`，计入 `1 status notice` / `%d status notices`），默认不占对话流；`turn_error`、`force_stop` 和扩展 `notify` 仍始终可见。
 
 ## 2. 本仓库 vendor 接入
 

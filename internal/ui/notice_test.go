@@ -49,8 +49,20 @@ func TestStartupAndRetryNoticesStayOutOfAssistantMessage(t *testing.T) {
 	if retries[0].NoticeLevel != "info" {
 		t.Errorf("retry level = %q", retries[0].NoticeLevel)
 	}
+	// The retry text folds into the turn's counts row; opening the row brings
+	// it back in place.
+	if tt.HasText("Retry finished, resuming.") {
+		t.Errorf("folded retry notice rendered; texts: %q", tt.Texts())
+	}
+	if !tt.HasText("1 status notice") {
+		t.Errorf("status count missing; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Toggle turn details: 1 status notice"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if !tt.HasText("Retry finished, resuming.") {
-		t.Errorf("retry notice not rendered; texts: %q", tt.Texts())
+		t.Errorf("opened retry notice missing; texts: %q", tt.Texts())
 	}
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "pi v9.9.9") {
 		t.Errorf("startup prelude rendered; texts: %q", tt.Texts())
