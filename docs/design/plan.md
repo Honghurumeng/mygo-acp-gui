@@ -174,6 +174,7 @@ scripts/vendor-codex-acp.sh          # 官方 codex-acp，不含补丁
 - [x] settings.json 持久化（上次 agent/工作区）
 - [x] 移除 CrychicUI：通用外观改到 `internal/ui/widgets.go` / `components.go`，图标内嵌 Lucide 子集，release 二进制约减 1.3 MB（见 [components.md](components.md)）
 - [ ] MCP servers 配置 UI（JSON 编辑 + 校验 + 持久化；当前协议层只发送空 `mcpServers` 数组）
+- [ ] Agent 群聊（共享事件日志 + 每成员独立会话 + `@`/handoff 路由），先按 [group-chat.md](group-chat.md) 的 MVP 做
 - [ ] ACP 合规收口（详见 [acp-conformance.md](acp-conformance.md)）：明确 `subagents` 默认策略（严格稳定 v1 关闭 / 完整 v1 draft 支持），删除不存在的 `SessionCapabilities.Subagents`
 - [x] 工具卡片按 ACP `kind` 分类型渲染（edit/write 内联 diff、execute 等宽输出 + exit、read/search 代码块），见 [toolcards.md](toolcards.md)
 - [x] Markdown 里的 Mermaid 图表：对话与查看卡片静态 SVG（flow/sequence 用 streameraid，其他用 go-mermaid）、主题配色、缓存与失败回退，见 [mermaid.md](mermaid.md)
