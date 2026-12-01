@@ -74,6 +74,7 @@ type Chat struct {
 	FileRefs   []FileRef
 	Plan       []session.PlanEntry
 	PlanOpen   bool
+	AgentsOpen bool
 	Usage      *acp.Usage
 	TurnUsage  *acp.PromptUsage
 	Title      string
@@ -409,6 +410,7 @@ type conversationState struct {
 	commands    []acp.AvailableCommand
 	plan        []session.PlanEntry
 	planOpen    bool
+	agentsOpen  bool
 	usage       *acp.Usage
 	turnUsage   *acp.PromptUsage
 	attachments []Attachment
@@ -426,6 +428,7 @@ func (c *Chat) snapshot() conversationState {
 		commands:    c.Commands,
 		plan:        c.Plan,
 		planOpen:    c.PlanOpen,
+		agentsOpen:  c.AgentsOpen,
 		usage:       c.Usage,
 		turnUsage:   c.TurnUsage,
 		attachments: c.Attachments,
@@ -443,6 +446,7 @@ func (c *Chat) restore(state conversationState) {
 	c.Commands = state.commands
 	c.Plan = state.plan
 	c.PlanOpen = state.planOpen
+	c.AgentsOpen = state.agentsOpen
 	c.Usage = state.usage
 	c.TurnUsage = state.turnUsage
 	c.Attachments = state.attachments

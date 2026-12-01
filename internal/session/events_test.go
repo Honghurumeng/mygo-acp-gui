@@ -265,3 +265,42 @@ func TestParseEventSessionMessage(t *testing.T) {
 		t.Errorf("session message content = %q / %+v", ev.Text, ev.Content)
 	}
 }
+
+func TestParseEventPlanMeta(t *testing.T) {
+	update := `{"sessionUpdate":"plan","entries":[` +
+		`{"content":"plain","status":"pending","priority":"high"},` +
+		`{"content":"[Explore] find auth","status":"in_progress","priority":"medium",` +
+		`"_meta":{"piAcp":{"section":"plan"}}},` +
+		`{"content":"[Explore] find auth (failed)","status":"completed","priority":"medium",` +
+		`"_meta":{"piAcp":{"section":"agents","subagent":{"result":"found 3 files","error":"boom","durationMs":2300}}}},` +
+		`{"content":"other","status":"completed","priority":"low","_meta":{"vendor":{}}},` +
+		`{"content":"spaced","status":"completed","priority":"low","_meta":{"piAcp":{"section":" agents "}}}` +
+		`]}`
+	ev := parseEvent(nil, json.RawMessage(`{"sessionId":"s","update":`+update+`}`))
+	if ev == nil || len(ev.Plan) != 5 {
+		t.Fatalf("plan not parsed: %+v", ev)
+	}
+
+	if entry := ev.Plan[0]; entry.Section != "" || entry.Agent != nil {
+		t.Errorf("plain entry = %+v, want no section or agent", entry)
+	}
+	if entry := ev.Plan[1]; entry.Section != PlanSectionPlan || entry.Agent != nil {
+		t.Errorf("plan entry = %+v, want section %q", entry, PlanSectionPlan)
+	}
+	agentEntry := ev.Plan[2]
+	if agentEntry.Section != PlanSectionAgents || !agentEntry.IsAgent() {
+		t.Errorf("agent entry section = %q, want %q", agentEntry.Section, PlanSectionAgents)
+	}
+	if agentEntry.Agent == nil {
+		t.Fatal("agent preview not parsed")
+	}
+	if agentEntry.Agent.Result != "found 3 files" || agentEntry.Agent.Error != "boom" || agentEntry.Agent.DurationMS != 2300 {
+		t.Errorf("agent preview = %+v", agentEntry.Agent)
+	}
+	if entry := ev.Plan[3]; entry.Section != "" || entry.Agent != nil {
+		t.Errorf("unknown meta = %+v, want no section or agent", entry)
+	}
+	if entry := ev.Plan[4]; entry.Section != PlanSectionAgents {
+		t.Errorf("section = %q, want trimmed %q", entry.Section, PlanSectionAgents)
+	}
+}

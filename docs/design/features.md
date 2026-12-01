@@ -221,7 +221,8 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 ## 计划、标题与用量
 
-- `plan` → composer 上方的可折叠计划列表，显示状态。
+- `plan` → composer 上方的可折叠计划列表，显示状态。pi-acp 把 cribsheet 计划和 `pi-subagents` 的 fleet 合并在同一次 `plan` 更新里：条目带 `_meta.piAcp.section`（`plan` / `agents`），客户端按 section 拆成 `Plan` 和 `Agents` 两个折叠区；没有 section 的条目（其它 agent 的普通计划）归入 `Plan`。两个区首次出现时各自自动展开，内容清空时折叠；展开状态只存在内存里。
+- Agents 条目额外显示 `pi-acp` 放在 `_meta.piAcp.subagent` 的预览：成功显示 `Result`，失败显示 `Error` 并用危险色；`durationMs` 追加到主行。ACP `PlanEntryStatus` 没有 `failed`，pi-acp 把失败压成 `completed` 并在 content 后加 `(failed)`/`(errored)`/`(aborted)`/`(stopped)`，UI 同时用 error 预览和该后缀识别失败。`internal/session.PlanEntry` 保留原始 `_meta`，解析出的 section/preview 只用于展示。
 - `session_info_update.title` → 标题显示在顶部会话栏和侧栏会话项。收到后立即写 `sessions.json`；pi-acp fork 在首次 prompt 用用户正文合成一条兜底标题，command-code 在首轮后生成标题，用户手动 rename 写入 `showName` 并始终优先。
 - `usage_update` → composer 中的环形进度 + 百分比（有用量但四舍五入为 0 时显示 `<1%`）；hover 显示 used/size、百分比和费用。pi-acp 在每个 `turn_end`、prompt 结束或压缩后发报告，每次报告同步写入 `sessions.json`；重启或 `session/load` 后先恢复上次的值。agent 不发时没有上下文数字；ACP 没有主动查询的方法。
 - prompt 结果里的 `usage` 解析为 `acp.PromptUsage`，显示为 `turn 1.2k in · 100 out · 40 thought`（只在 agent 返回时出现），与 `context` 分开；`_meta` 保留在 `acp.PromptResult`，不展示明细。

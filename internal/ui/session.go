@@ -834,6 +834,7 @@ func (a *App) resetConversation(chat *Chat) {
 	chat.MentionIndex = 0
 	chat.Plan = nil
 	chat.PlanOpen = false
+	chat.AgentsOpen = false
 	chat.Usage = nil
 	chat.TurnUsage = nil
 	chat.Title = ""
@@ -1401,12 +1402,18 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		a.setArchivedUsage(chat)
 		return
 	case session.UpdatePlan:
-		hadPlan := len(chat.Plan) > 0
+		hadPlan, hadAgents := splitPlan(chat.Plan)
 		chat.Plan = append([]session.PlanEntry(nil), ev.Plan...)
-		if len(chat.Plan) == 0 {
+		plan, agents := splitPlan(chat.Plan)
+		if len(plan) == 0 {
 			chat.PlanOpen = false
-		} else if !hadPlan {
+		} else if len(hadPlan) == 0 {
 			chat.PlanOpen = true
+		}
+		if len(agents) == 0 {
+			chat.AgentsOpen = false
+		} else if len(hadAgents) == 0 {
+			chat.AgentsOpen = true
 		}
 		return
 	}

@@ -149,11 +149,56 @@ type ToolCall struct {
 	RawOutput  json.RawMessage `json:"rawOutput,omitempty"`
 }
 
+// Plan sections pi-acp puts in _meta. ACP plans are a flat list, so the
+// adapter tags each entry to keep the cribsheet plan apart from the
+// pi-subagents fleet it folds into the same update.
+const (
+	PlanSectionPlan   = "plan"
+	PlanSectionAgents = "agents"
+)
+
 // PlanEntry is one item of a plan update.
 type PlanEntry struct {
-	Content  string `json:"content"`
-	Status   string `json:"status"`
-	Priority string `json:"priority"`
+	Content  string          `json:"content"`
+	Status   string          `json:"status"`
+	Priority string          `json:"priority"`
+	Meta     json.RawMessage `json:"_meta,omitempty"`
+
+	// Section and Agent are decoded from Meta when the update arrives, so
+	// the view can split the sections without parsing JSON every frame.
+	Section string     `json:"-"`
+	Agent   *PlanAgent `json:"-"`
+}
+
+// PlanAgent is the preview pi-acp carries for one pi-subagents task.
+type PlanAgent struct {
+	Result     string `json:"result,omitempty"`
+	Error      string `json:"error,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
+}
+
+// IsAgent reports whether the entry belongs to the subagent fleet section.
+func (e PlanEntry) IsAgent() bool { return e.Section == PlanSectionAgents }
+
+// decodeMeta reads the pi-acp section and subagent preview from _meta. Other
+// agents' _meta is left alone: unknown shapes keep the entry in the plan
+// section and never fail the update.
+func (e *PlanEntry) decodeMeta() {
+	e.Section, e.Agent = "", nil
+	if len(e.Meta) == 0 {
+		return
+	}
+	var meta struct {
+		PiAcp *struct {
+			Section  string     `json:"section"`
+			Subagent *PlanAgent `json:"subagent"`
+		} `json:"piAcp"`
+	}
+	if json.Unmarshal(e.Meta, &meta) != nil || meta.PiAcp == nil {
+		return
+	}
+	e.Section = strings.TrimSpace(meta.PiAcp.Section)
+	e.Agent = meta.PiAcp.Subagent
 }
 
 // Info is the result of initialize plus new/load.
@@ -317,6 +362,9 @@ func parseUpdate(s *Session, sessionID string, update json.RawMessage) *Event {
 			Entries []PlanEntry `json:"entries"`
 		}
 		if err := json.Unmarshal(update, &plan); err == nil {
+			for i := range plan.Entries {
+				plan.Entries[i].decodeMeta()
+			}
 			ev.Plan = plan.Entries
 		}
 	case UpdateConfigOption:

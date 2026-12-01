@@ -1212,30 +1212,95 @@ func emptyStateCopy(chat *Chat, agents int) (glyph *mui.SVG, title, text string)
 }
 
 func (a *App) planPanel(c *mui.Context, chat *Chat) {
-	if len(chat.Plan) == 0 {
-		return
+	plan, agents := splitPlan(chat.Plan)
+	if len(plan) > 0 {
+		a.planSection(c, T("Plan"), &chat.PlanOpen, plan)
 	}
-	t := c.Theme()
-	mui.Collapsible(c, T("Plan"), &chat.PlanOpen, func() {
+	if len(agents) > 0 {
+		a.planSection(c, T("Agents"), &chat.AgentsOpen, agents)
+	}
+}
+
+// splitPlan separates pi-acp's combined plan update into the cribsheet plan
+// and the pi-subagents fleet. Entries without a known section stay in the
+// plan, as every other agent's plan does.
+func splitPlan(entries []session.PlanEntry) (plan, agents []session.PlanEntry) {
+	for _, entry := range entries {
+		if entry.IsAgent() {
+			agents = append(agents, entry)
+		} else {
+			plan = append(plan, entry)
+		}
+	}
+	return plan, agents
+}
+
+func (a *App) planSection(c *mui.Context, title string, open *bool, entries []session.PlanEntry) {
+	mui.Collapsible(c, title, open, func() {
 		mui.Column(c).Gap(3).Children(func() {
-			for _, entry := range chat.Plan {
-				color := t.TextMuted
-				switch entry.Status {
-				case "completed":
-					color = t.Success
-				case "in_progress":
-					color = t.Warning
-				case "pending":
-					color = t.TextMuted
-				}
-				text := "• " + entry.Content
-				if entry.Status != "" {
-					text += " · " + entry.Status
-				}
-				mui.Text(c, text).FontSize(a.chatFont(11)).TextColor(color)
+			for _, entry := range entries {
+				a.planRow(c, entry)
 			}
 		})
 	})
+}
+
+// planRow draws one plan entry. A subagent entry adds the result or failure
+// preview pi-acp carries in _meta; the main line stays the same so both
+// sections read alike.
+func (a *App) planRow(c *mui.Context, entry session.PlanEntry) {
+	t := c.Theme()
+	color := t.TextMuted
+	switch entry.Status {
+	case "completed":
+		color = t.Success
+	case "in_progress":
+		color = t.Warning
+	case "pending":
+		color = t.TextMuted
+	}
+	if planEntryFailed(entry) {
+		color = t.Danger
+	}
+
+	text := "• " + entry.Content
+	if entry.Status != "" {
+		text += " · " + entry.Status
+	}
+	if entry.Agent != nil && entry.Agent.DurationMS > 0 {
+		text += " · " + formatElapsed(time.Duration(entry.Agent.DurationMS)*time.Millisecond)
+	}
+
+	mui.Column(c).Gap(1).Children(func() {
+		mui.Text(c, text).FontSize(a.chatFont(11)).TextColor(color)
+		if entry.Agent == nil {
+			return
+		}
+		switch {
+		case entry.Agent.Error != "":
+			mui.Text(c, T("Error")+": "+truncate(singleLine(entry.Agent.Error), planAgentPreviewMax)).
+				FontSize(a.chatFont(10)).TextColor(t.Danger).PaddingStart(12)
+		case entry.Agent.Result != "":
+			mui.Text(c, T("Result")+": "+truncate(singleLine(entry.Agent.Result), planAgentPreviewMax)).
+				FontSize(a.chatFont(10)).TextColor(t.TextMuted).PaddingStart(12)
+		}
+	})
+}
+
+const planAgentPreviewMax = 240
+
+// planEntryFailed covers both the explicit error preview and pi-acp's
+// fallback of mapping failed subagents to a completed entry with a suffix.
+func planEntryFailed(entry session.PlanEntry) bool {
+	if entry.Agent != nil && entry.Agent.Error != "" {
+		return true
+	}
+	for _, suffix := range []string{"(failed)", "(errored)", "(aborted)", "(stopped)"} {
+		if strings.HasSuffix(entry.Content, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // chatMaxWidth is the measure of a conversation row: replies (including the
