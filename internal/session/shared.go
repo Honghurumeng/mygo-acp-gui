@@ -25,8 +25,16 @@ type Shared struct {
 
 	mu      sync.Mutex
 	views   map[string]*Session
-	orphans map[string][]json.RawMessage
+	orphans map[string][]pendingUpdate
 	closed  bool
+}
+
+// pendingUpdate is one notification buffered while its view is still being
+// attached. child marks OpenCode's private child-session channel so the
+// buffered payload is replayed through the matching parser.
+type pendingUpdate struct {
+	child  bool
+	params json.RawMessage
 }
 
 // maxOrphanUpdates bounds updates buffered for a session whose Attach has not
@@ -52,7 +60,7 @@ func StartShared(ctx context.Context, cfg Config) (*Shared, error) {
 	sh := &Shared{
 		anchor:  anchor,
 		views:   make(map[string]*Session),
-		orphans: make(map[string][]json.RawMessage),
+		orphans: make(map[string][]pendingUpdate),
 	}
 	anchor.shared = sh
 	return sh, nil
@@ -153,10 +161,20 @@ func (sh *Shared) register(view *Session) error {
 	delete(sh.orphans, sessionID)
 	sh.mu.Unlock()
 
-	for _, params := range orphans {
-		view.deliver(params)
+	for _, update := range orphans {
+		view.replayUpdate(update)
 	}
 	return nil
+}
+
+// replayUpdate delivers one buffered notification through the parser it came
+// from.
+func (s *Session) replayUpdate(update pendingUpdate) {
+	if update.child {
+		s.deliverChildUpdate(update.params)
+		return
+	}
+	s.deliver(update.params)
 }
 
 // rekey moves a view after session/load or session/new changed its id.
@@ -174,8 +192,8 @@ func (sh *Shared) rekey(view *Session, oldID string) {
 	delete(sh.orphans, newID)
 	sh.mu.Unlock()
 
-	for _, params := range orphans {
-		view.deliver(params)
+	for _, update := range orphans {
+		view.replayUpdate(update)
 	}
 }
 
@@ -206,12 +224,25 @@ func (sh *Shared) view(sessionID string) *Session {
 // history replay are not lost, and updates for unknown ids (sub-agent
 // bookkeeping from other clients) are ignored.
 func (sh *Shared) dispatchNotification(params json.RawMessage) {
-	sessionID := updateSessionID(params)
+	sh.dispatch(updateSessionID(params), pendingUpdate{params: json.RawMessage(params)})
+}
+
+// dispatchChildUpdate routes one OpenCode child-session notification to the
+// view that owns its root session. Child updates carry rootSessionId instead
+// of the session/update envelope's sessionId.
+func (sh *Shared) dispatchChildUpdate(params json.RawMessage) {
+	sh.dispatch(childUpdateRootID(params), pendingUpdate{child: true, params: json.RawMessage(params)})
+}
+
+func (sh *Shared) dispatch(sessionID string, update pendingUpdate) {
 	sh.mu.Lock()
 	view := sh.views[sessionID]
 	if view == nil {
 		if sessionID != "" {
-			queue := append(sh.orphans[sessionID], append(json.RawMessage(nil), params...))
+			queue := append(sh.orphans[sessionID], pendingUpdate{
+				child:  update.child,
+				params: append(json.RawMessage(nil), update.params...),
+			})
 			if len(queue) > maxOrphanUpdates {
 				queue = queue[len(queue)-maxOrphanUpdates:]
 			}
@@ -221,7 +252,18 @@ func (sh *Shared) dispatchNotification(params json.RawMessage) {
 		return
 	}
 	sh.mu.Unlock()
-	view.deliver(params)
+	view.replayUpdate(update)
+}
+
+// childUpdateRootID reads the parent session id of an OpenCode child update.
+func childUpdateRootID(params json.RawMessage) string {
+	var payload struct {
+		RootSessionID string `json:"rootSessionId"`
+	}
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return ""
+	}
+	return payload.RootSessionID
 }
 
 // updateSessionID reads the envelope's sessionId without parsing the update.
@@ -263,7 +305,7 @@ func (sh *Shared) onExit(err error, expected bool) {
 		views = append(views, view)
 	}
 	sh.views = make(map[string]*Session)
-	sh.orphans = make(map[string][]json.RawMessage)
+	sh.orphans = make(map[string][]pendingUpdate)
 	sh.mu.Unlock()
 
 	stderr := sh.anchor.Stderr()

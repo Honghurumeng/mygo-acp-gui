@@ -20,6 +20,7 @@ func TestChatRowStatePriority(t *testing.T) {
 		{"selected", &Chat{}, true, chatRowSelected},
 		{"unread beats selection", &Chat{Unread: true}, true, chatRowFinished},
 		{"streaming beats unread", &Chat{Streaming: true, Unread: true}, true, chatRowStreaming},
+		{"deferred child beats unread", &Chat{deferredTurn: &turnState{}, Unread: true}, true, chatRowStreaming},
 		{"permission beats streaming", &Chat{Attention: true, Streaming: true}, true, chatRowNeedsPermission},
 		{"nothing to show", nil, true, chatRowIdle},
 	}

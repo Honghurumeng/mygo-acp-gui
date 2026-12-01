@@ -20,7 +20,7 @@ OpenCode 支持 ACP。`opencode acp` 是一个 ACP v1 server（`protocolVersion:
 请求（与本应用 `DefaultClientCapabilities` 一致的能力，`fs`/`terminal` 关闭）：
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"subagents":{},"_meta":{"opencode/child-session-updates":true}}}}
 ```
 
 响应（2026-11-30，opencode 2.4.3；2.2.5 同样的字段，后者没有顶层 `_meta`）：
@@ -50,8 +50,9 @@ OpenCode 支持 ACP。`opencode acp` 是一个 ACP v1 server（`protocolVersion:
 - `sessionCapabilities` 的 `list` / `fork` / `resume` / `delete` / `close` / `additionalDirectories`
   是 v1 会话管理能力；本应用暂不调用（与 codex 相同），不影响连接。
 - 顶层 `_meta.steering` 与 `agentCapabilities._meta["opencode/child-session-updates"]` 都是
-  OpenCode 私有扩展（2.4.3 起新增 `steering`）；前者不解析，后者只作为能力提示。
-  每个 update 上的 `_meta.opencode/child-session` 用于子代理工具路由，见下文。
+  OpenCode 私有扩展（2.4.3 起新增 `steering`）；前者不解析，后者表示 agent 支持私有
+  child 通道。客户端实际启用靠 initialize 里的 `clientCapabilities._meta` 同名标志，
+  见下文“子代理与消息分组”。
 - 认证只有一个方法 `opencode-login`，`description` 已给出终端命令；本应用只在
   “需要登录”状态里展示 `authMethods` 和 `LoginHint`，不代登录。
 
@@ -99,25 +100,51 @@ thinking 档位（提示 `Connect to load levels`），Connect 后由真实 sess
 
 ## 子代理与消息分组
 
-OpenCode 2.4.3 的 ACP 适配层会把子代理（child session）的工具调用**复用父会话的
-`session/update` 信封**，子会话身份只放在私有 `_meta` 里：
+OpenCode 2.4.3 有两个 child-session 通道，2026-12-01 用真实 `opencode acp` + 子代理
+回合实测：
 
-```json
-{"sessionUpdate":"tool_call",
- "toolCallId":"ses_child:call_...",
- "_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent",
-          "depth":1,"title":"Read README.md and report"}}}
-```
+1. **私有 child 通道（本应用已启用）**：initialize 时在
+   `clientCapabilities._meta` 里发送 `"opencode/child-session-updates": true`，之后
+   OpenCode 用扩展通知 `opencode/session/child_update` 发送完整子会话流：
 
-`toolCallId` 前缀也是子会话 id，但以 `_meta` 为准；`initialize` 的
-`agentCapabilities._meta["opencode/child-session-updates"]: true` 声明了这种复用。
+   ```json
+   {"method":"opencode/session/child_update","params":{
+     "rootSessionId":"ses_parent","childSessionId":"ses_child",
+     "parentSessionId":"ses_parent","depth":1,"title":"Read README.md and report",
+     "type":"status","status":"running"}}
+   ```
 
-- `internal/session/events.go` 把 `_meta["opencode/child-session"]` 解析为
-  `Event.ChildSession`。`internal/ui` 的 `applyUpdate` 在信封 `sessionId` 是父会话时，
-  把这些工具调用路由到对应 `Subagent` 的 transcript，并用 meta 的 title 懒建状态卡。
-- 子工具不再关闭父会话正在流式输出的 assistant 行。否则正文会被切成
-  “（会话 / `ses_...` / ），让它…” 这样夹着工具卡的多行；子工具现在只在展开
-  子代理卡片时显示。
+   `type:"status"` 的取值为 `created` / `running` / `completed` / `interrupted` /
+   `failed`；`type:"update"` 携带一条普通 `sessionUpdate`（文本、思考、工具调用、
+   usage 等）。update 里的 `toolCallId` 带 `ses_child:` 前缀、title 带
+   `<child title>: ` 前缀，并带 `_meta.opencode/child-session`。
+2. **兼容回退（不启用私有通道时）**：child 工具调用复用父会话的
+   `session/update` 信封，子会话身份只放在 `_meta`：
+
+   ```json
+   {"sessionUpdate":"tool_call",
+    "toolCallId":"ses_child:call_...",
+    "_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent",
+             "depth":1,"title":"Read README.md and report"}}}
+   ```
+
+   回退路径只覆盖部分 update，子代理结束时的最终工具状态和生命周期可能收不到，
+   UI 会留下“待处理”卡片；私有通道没有这个问题。
+
+`internal/session/events.go` 把两种来源都归一化为 `Event.ChildSession`，并用
+`ChildSession.Live` 标出私有通道。`internal/ui` 的 `applyUpdate` 把 child update
+路由到对应 `Subagent` 的 transcript，用 title 懒建状态卡；子文本、思考和工具卡不进
+主对话流，只在展开子代理卡片时显示在卡片内固定高度的滚动窗口里（见
+[toolcards.md](toolcards.md)）。
+
+后台子代理的父 `session/prompt` 会先返回，child 继续运行并稍后把结果作为新的
+assistant 消息注入父会话。因此：
+
+- 私有通道的 child 是 `Live` 的：父 prompt 结束时 UI 不再强制把它标成完成；
+  子代理状态卡以通道里的 `status` 为准。
+- 父回合保留为 deferred：浮动计时继续走，child 结束后继续覆盖主会话自动续写的回复；根会话每次 update 重置 2 秒静默窗口，安静满 2 秒才写 `Took` 行。OpenCode 2.4.3 没有该自动回合的开始/结束通知（anomalyco/opencode#63855）：最后一个 live child 结束后先给 5 秒宽限，宽限内没有根会话 update 也会结算；用户提前发送下一条消息、Force stop 或 agent 退出时立即结算。
+- 子代理进入终态时，仍处于 `pending`/`in_progress` 的工具卡会兜底改成
+  completed/cancelled/failed，避免卡片永远停在“待处理”。
 - 权限请求仍按父会话 id 进入父 Chat 的权限队列（见 [multi-session.md](multi-session.md)）。
 
 ### `messageId` 分组
@@ -225,6 +252,6 @@ opencode auth login
 ## 非目标
 
 - 不实现 OpenCode 的 `session/list` / `fork` / `resume` / `delete` 专用 UI。
-- 只解析 `_meta.opencode/child-session`（子代理工具路由）和 chunk `messageId`；其它 `_meta` 私有字段不解析，不接 `opencode serve` 的 HTTP API。
+- 只解析 `_meta.opencode/child-session`、`opencode/session/child_update`（子代理流与状态）和 chunk `messageId`；其它 `_meta` 私有字段不解析，不接 `opencode serve` 的 HTTP API。
 - 不代登录、不捆绑 OpenCode、不自动安装或升级。
 - 不做 npm 更新提示（理由见上）。

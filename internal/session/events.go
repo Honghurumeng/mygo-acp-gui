@@ -32,6 +32,12 @@ const (
 	UpdateSubagentState   = "subagent_state_update"
 )
 
+// ChildUpdateMethod is OpenCode's private extension notification. It carries
+// one child-session event (or a status change) outside session/update, so the
+// parent conversation is not polluted with child rows. The client must
+// advertise acp.MetaOpenCodeChildSessionUpdates to receive it.
+const ChildUpdateMethod = "opencode/session/child_update"
+
 // Event is one parsed agent -> client update. Unknown kinds remain raw.
 type Event struct {
 	Session        *Session
@@ -51,9 +57,10 @@ type Event struct {
 	// Chunks of one message share it even when tool calls or another message's
 	// chunks arrive between them. Agents that do not send it leave it empty.
 	MessageID string
-	// ChildSession marks a tool call that belongs to a child session although
-	// the envelope carries the parent session id. OpenCode multiplexes its
-	// child-session tool calls this way and names the child in _meta.
+	// ChildSession marks an update that belongs to a child session. OpenCode
+	// either multiplexes child tool calls onto the parent envelope (_meta
+	// marker) or sends every child update as a private extension notification;
+	// Live tells the UI that the child can still report its own status.
 	ChildSession *ChildSession
 	// StartupInfo marks the synthetic pi-acp startup prelude. It is not part
 	// of the model's answer and should be shown separately or dropped.
@@ -87,16 +94,24 @@ type SubagentUpdate struct {
 	CWDKnown    bool
 	CanCancel   bool
 	CancelKnown bool
+	// Live is set when the update came from the child-session channel, which
+	// also reports the child's terminal status. The parent prompt result no
+	// longer means the child has finished.
+	Live bool
 }
 
-// ChildSession identifies a child session that owns a tool call multiplexed
-// onto the parent session's stream. Adapters that send a child envelope and
-// child session id directly (codex-acp, pi-acp) do not need this.
+// ChildSession identifies a child session that owns an update multiplexed
+// onto the parent session's stream or delivered on OpenCode's child-update
+// channel. Adapters that send a child envelope and child session id directly
+// (codex-acp, pi-acp) do not need this.
 type ChildSession struct {
 	ID       string
 	ParentID string
 	Title    string
 	Depth    int
+	// Live marks the child-update channel. Such children outlive the parent
+	// prompt result and report their own terminal status.
+	Live bool
 }
 
 // SessionMessage is one inter-session message routed by the agent. Events are
@@ -229,6 +244,13 @@ func parseEvent(s *Session, params json.RawMessage) *Event {
 		// Some older adapters put the update at the top level.
 		update = params
 	}
+	return parseUpdate(s, envelope.SessionID, update)
+}
+
+// parseUpdate parses one sessionUpdate payload that belongs to sessionID.
+// parseEvent wraps it for session/update envelopes; the OpenCode child
+// notification handler calls it directly for a named child session.
+func parseUpdate(s *Session, sessionID string, update json.RawMessage) *Event {
 	var head struct {
 		Kind string `json:"sessionUpdate"`
 	}
@@ -237,7 +259,7 @@ func parseEvent(s *Session, params json.RawMessage) *Event {
 	}
 	ev := &Event{
 		Session:   s,
-		SessionID: envelope.SessionID,
+		SessionID: sessionID,
 		Kind:      head.Kind,
 		Update:    cloneRaw(update),
 	}
@@ -412,6 +434,105 @@ func childSessionMeta(raw json.RawMessage) *ChildSession {
 		ParentID: strings.TrimSpace(child.ParentID),
 		Title:    strings.TrimSpace(child.Title),
 		Depth:    child.Depth,
+	}
+}
+
+// parseChildUpdate reads one OpenCode child-update extension notification:
+//
+//	{"rootSessionId":"...","childSessionId":"...","parentSessionId":"...",
+//	 "depth":1,"title":"...","type":"status","status":"running"}
+//	{"...","type":"update","update":{...one sessionUpdate...}}
+//
+// A status event becomes a normal SubagentUpdate so the UI has one state
+// path. An update event is parsed as if it arrived on the child's own
+// envelope; ChildSession keeps the child identity even for chunk kinds that
+// carry no _meta of their own.
+func parseChildUpdate(s *Session, raw json.RawMessage) *Event {
+	var payload struct {
+		RootSessionID   string          `json:"rootSessionId"`
+		ChildSessionID  string          `json:"childSessionId"`
+		ParentSessionID string          `json:"parentSessionId"`
+		Depth           int             `json:"depth"`
+		Title           string          `json:"title"`
+		Type            string          `json:"type"`
+		Status          string          `json:"status"`
+		Update          json.RawMessage `json:"update"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	childID := strings.TrimSpace(payload.ChildSessionID)
+	rootID := strings.TrimSpace(payload.RootSessionID)
+	if childID == "" || rootID == "" {
+		return nil
+	}
+	parentID := strings.TrimSpace(payload.ParentSessionID)
+	if parentID == "" {
+		parentID = rootID
+	}
+	child := &ChildSession{
+		ID:       childID,
+		ParentID: parentID,
+		Title:    strings.TrimSpace(payload.Title),
+		Depth:    payload.Depth,
+		Live:     true,
+	}
+	switch strings.ToLower(strings.TrimSpace(payload.Type)) {
+	case "status":
+		state := childUpdateState(payload.Status)
+		if state == "" {
+			return nil
+		}
+		update := &SubagentUpdate{
+			SessionID:  childID,
+			State:      state,
+			StateKnown: true,
+			Live:       true,
+		}
+		if title := child.Title; title != "" {
+			update.Title = &title
+		}
+		return &Event{
+			Session: s,
+			// The status names a child, but the parent envelope is the root
+			// session; the UI uses it as the new subagent's ParentID.
+			SessionID:    rootID,
+			ChildSession: child,
+			Subagent:     update,
+		}
+	case "update":
+		if len(payload.Update) == 0 {
+			return nil
+		}
+		ev := parseUpdate(s, childID, payload.Update)
+		if ev == nil {
+			return nil
+		}
+		ev.ChildSession = child
+		return ev
+	default:
+		return nil
+	}
+}
+
+// childUpdateState maps OpenCode's lifecycle words onto the state names the
+// subagent card already understands.
+func childUpdateState(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "created":
+		return "starting"
+	case "running":
+		return "running"
+	case "completed":
+		return "completed"
+	case "interrupted":
+		return "cancelled"
+	case "failed":
+		return "failed"
+	case "":
+		return ""
+	default:
+		return strings.TrimSpace(status)
 	}
 }
 

@@ -818,6 +818,10 @@ func (a *App) resetConversation(chat *Chat) {
 	chat.Messages = nil
 	chat.Subagents = nil
 	chat.turn = nil
+	chat.deferredTurn = nil
+	chat.deferredSettleAt = time.Time{}
+	chat.deferredStopReason = ""
+	chat.deferredErr = nil
 	chat.Streaming = false
 	chat.Cancelling = false
 	chat.ConfigBusy = ""
@@ -903,6 +907,9 @@ func (a *App) sendChat(chat *Chat) bool {
 	chat.MentionOpen = false
 	chat.ConnectError = ""
 	chat.TurnUsage = nil
+	// A deferred Took row belongs above the new prompt, not in the middle of
+	// the next turn.
+	a.flushDeferredTurn(chat)
 
 	sentAt := time.Now()
 	turnStart := len(chat.Messages)
@@ -1223,6 +1230,12 @@ func (a *App) finishReplay(chat *Chat) {
 		message.Done = true
 	}
 	for _, sub := range chat.Subagents {
+		// Replay is history: a child cannot still be running, and a tool
+		// whose completion was never persisted must not stay pending.
+		if sub != nil && !subagentStateTerminal(sub.State) {
+			sub.State = "completed"
+			a.refreshSubagent(chat, sub)
+		}
 		a.finishSubagentMessages(sub)
 	}
 	chat.turn = nil
@@ -1274,11 +1287,17 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 			parentID = chat.Info.SessionID
 		}
 		sub := chat.subagent(ev.ChildSession.ID)
-		if sub == nil && (chat.Streaming || chat.replaying) {
+		if sub == nil && (chat.Streaming || chat.replaying || ev.ChildSession.Live) {
 			sub = a.ensureSubagent(chat, ev.ChildSession.ID, parentID)
 		}
 		if sub == nil {
 			return
+		}
+		if ev.ChildSession.Live {
+			sub.Live = true
+			if sub.spawnTurn == nil {
+				sub.spawnTurn = chat.turn
+			}
 		}
 		if sub.Title == "" && ev.ChildSession.Title != "" {
 			sub.Title = ev.ChildSession.Title
@@ -1294,17 +1313,37 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 	// the ACP connection but need their own streaming and tool-call state.
 	// Anything else is a late update from a session this chat no longer owns.
 	if ev.SessionID != "" && chat.Info.SessionID != "" && ev.SessionID != chat.Info.SessionID {
+		live := ev.ChildSession != nil && ev.ChildSession.Live
 		sub := chat.subagent(ev.SessionID)
-		if sub == nil && (chat.Streaming || chat.replaying) {
+		if sub == nil && (chat.Streaming || chat.replaying || live) {
 			// The standard protocol announces a child before its first update,
-			// but accepting a child-first stream keeps replay and future
-			// adapters from losing the first chunk.
-			sub = a.ensureSubagent(chat, ev.SessionID, chat.Info.SessionID)
+			// but accepting a child-first stream keeps replay, the private
+			// child channel and future adapters from losing the first chunk.
+			parentID := chat.Info.SessionID
+			if ev.ChildSession != nil && ev.ChildSession.ParentID != "" {
+				parentID = ev.ChildSession.ParentID
+			}
+			sub = a.ensureSubagent(chat, ev.SessionID, parentID)
 		}
 		if sub != nil {
+			if live {
+				sub.Live = true
+				if sub.spawnTurn == nil {
+					sub.spawnTurn = chat.turn
+				}
+				if sub.State == "" || sub.State == "starting" {
+					sub.State = "running"
+					a.refreshSubagent(chat, sub)
+				}
+			}
 			a.applySubagentEvent(chat, ev)
 		}
 		return
+	}
+	switch ev.Kind {
+	case session.UpdateMessageChunk, session.UpdateUserChunk, session.UpdateThoughtChunk,
+		session.UpdateToolCall, session.UpdateToolCallDone:
+		a.noteDeferredParentActivity(chat)
 	}
 	if ev.Kind == session.UpdateMessageChunk {
 		if ev.StartupInfo {
@@ -1539,9 +1578,10 @@ func (a *App) ensureSubagent(chat *Chat, sessionID, parentID string) *Subagent {
 		return sub
 	}
 	sub := &Subagent{
-		ID:       sessionID,
-		ParentID: parentID,
-		State:    "starting",
+		ID:        sessionID,
+		ParentID:  parentID,
+		State:     "starting",
+		spawnTurn: chat.turn,
 	}
 	sub.Card = &Message{
 		ID:         a.nextID(),
@@ -1567,6 +1607,12 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	if sub == nil {
 		return
 	}
+	if update.Live {
+		sub.Live = true
+		if sub.spawnTurn == nil {
+			sub.spawnTurn = chat.turn
+		}
+	}
 	if update.Title != nil {
 		sub.Title = strings.TrimSpace(*update.Title)
 	}
@@ -1586,6 +1632,7 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	a.refreshSubagent(chat, sub)
 	if subagentStateTerminal(sub.State) {
 		a.finishSubagentMessages(sub)
+		a.armDeferredSettle(chat)
 	}
 }
 
@@ -1671,6 +1718,7 @@ func (a *App) applySessionMessage(chat *Chat, ev session.Event) {
 		}
 		a.addMessage(chat, row)
 		a.addMessageImages(chat, row, ev.Content)
+		a.noteDeferredParentActivity(chat)
 		return
 	}
 
@@ -1806,7 +1854,7 @@ func subagentStatusLabel(status string) string {
 
 func subagentStateTerminal(state string) bool {
 	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "idle", "completed", "complete", "cancelled", "canceled", "failed", "error", "disconnected", "unknown":
+	case "idle", "completed", "complete", "cancelled", "canceled", "interrupted", "failed", "error", "disconnected", "unknown":
 		return true
 	default:
 		return false
@@ -1944,7 +1992,40 @@ func (a *App) finishSubagentMessages(sub *Subagent) {
 	}
 	if sub.turn != nil {
 		sub.turn.finishAssistants()
+		// A terminal child cannot leave a tool waiting forever. Agents on the
+		// private child channel normally send the final tool_call_update, but
+		// the fallback path (and an interrupted agent) can lose it.
+		if subagentStateTerminal(sub.State) {
+			status := subagentToolStatus(sub.State)
+			for _, message := range sub.turn.tools {
+				settleToolStatus(message, status)
+			}
+		}
 		sub.turn.assistant = nil
+	}
+}
+
+// subagentToolStatus is the tool status a child's terminal state implies.
+func subagentToolStatus(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "failed", "error":
+		return "failed"
+	case "cancelled", "canceled", "interrupted", "disconnected", "unknown":
+		return "cancelled"
+	default:
+		return "completed"
+	}
+}
+
+// settleToolStatus closes a tool card that is still pending or running when
+// its owner (a child session) has already finished.
+func settleToolStatus(message *Message, status string) {
+	if message == nil || status == "" || toolStatusTerminal(message.Status) {
+		return
+	}
+	message.Status = status
+	if message.ToolEnd.IsZero() {
+		message.ToolEnd = time.Now()
 	}
 }
 
@@ -1952,7 +2033,13 @@ func (a *App) finishSubagents(chat *Chat, stopReason string) {
 	if chat == nil {
 		return
 	}
+	normalEnd := stopReason == "" || strings.EqualFold(strings.TrimSpace(stopReason), "end_turn")
 	for _, sub := range chat.Subagents {
+		// A live child outlives the parent prompt: OpenCode keeps background
+		// subagents running and reports their own terminal status later.
+		if sub.Live && !subagentStateTerminal(sub.State) && normalEnd {
+			continue
+		}
 		if strings.EqualFold(strings.TrimSpace(sub.State), "idle") || !subagentStateTerminal(sub.State) {
 			switch stopReason {
 			case "cancelled":
@@ -1966,6 +2053,138 @@ func (a *App) finishSubagents(chat *Chat, stopReason string) {
 			a.refreshSubagent(chat, sub)
 		}
 		a.finishSubagentMessages(sub)
+	}
+}
+
+// hasLiveSubagents reports whether any child on the private channel is still
+// running, whichever turn spawned it.
+func (c *Chat) hasLiveSubagents() bool {
+	return c.hasLiveSubagentsFor(nil)
+}
+
+// hasLiveSubagentsFor reports whether a live child belongs to turn. A nil turn
+// matches every child.
+func (c *Chat) hasLiveSubagentsFor(turn *turnState) bool {
+	if c == nil {
+		return false
+	}
+	for _, sub := range c.Subagents {
+		if sub == nil || !sub.Live || subagentStateTerminal(sub.State) {
+			continue
+		}
+		if turn == nil || sub.spawnTurn == turn {
+			return true
+		}
+	}
+	return false
+}
+
+// The runtime of a turn whose parent prompt already returned stays open until
+// the parent's auto-resumed reaction goes quiet. OpenCode does not mark the
+// start or end of that server-initiated turn (anomalyco/opencode#63855), so
+// two windows are the only observable boundary:
+var (
+	// deferredReactionGrace is how long the parent may take to start its
+	// reaction after the last live child reports. A parent that never resumes
+	// still closes the turn after this window instead of leaving the timer on.
+	deferredReactionGrace = 5 * time.Second
+	// deferredReactionIdle is how quiet the parent's reaction must be before
+	// the runtime is frozen. Each root-session update restarts it, so a long
+	// summary or another round of tools keeps the Took row pending.
+	deferredReactionIdle = 2 * time.Second
+	// deferredSettleCheck is how often the sleeper looks for a due quiet
+	// window. It only runs while the app is alive and is cheap when no turn is
+	// deferred.
+	deferredSettleCheck = 200 * time.Millisecond
+)
+
+// armDeferredSettle starts the grace window when the last live child of a
+// deferred turn settles. The parent's own reaction then shortens it through
+// noteDeferredParentActivity.
+func (a *App) armDeferredSettle(chat *Chat) {
+	if chat == nil || chat.deferredTurn == nil {
+		return
+	}
+	if chat.hasLiveSubagentsFor(chat.deferredTurn) {
+		chat.deferredSettleAt = time.Time{}
+		return
+	}
+	chat.deferredSettleAt = time.Now().Add(deferredReactionGrace)
+}
+
+// noteDeferredParentActivity keeps a deferred turn open while its parent
+// session produces the reaction that a background child report wakes. The
+// first root update after the children settled turns the grace window into the
+// shorter quiet window; later updates push that window forward.
+func (a *App) noteDeferredParentActivity(chat *Chat) {
+	if chat == nil || chat.deferredTurn == nil {
+		return
+	}
+	if chat.hasLiveSubagentsFor(chat.deferredTurn) {
+		chat.deferredSettleAt = time.Time{}
+		return
+	}
+	chat.deferredSettleAt = time.Now().Add(deferredReactionIdle)
+}
+
+// hasRunningTools reports whether a tool call of this turn is still pending or
+// in progress. A resumed parent turn can run a command for a long time without
+// other updates, so its quiet window must not close the turn early.
+func (t *turnState) hasRunningTools() bool {
+	if t == nil {
+		return false
+	}
+	for _, message := range t.tools {
+		if message != nil && !toolStatusTerminal(message.Status) {
+			return true
+		}
+	}
+	return false
+}
+
+// settleDeferredTurns flushes every deferred turn whose quiet window expired.
+// A live child or a running root tool keeps the turn open; the next terminal
+// update arms a new window.
+func (a *App) settleDeferredTurns(now time.Time) {
+	deferred := false
+	for _, chat := range a.chatsSnapshot() {
+		if chat == nil || chat.Closed || chat.deferredTurn == nil {
+			continue
+		}
+		if !chat.deferredSettleAt.IsZero() && !now.Before(chat.deferredSettleAt) {
+			if chat.hasLiveSubagentsFor(chat.deferredTurn) || chat.deferredTurn.hasRunningTools() {
+				chat.deferredSettleAt = time.Time{}
+			} else {
+				a.flushDeferredTurn(chat)
+			}
+		}
+		if chat.deferredTurn != nil {
+			deferred = true
+		}
+	}
+	a.deferredActive.Store(deferred)
+}
+
+// flushDeferredTurn emits the Took row of a turn whose parent prompt already
+// returned. The quiet-window sleeper, a new prompt, Force stop or process exit
+// calls it, so the row stays above whatever comes next.
+func (a *App) flushDeferredTurn(chat *Chat) {
+	if chat == nil || chat.deferredTurn == nil {
+		return
+	}
+	turn := chat.deferredTurn
+	stopReason, turnErr := chat.deferredStopReason, chat.deferredErr
+	chat.deferredTurn = nil
+	chat.deferredSettleAt = time.Time{}
+	chat.deferredStopReason = ""
+	chat.deferredErr = nil
+	elapsed := a.finishTurnRuntime(chat, turn)
+	turn.finishAssistants()
+	a.addTurnSummary(chat, elapsed)
+	// Sending a new prompt flushes early; do not announce completion while a
+	// child of that turn is still running.
+	if !chat.hasLiveSubagentsFor(turn) {
+		a.notifyTurnFinished(chat, elapsed, stopReason, turnErr)
 	}
 }
 
@@ -2062,13 +2281,30 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 		return
 	}
 	chat.markActive()
-	elapsed := a.finishTurnRuntime(chat, turn)
 	turn.finishAssistants()
 	subagentStop := res.StopReason
 	if err != nil && subagentStop == "" {
 		subagentStop = "error"
 	}
 	a.finishSubagents(chat, subagentStop)
+	var elapsed time.Duration
+	deferred := chat.hasLiveSubagentsFor(turn)
+	if deferred {
+		// The parent prompt returned but its background child is still
+		// working: keep the runtime open so the pill keeps counting and the
+		// Took row covers the wait instead of stopping at the parent reply.
+		chat.deferredTurn = turn
+		chat.deferredSettleAt = time.Time{}
+		a.deferredActive.Store(true)
+		chat.deferredStopReason = res.StopReason
+		chat.deferredErr = err
+		if !turn.startedAt.IsZero() {
+			elapsed = time.Since(turn.startedAt)
+		}
+	} else {
+		elapsed = a.finishTurnRuntime(chat, turn)
+		a.addTurnSummary(chat, elapsed)
+	}
 	chat.Streaming = false
 	chat.Cancelling = false
 	// A turn may end while a permission request is still waiting (for
@@ -2083,12 +2319,13 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 		chat.TurnUsage = &usage
 	}
 	a.touchArchivedSession(chat)
-	a.addTurnSummary(chat, elapsed)
 	if err != nil && !errors.Is(err, acp.ErrClosed) {
 		a.addError(chat, err)
 	}
 	a.markChatUnread(chat)
-	a.notifyTurnFinished(chat, elapsed, res.StopReason, err)
+	if !deferred {
+		a.notifyTurnFinished(chat, elapsed, res.StopReason, err)
+	}
 	a.notifyTurnEnd(chat, turn, res, err)
 }
 
@@ -2112,6 +2349,10 @@ func (a *App) applyExit(chat *Chat, exit session.Exit) {
 		return
 	}
 	elapsed := a.finishTurnRuntime(chat, chat.turn)
+	chat.deferredTurn = nil
+	chat.deferredSettleAt = time.Time{}
+	chat.deferredStopReason = ""
+	chat.deferredErr = nil
 	a.rememberSelection(chat)
 	chat.Session = nil
 	chat.Connected = false

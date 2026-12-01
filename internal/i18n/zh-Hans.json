@@ -528,6 +528,7 @@
  "Toggle thinking and tool details: %s": "展开或收起思考与工具详情：%s",
  "Toggle system notifications": "切换系统通知",
  "Toggle tool output: %s": "展开或收起工具输出：%s",
+ "TRANSCRIPT": "过程记录",
  "Tool call": "工具调用",
  "Tracked files go back to the last commit, and untracked files and folders are deleted. Ignored files stay. This cannot be undone.": "已跟踪的文件回到上次提交，未跟踪的文件和文件夹会被删除，被忽略的文件保留。此操作无法撤销。",
  "Trigger percentage of the configured context window; at most 90%. Leave both numeric fields blank for defaults.": "在配置的上下文窗口中触发压缩的百分比，最高 90%。两个数字留空即使用默认值。",

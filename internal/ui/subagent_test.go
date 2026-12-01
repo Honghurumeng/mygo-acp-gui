@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/agent"
@@ -94,10 +96,38 @@ func TestSubagentSessionStreamsIntoParentChat(t *testing.T) {
 	if cardRow < 0 {
 		t.Fatal("expanded conversation has no subagent card")
 	}
-	for _, want := range []string{"Inspect the requested workspace.", "I will inspect the files first.", "Read workspace files", "Subagent found the relevant files."} {
-		if !rowsAfterContain(rows[cardRow+1:], want) {
-			t.Errorf("expanded subagent rows missing %q", want)
+	// Expanding draws the transcript inside the card: none of it becomes a
+	// parent row between the card and the parent's own reply.
+	for _, want := range []string{
+		"Inspect the requested workspace.",
+		"I will inspect the files first.",
+		"Read workspace files",
+		"Subagent found the relevant files.",
+	} {
+		if rowsAfterContain(rows[cardRow+1:], want) {
+			t.Errorf("expanded subagent leaked %q into the parent flow", want)
 		}
+	}
+	tt.Frame()
+	for _, want := range []string{
+		"TRANSCRIPT",
+		"Inspect the requested workspace.",
+		"Thinking",
+		"Read workspace files",
+		"Subagent found the relevant files.",
+		"Parent received the subagent result.",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("expanded subagent window missing %q; texts: %q", want, tt.Texts())
+		}
+	}
+	heading, headingOK = tt.Find("SUBAGENT")
+	child, childOK := tt.Find("Read workspace files")
+	if !headingOK || !childOK {
+		t.Fatalf("subagent transcript window missing its rows; texts: %q", tt.Texts())
+	}
+	if child.Y <= heading.Y {
+		t.Errorf("child transcript is not inside the card: heading=%+v child=%+v", heading, child)
 	}
 }
 
@@ -161,6 +191,352 @@ func TestSubagentCardTogglesTranscript(t *testing.T) {
 	tt.Frame()
 	if sub.Card.DetailOpen || tt.HasText("Read child files") {
 		t.Fatalf("second click did not collapse child transcript; texts: %q", tt.Texts())
+	}
+}
+
+// A child transcript longer than the window scrolls inside the card: the
+// parent's own rows below the card stay where they are, and the window opens
+// at the end so live output is visible while it arrives.
+func TestSubagentTranscriptScrollsInsideItsCard(t *testing.T) {
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{{ID: "fake", Name: "fake-agent"}},
+	})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	chat := current(app)
+	sub := &Subagent{ID: "child-1", Title: "Worker", State: "completed"}
+	sub.Card = &Message{
+		ID:         app.nextID(),
+		Role:       RoleSubagent,
+		Title:      "Subagent · Worker",
+		Status:     "completed",
+		SubagentID: sub.ID,
+		DetailOpen: true,
+		Done:       true,
+	}
+	chat.Subagents = map[string]*Subagent{sub.ID: sub}
+	app.addMessage(chat, sub.Card)
+	for i := 0; i < 40; i++ {
+		app.addMessage(chat, &Message{
+			ID:           app.nextID(),
+			Role:         RoleAssistant,
+			Text:         fmt.Sprintf("Child output %02d", i),
+			SubagentID:   sub.ID,
+			SubagentName: sub.Title,
+			Done:         true,
+		})
+	}
+	app.addMessage(chat, &Message{ID: app.nextID(), Role: RoleAssistant, Text: "Parent tail.", Done: true})
+
+	tt := mui.NewTester(app.View, 1060, 760)
+	tt.Frame()
+	if !sub.Transcript.AtEnd() {
+		t.Errorf("transcript did not open at its end: %+v", sub.Transcript)
+	}
+	tail, ok := tt.Find("Parent tail.")
+	if !ok {
+		t.Fatalf("parent row missing; texts: %q", tt.Texts())
+	}
+	label, ok := tt.Find("TRANSCRIPT")
+	if !ok {
+		t.Fatalf("transcript window has no label; texts: %q", tt.Texts())
+	}
+
+	// The wheel over the window scrolls the child's transcript, not the
+	// conversation list around the card.
+	tt.Scroll(label.X+40, label.Y+60, 0, -300)
+	tt.Frame()
+	if sub.Transcript.AtEnd() {
+		t.Errorf("wheel over the window did not scroll the transcript: %+v", sub.Transcript)
+	}
+	after, ok := tt.Find("Parent tail.")
+	if !ok || after.Y != tail.Y {
+		t.Errorf("scrolling the window moved the parent flow: before %+v after %+v", tail, after)
+	}
+}
+
+// The card header names the child, so its transcript rows carry no per-row
+// attribution; a child row that has no card (a malformed or late update) keeps
+// the chip so it still says where it came from.
+func TestSubagentTagOnlyOutsideTheCard(t *testing.T) {
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{{ID: "fake", Name: "fake-agent"}},
+	})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	chat := current(app)
+	sub := &Subagent{ID: "child-1", Title: "Worker", State: "completed"}
+	sub.Card = &Message{
+		ID:         app.nextID(),
+		Role:       RoleSubagent,
+		Title:      "Subagent card",
+		Status:     "completed",
+		SubagentID: sub.ID,
+		DetailOpen: true,
+		Done:       true,
+	}
+	chat.Subagents = map[string]*Subagent{sub.ID: sub}
+	app.addMessage(chat, sub.Card)
+	name := "Researcher " + strings.Repeat("with-a-very-long-title-", 8)
+	app.addMessage(chat, &Message{
+		ID:           app.nextID(),
+		Role:         RoleTool,
+		Title:        "Read child files",
+		Status:       "completed",
+		ToolCallID:   "child-tool-1",
+		SubagentID:   sub.ID,
+		SubagentName: name,
+		Done:         true,
+	})
+
+	tt := mui.NewTester(app.View, 1060, 760)
+	tt.Frame()
+	if !tt.HasText("Read child files") {
+		t.Fatalf("child tool card missing; texts: %q", tt.Texts())
+	}
+	if tt.HasText("Subagent · " + name) {
+		t.Errorf("expanded card repeated the child name on a transcript row; texts: %q", tt.Texts())
+	}
+
+	// No card for this child: the flat row keeps the marker on the tool card.
+	app.addMessage(chat, &Message{
+		ID:           app.nextID(),
+		Role:         RoleTool,
+		Title:        "Orphan tool",
+		Status:       "completed",
+		ToolCallID:   "orphan-tool",
+		SubagentID:   "child-2",
+		SubagentName: name,
+		Done:         true,
+	})
+	tt.Frame()
+	marker, ok := tt.Find("Subagent · " + name)
+	if !ok {
+		t.Fatalf("orphan child tool card lost the subagent marker; texts: %q", tt.Texts())
+	}
+	title, ok := tt.Find("Orphan tool")
+	if !ok {
+		t.Fatalf("orphan tool card missing; texts: %q", tt.Texts())
+	}
+	if marker.Y < title.Y-12 || marker.Y > title.Y+12 {
+		t.Errorf("marker is not on the tool card header row: marker=%+v title=%+v", marker, title)
+	}
+}
+
+func TestDeferredTurnWaitsForParentReactionToGoQuiet(t *testing.T) {
+	app := New(Options{Version: "test", Workspace: t.TempDir()})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	chat := current(app)
+	turn := &turnState{startedAt: time.Now().Add(-2 * time.Second), tools: map[string]*Message{}}
+	chat.turn = turn
+	chat.deferredTurn = turn
+	sub := &Subagent{ID: "child", Live: true, State: "running", spawnTurn: turn}
+	chat.Subagents = map[string]*Subagent{sub.ID: sub}
+
+	// A live child keeps the quiet window unarmed.
+	app.armDeferredSettle(chat)
+	if !chat.deferredSettleAt.IsZero() {
+		t.Fatalf("settle window armed while the child was still live: %v", chat.deferredSettleAt)
+	}
+
+	sub.State = "completed"
+	app.armDeferredSettle(chat)
+	if chat.deferredSettleAt.IsZero() {
+		t.Fatal("settle window was not armed after the child finished")
+	}
+	app.settleDeferredTurns(time.Now().Add(10 * time.Millisecond))
+	if chat.deferredTurn == nil {
+		t.Fatal("deferred turn closed before its grace window")
+	}
+
+	// A running root tool keeps the turn open even after the quiet deadline:
+	// the auto-resumed parent may be waiting for a long command.
+	turn.tools["tool"] = &Message{ID: 1, Role: RoleTool, Status: "in_progress"}
+	app.settleDeferredTurns(time.Now().Add(time.Hour))
+	if chat.deferredTurn == nil {
+		t.Fatal("deferred turn closed while a root tool was running")
+	}
+
+	// Its terminal update arms the quiet window again; the turn closes when
+	// that window expires.
+	turn.tools["tool"].Status = "completed"
+	app.noteDeferredParentActivity(chat)
+	app.settleDeferredTurns(time.Now().Add(10 * time.Millisecond))
+	if chat.deferredTurn == nil {
+		t.Fatal("deferred turn closed before the post-tool quiet window")
+	}
+	app.settleDeferredTurns(time.Now().Add(deferredReactionIdle + time.Second))
+	if chat.deferredTurn != nil {
+		t.Fatal("deferred turn stayed open after the quiet window")
+	}
+	var summary *Message
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleTurn {
+			summary = message
+		}
+	}
+	if summary == nil || summary.Elapsed <= 0 {
+		t.Fatalf("Took row missing after a quiet deferred turn: %+v", summary)
+	}
+}
+
+func TestLiveSubagentKeepsTurnOpenUntilItFinishes(t *testing.T) {
+	oldGrace, oldIdle, oldCheck := deferredReactionGrace, deferredReactionIdle, deferredSettleCheck
+	deferredReactionGrace, deferredReactionIdle, deferredSettleCheck = 2*time.Second, 250*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() {
+		deferredReactionGrace, deferredReactionIdle, deferredSettleCheck = oldGrace, oldIdle, oldCheck
+	})
+	app, tt := newFakeApp(t)
+	connect(t, app, tt)
+	chat := current(app)
+
+	chat.Input = "/live-subagent"
+	tt.Frame()
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	// The parent prompt result is already back, but the live child keeps the
+	// turn (and its timer) open.
+	waitFor(t, app, tt, func() bool {
+		sub := chat.Subagents["fake-live-1"]
+		return !chat.Streaming && chat.deferredTurn != nil && sub != nil && sub.Live
+	})
+	if !tt.HasText("Working") {
+		t.Errorf("live timer disappeared while the child was running; texts: %q", tt.Texts())
+	}
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleTurn {
+			t.Fatalf("Took row was added before the live child finished: %+v", message)
+		}
+	}
+
+	// The child has finished, but the parent's own reaction to the report is
+	// still streaming: the turn must stay open instead of freezing at the
+	// child's completion.
+	waitFor(t, app, tt, func() bool {
+		sub := chat.Subagents["fake-live-1"]
+		return sub != nil && sub.State == "completed" &&
+			chatMessageHas(chat, "Background result received.")
+	})
+	if chat.deferredTurn == nil {
+		t.Fatal("deferred turn closed as soon as the child finished; it must cover the parent reaction")
+	}
+	if !tt.HasText("Working") {
+		t.Errorf("live timer disappeared before the parent reaction settled; texts: %q", tt.Texts())
+	}
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleTurn {
+			t.Fatalf("Took row was added before the parent reaction settled: %+v", message)
+		}
+	}
+
+	// Once the parent reaction has been quiet for the window, the turn closes
+	// and the Took row lands after that reaction.
+	waitFor(t, app, tt, func() bool {
+		sub := chat.Subagents["fake-live-1"]
+		return sub != nil && sub.State == "completed" && chat.deferredTurn == nil
+	})
+	parentRow, tookRow := -1, -1
+	for i, message := range chat.Messages {
+		if message == nil {
+			continue
+		}
+		if message.Role == RoleAssistant && message.SubagentID == "" &&
+			strings.Contains(message.Text, "Background result received.") {
+			parentRow = i
+		}
+		if message.Role == RoleTurn {
+			tookRow = i
+		}
+	}
+	if parentRow < 0 {
+		t.Fatalf("parent reaction row missing: %+v", chat.Messages)
+	}
+	if tookRow < parentRow {
+		t.Fatalf("Took row landed before the parent reaction (parent %d, took %d)", parentRow, tookRow)
+	}
+	var summary *Message
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleTurn {
+			summary = message
+		}
+	}
+	if summary == nil || summary.Elapsed <= 0 {
+		t.Fatalf("deferred Took row missing after the child finished: %+v", summary)
+	}
+
+	var childTool *Message
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleTool && message.SubagentID == "fake-live-1" {
+			childTool = message
+		}
+	}
+	if childTool == nil || childTool.Status != "completed" {
+		t.Fatalf("child tool was left pending: %+v", childTool)
+	}
+
+	sub := chat.Subagents["fake-live-1"]
+	if sub == nil || sub.Card == nil {
+		t.Fatalf("live subagent card missing: %+v", sub)
+	}
+	for _, hidden := range []string{"The live subagent is still working.", "Live researcher: shell"} {
+		if tt.HasText(hidden) {
+			t.Errorf("collapsed subagent exposed child output %q", hidden)
+		}
+	}
+	sub.Card.DetailOpen = true
+	tt.Frame()
+	for _, want := range []string{
+		"The live subagent is still working.",
+		"Live researcher: shell",
+		"Live subagent finished.",
+		"Background result received.",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("missing %q after the live child finished; texts: %q", want, tt.Texts())
+		}
+	}
+}
+
+func TestFinishSubagentSettlesPendingTools(t *testing.T) {
+	app := New(Options{Version: "test", Workspace: t.TempDir()})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	chat := current(app)
+	sub := &Subagent{ID: "child-1", Title: "Worker", State: "completed"}
+	sub.Card = &Message{ID: app.nextID(), Role: RoleSubagent, Title: "Subagent · Worker", SubagentID: sub.ID, Done: true}
+	chat.Subagents = map[string]*Subagent{sub.ID: sub}
+	app.addMessage(chat, sub.Card)
+	pending := &Message{
+		ID:         app.nextID(),
+		Role:       RoleTool,
+		Title:      "shell",
+		Status:     "pending",
+		ToolCallID: "child-tool",
+		SubagentID: sub.ID,
+		Done:       true,
+	}
+	sub.turn = &turnState{tools: map[string]*Message{"child-tool": pending}}
+
+	app.finishSubagentMessages(sub)
+	if pending.Status != "completed" {
+		t.Errorf("pending child tool status = %q, want completed", pending.Status)
+	}
+	if pending.ToolEnd.IsZero() {
+		t.Errorf("settled child tool has no end time")
 	}
 }
 

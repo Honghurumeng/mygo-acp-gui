@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/session"
 )
@@ -42,6 +44,10 @@ func (a *App) forceStopChat(chat *Chat) {
 	interrupted := chat.Streaming || (chat.turn != nil && !chat.turn.startedAt.IsZero())
 	chat.cancelConnect()
 	elapsed := a.finishTurnRuntime(chat, chat.turn)
+	chat.deferredTurn = nil
+	chat.deferredSettleAt = time.Time{}
+	chat.deferredStopReason = ""
+	chat.deferredErr = nil
 	if interrupted {
 		// Close or remove the eager assistant row before the notice lands.
 		a.addNotice(chat, T("Stopped by user."), &session.Notice{Kind: "force_stop", Level: "warning"})

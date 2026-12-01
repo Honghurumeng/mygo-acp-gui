@@ -112,7 +112,14 @@ type ToolImage struct {
   两者独立：先截行，再按高度滚动。
 - 可展开判定是「有 diff 或文本」：两者都没有时画一行紧凑事件（编排调用 `wait_agent` 等），
   exit code 仍显示在这一行的状态位。
-- 子代理工具用同一渲染器，`SubagentID` 标注与 `SubagentName` 前缀不变。
+- 子代理工具用同一渲染器。`Subagent · <name>` 标记只画在没有卡片的孤儿 child 行上（`ScrollHorizontal` + `MaxWidth`，超长时横向滚动）：行在子代理卡片窗口里时卡片 header 已经点名，逐行重复会挤掉工具标题；assistant 正文不显示标记行。
+- 子代理卡片（`RoleSubagent`）展开后，child transcript 不插入主列表，而是按原顺序画在卡片内：
+  header、状态和 `RESULT` 摘要留在窗口外，下面是 metadata 与 `TRANSCRIPT` 窗口；窗口是
+  `mui.List`（位置和跟随状态存在 `Subagent.Transcript`，`MaxHeight(340)`，即
+  `subagentTranscriptMaxHeight`），带背景、边框、独立滚动条和行虚拟化，长 transcript 不会每帧
+  全部重建。列表 `FollowEnd`：新行到达时停在末尾，用户往上滚后不再拉回，滚回末尾又恢复跟随；
+  滚轮沿 MyGo 的命中链先滚窗口、再滚外层对话。没有 transcript 时不画空窗口；没有卡片的孤儿
+  child 行仍按平铺行兜底。
 
 ## 按 kind 的形态
 
@@ -227,8 +234,8 @@ type ToolImage struct {
   后思考块和工具卡片退回各自的折叠状态（`Thinking` 默认收起、工具卡默认只露 header）。
 - 状态：`Chat.DetailsOpen` 以段首隐藏行 id 为 key 存 `*bool`（MyGo disclosure 直接写指针），相邻段
   独立、默认收起、只在内存；`sessions.json` 与消息结构不变。
-- 不折叠：第一个 prompt 之前的行（启动提示、重放碎片）和 `SubagentID != ""` 的 child transcript；
-  后者已由子代理卡片控制显隐，顺序也由卡片决定。
+- 不折叠：第一个 prompt 之前的行（启动提示、重放碎片）。child transcript 根本不进
+  `conversationRows`，由子代理卡片在自己的窗口里按顺序画；没有卡片的孤儿 child 行仍平铺兜底。
 - 折叠时只留 `Thought` 的助手行整行不画；同时有正文的行保留正文、隐藏 `Thinking` 块（`hideThought`
   是每帧重建的绘制状态），并且它就是该段的边界。
 - 测试：`TestTurnDetailsFoldsThinkingAndTools` / `TestTurnDetailsSplitsAtReplyText` /

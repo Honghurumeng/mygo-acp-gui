@@ -177,7 +177,7 @@ OpenCode 的响应（`opencode 2.2.5`，2026-11-30 实测）：
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"OpenCode","version":"2.2.5"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"embeddedContext":true,"image":true},"sessionCapabilities":{"additionalDirectories":{},"close":{},"delete":{},"fork":{},"list":{},"resume":{}},"mcpCapabilities":{"http":true,"sse":false},"_meta":{"opencode/child-session-updates":true}},"authMethods":[{"id":"opencode-login","name":"Login with opencode","description":"Run `opencode auth login` in the terminal"}]}}
 ```
 
-OpenCode 的 `agentCapabilities` 不带 `fs` / `terminal`，也不要求 Node（`opencode acp` 会自己拉起 `opencode serve --stdio`）；完整会话与模型实测见 [opencode.md](opencode.md)。
+OpenCode 的 `agentCapabilities` 不带 `fs` / `terminal`，也不要求 Node（`opencode acp` 会自己拉起 `opencode serve --stdio`）；响应里的 `_meta["opencode/child-session-updates"]` 是 agent 侧能力提示，实际启用还要客户端在 initialize 里发送同名 `clientCapabilities._meta` 标志（本应用默认发送），见 [opencode.md](opencode.md#子代理与消息分组)。
 
 `command-code` 会把 `[acp] initialize: ...` 写到 stderr。stdout 必须只有协议 JSON；探测时 stderr 单独收集，不能当作响应。Codex 会先启动 `codex app-server`，响应前可能推送 `_auth/status_update` 通知。OpenCode 会先启动后台服务并可能先输出服务日志到 stderr。Command Code 的完整实测流程见 [command-code.md](command-code.md)，Codex 的 bundle、`CODEX_PATH` 和登录说明见 [codex.md](codex.md)，OpenCode 的启动/清理/更新说明见 [opencode.md](opencode.md)。
 

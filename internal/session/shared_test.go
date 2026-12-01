@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -381,6 +382,35 @@ func TestSharedAttachRejectsDuplicateSession(t *testing.T) {
 	}
 	if _, err := a.Prompt(context.Background(), "still-works"); err != nil {
 		t.Errorf("original view broke after rejected duplicate: %v", err)
+	}
+}
+
+// TestSharedChildUpdateRoutesToRootView checks the private child channel is
+// dispatched by rootSessionId and buffered when the view is not attached yet.
+func TestSharedChildUpdateRoutesToRootView(t *testing.T) {
+	sh := &Shared{views: map[string]*Session{}, orphans: map[string][]pendingUpdate{}}
+	updates := make(chan Event, 2)
+	view := &Session{shared: sh, eventsActive: true, cfg: Config{OnUpdate: func(ev Event) {
+		updates <- ev
+	}}}
+	sh.views["root"] = view
+
+	sh.dispatchChildUpdate(json.RawMessage(`{"rootSessionId":"root","childSessionId":"child",` +
+		`"parentSessionId":"root","type":"status","status":"running"}`))
+	select {
+	case ev := <-updates:
+		if ev.Subagent == nil || ev.Subagent.SessionID != "child" || ev.Subagent.State != "running" {
+			t.Errorf("routed child status = %+v", ev.Subagent)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("child update did not reach the owning view")
+	}
+
+	sh.dispatchChildUpdate(json.RawMessage(`{"rootSessionId":"late","childSessionId":"child",` +
+		`"parentSessionId":"late","type":"status","status":"created"}`))
+	queued := sh.orphans["late"]
+	if len(queued) != 1 || !queued[0].child {
+		t.Fatalf("unattached child update was not buffered: %+v", queued)
 	}
 }
 

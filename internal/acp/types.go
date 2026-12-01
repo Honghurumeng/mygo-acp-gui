@@ -23,13 +23,23 @@ type FileSystemCapabilities struct {
 // presence of the object; fields may be added by later protocol revisions.
 type SubagentCapabilities struct{}
 
+// MetaOpenCodeChildSessionUpdates is OpenCode's private initialize flag. A
+// client that sets it in clientCapabilities._meta receives the complete
+// child-session stream (text, tools and status) as
+// opencode/session/child_update extension notifications; without it OpenCode
+// only forwards the child's first tool calls on the parent envelope.
+const MetaOpenCodeChildSessionUpdates = "opencode/child-session-updates"
+
 // ClientCapabilities is sent in initialize. The GUI deliberately advertises
 // no filesystem or terminal access: agents work in the workspace themselves
 // and the client only renders updates and asks the user about permissions.
+// Meta carries private extension flags; agents that do not know a key ignore
+// it.
 type ClientCapabilities struct {
 	Fs        FileSystemCapabilities `json:"fs"`
 	Terminal  bool                   `json:"terminal"`
 	Subagents *SubagentCapabilities  `json:"subagents,omitempty"`
+	Meta      map[string]any         `json:"_meta,omitempty"`
 }
 
 // DefaultClientCapabilities returns the fixed capabilities of this client.
@@ -41,6 +51,9 @@ func DefaultClientCapabilities() ClientCapabilities {
 		},
 		Terminal:  false,
 		Subagents: &SubagentCapabilities{},
+		Meta: map[string]any{
+			MetaOpenCodeChildSessionUpdates: true,
+		},
 	}
 }
 

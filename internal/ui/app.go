@@ -258,6 +258,17 @@ type Subagent struct {
 	CWD         string
 	CanCancel   bool
 	Card        *Message
+	// Live means the child reports its own lifecycle (OpenCode's child-update
+	// channel). The parent prompt result must not force-complete it.
+	Live bool
+	// spawnTurn is the parent turn that started this child. A deferred Took
+	// row only waits for children of its own turn, not for unrelated
+	// background work from an earlier prompt.
+	spawnTurn *turnState
+	// Transcript is the scroll position of the child's transcript window
+	// inside its card. It keeps the place while the card scrolls out of
+	// view and follows the end while live rows keep arriving.
+	Transcript mui.ListState
 
 	turn     *turnState
 	incoming *Message
@@ -472,6 +483,10 @@ type App struct {
 	// mermaidCache keeps parsed Mermaid diagrams for redraws. The hooks in
 	// mermaid.go fill both Options' Code maps before a frame.
 	mermaidCache mermaidCache
+	// suppressSubagentTag hides the per-row child attribution while a row is
+	// drawn inside its subagent card, whose header already names the child.
+	// It is draw state, set only around the transcript window's rows.
+	suppressSubagentTag bool
 
 	chatsMu  sync.Mutex
 	nextChat int
@@ -483,10 +498,14 @@ type App struct {
 	// Window.Update closures on the UI thread without drawing a closed
 	// window, so background updates keep landing while no window is open.
 	// It is nil until the first window exists (tests).
-	updateWin    *mygo.Window
-	closed       atomic.Bool
-	shutdownOnce sync.Once
-	cleanup      sync.WaitGroup
+	updateWin *mygo.Window
+	closed    atomic.Bool
+	// deferredActive tells the background settle sleeper that some chat has
+	// a deferred turn. It only posts to the UI thread while true, so an idle
+	// app does not redraw five times a second.
+	deferredActive atomic.Bool
+	shutdownOnce   sync.Once
+	cleanup        sync.WaitGroup
 
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -696,6 +715,7 @@ func New(opts Options) *App {
 		a.WorkspaceCollapsed[workspace] = true
 	}
 	a.startIdleSleeper()
+	a.startDeferredSettleSleeper()
 	return a
 }
 
@@ -1223,25 +1243,18 @@ func (a *App) planPanel(c *mui.Context, chat *Chat) {
 // stretching across a wide window.
 const chatMaxWidth float32 = 960
 
-// conversationRows groups child-session transcript rows under their subagent
-// card. Collapsed cards keep the parent conversation focused on the overall
-// turn; expanding one inserts that child's task, replies and tools directly
-// below its announcement. Unknown children still fall back to flat rows so a
-// late or malformed update is never dropped.
+// conversationRows keeps child-session transcript rows out of the parent
+// flow. A child's task, replies and tools belong to its subagent card, which
+// draws them in its own scroller when expanded. Unknown children still fall
+// back to flat rows so a late or malformed update is never dropped.
 func conversationRows(chat *Chat) []*Message {
 	if chat == nil {
 		return nil
 	}
 	cards := make(map[*Message]bool)
-	children := make(map[string][]*Message)
 	for _, message := range chat.Messages {
-		if message == nil {
-			continue
-		}
-		if message.Role == RoleSubagent {
+		if message != nil && message.Role == RoleSubagent {
 			cards[message] = true
-		} else if message.SubagentID != "" {
-			children[message.SubagentID] = append(children[message.SubagentID], message)
 		}
 	}
 	rows := make([]*Message, 0, len(chat.Messages))
@@ -1251,14 +1264,12 @@ func conversationRows(chat *Chat) []*Message {
 		}
 		if message.Role == RoleSubagent {
 			rows = append(rows, message)
-			if message.DetailOpen && message.SubagentID != "" {
-				rows = append(rows, children[message.SubagentID]...)
-			}
 			continue
 		}
 		if message.SubagentID != "" {
 			if sub := chat.subagent(message.SubagentID); sub != nil && cards[sub.Card] {
-				// The child's card owns these rows and inserts them when open.
+				// The child's card owns these rows and draws them in its
+				// transcript window.
 				continue
 			}
 		}
@@ -1267,15 +1278,32 @@ func conversationRows(chat *Chat) []*Message {
 	return foldTurnDetails(chat, rows)
 }
 
+// subagentTranscript returns one child session's rows in the order they
+// arrived, without the announcement card itself. The card draws this list in
+// a fixed-height window instead of letting it widen the parent conversation.
+func subagentTranscript(chat *Chat, subagentID string) []*Message {
+	if chat == nil || subagentID == "" {
+		return nil
+	}
+	var rows []*Message
+	for _, message := range chat.Messages {
+		if message == nil || message.Role == RoleSubagent || message.SubagentID != subagentID {
+			continue
+		}
+		rows = append(rows, message)
+	}
+	return rows
+}
+
 // foldTurnDetails replaces each run of thinking and tool rows with one
 // summary row, so a reply reads as body text plus the final summary until the
 // user opens the details. A run ends where the conversation shows something
 // else — a reply's body text, a notice, the runtime caption or the next
 // prompt — so the counts row always sits next to the work it hides instead of
 // summarizing a whole turn. Rows before the first prompt (startup notices,
-// replay fragments) and child-session transcripts keep their flat shape, since
-// those are already behind their own collapse and their order is decided by
-// the subagent card.
+// replay fragments) keep their flat shape, and so does a child row whose card
+// is missing: the card draws an announced child's transcript in its own
+// window, while this fallback keeps a late or malformed update visible.
 func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 	if chat == nil {
 		return rows
@@ -1429,7 +1457,6 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 		})
 	case RoleAssistant:
 		mui.Column(c).MaxWidth(chatMaxWidth).Children(func() {
-			a.subagentLabel(c, m)
 			if m.Thought != "" && !m.hideThought {
 				mui.Collapsible(c, T("Thinking"), &m.ShowThought, func() {
 					mui.Column(c).Gap(6).Children(func() {
@@ -1474,7 +1501,6 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 		mui.Row(c).Children(func() {
 			mui.Column(c).Gap(6).MaxWidth(720).Padding(8, 12).Radius(12).
 				Background(t.Surface).Children(func() {
-				a.subagentLabel(c, m)
 				if m.Text != "" {
 					mui.Text(c, m.Text).FontSize(a.chatBodyFont(c)).Selectable()
 				}
@@ -1550,14 +1576,57 @@ func (a *App) subagentMessage(c *mui.Context, chat *Chat, m *Message) {
 			})
 		}
 		parts.Panel(func() {
-			mui.Column(c).Gap(3).PaddingStart(25).Children(func() {
-				if m.Detail != "" {
-					mutedText(c, m.Detail, a.chatFont(10)).Selectable()
+			mui.Column(c).Gap(8).Children(func() {
+				if m.Detail != "" || sub != nil && sub.ID != "" {
+					mui.Column(c).Gap(3).PaddingStart(25).Children(func() {
+						if m.Detail != "" {
+							mutedText(c, m.Detail, a.chatFont(10)).Selectable()
+						}
+						if sub != nil && sub.ID != "" {
+							mutedText(c, "Session: "+sub.ID, a.chatFont(10)).Selectable().Tooltip(T("ACP child session ID"))
+						}
+					})
 				}
-				if sub != nil && sub.ID != "" {
-					mutedText(c, "Session: "+sub.ID, a.chatFont(10)).Selectable().Tooltip(T("ACP child session ID"))
-				}
+				a.subagentTranscriptWindow(c, chat, m.SubagentID, sub)
 			})
+		})
+	})
+}
+
+// subagentTranscriptMaxHeight bounds the child transcript window. A child can
+// produce any amount of text, reasoning and tool output; the card keeps that
+// inside its own scroller instead of growing the parent's conversation.
+const subagentTranscriptMaxHeight float32 = 340
+
+// subagentTranscriptWindow draws one child session's transcript in a bordered
+// window below its card header. The header, the status and the result stay
+// outside the scroll area, and the wheel scrolls this window before the
+// conversation list around it. While the transcript shows its end new child
+// rows keep it there; scrolling up stops that until the user returns to it.
+func (a *App) subagentTranscriptWindow(c *mui.Context, chat *Chat, subagentID string, sub *Subagent) {
+	rows := subagentTranscript(chat, subagentID)
+	if len(rows) == 0 {
+		return
+	}
+	t := c.Theme()
+	mui.Column(c).Gap(5).FillWidth().Children(func() {
+		sectionLabel(c, T("TRANSCRIPT"))
+		pane := mui.Column(c).FillWidth().Padding(8).Radius(8).
+			Background(t.Background).Border(1, t.Border)
+		pane.Children(func() {
+			state := &mui.ListState{}
+			if sub != nil {
+				state = &sub.Transcript
+			}
+			state.Key = func(i int) any { return rows[i].ID }
+			state.FollowEnd = true
+			state.FollowAnimation = &mui.Smooth
+			mui.List(c, state, len(rows), func(i int) {
+				previous := a.suppressSubagentTag
+				a.suppressSubagentTag = true
+				a.message(c, chat, rows[i])
+				a.suppressSubagentTag = previous
+			}).MaxHeight(subagentTranscriptMaxHeight).Gap(10)
 		})
 	})
 }
@@ -1588,19 +1657,23 @@ func lastSubagentReply(chat *Chat, subagentID string) string {
 	return ""
 }
 
-// subagentLabel identifies child-session output without taking over the main
-// assistant identity. The full id stays in the tooltip for debugging.
-func (a *App) subagentLabel(c *mui.Context, m *Message) {
-	if m == nil || strings.TrimSpace(m.SubagentName) == "" {
+// subagentCardTag is the attribution chip inside a child tool card header.
+// The label scrolls horizontally instead of widening the card when the agent
+// title is long, and the full child session id stays in the tooltip. It is
+// skipped inside the child's own card: the card header names the worker, and
+// repeating it on every row would squeeze the tool's own title. The chip
+// remains for a child row drawn flat because its card never arrived.
+func (a *App) subagentCardTag(c *mui.Context, m *Message) {
+	if a.suppressSubagentTag || m == nil || strings.TrimSpace(m.SubagentName) == "" {
 		return
 	}
 	label := Tf("Subagent · %s", singleLine(m.SubagentName))
-	if m.SubagentID != "" {
-		labelElement := mutedText(c, label, a.chatFont(10)).SingleLine()
-		labelElement.Tooltip(m.SubagentID)
-		return
-	}
-	mutedText(c, label, a.chatFont(10)).SingleLine()
+	mui.ScrollHorizontal(c).MaxWidth(180).Shrink(1).Children(func() {
+		element := mutedText(c, label, a.chatFont(9)).SingleLine().Shrink(0)
+		if m.SubagentID != "" {
+			element.Tooltip(m.SubagentID)
+		}
+	})
 }
 
 func toolStatusLabel(status string) string {

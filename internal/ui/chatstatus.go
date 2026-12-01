@@ -38,7 +38,9 @@ func chatRowStateOf(chat *Chat, selected bool) chatRowState {
 		return chatRowIdle
 	case chat.Attention:
 		return chatRowNeedsPermission
-	case chat.Streaming:
+	case chat.Streaming || chat.deferredTurn != nil || chat.hasLiveSubagents():
+		// A deferred turn waits for a background child; the row keeps its
+		// moving stripe so the wait reads as work, not as a finished turn.
 		return chatRowStreaming
 	case chat.Unread:
 		return chatRowFinished

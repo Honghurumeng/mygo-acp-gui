@@ -108,6 +108,10 @@ func (a *App) hibernateChat(chat *Chat) {
 	chat.Cancelling = false
 	chat.replaying = false
 	chat.turn = nil
+	chat.deferredTurn = nil
+	chat.deferredSettleAt = time.Time{}
+	chat.deferredStopReason = ""
+	chat.deferredErr = nil
 	chat.ModelOpen = false
 	chat.ModeOpen = false
 	chat.BranchPicker.close()

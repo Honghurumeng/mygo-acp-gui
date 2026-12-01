@@ -775,14 +775,22 @@ func (s *Session) readStderr() {
 }
 
 func (s *Session) handleNotification(method string, params json.RawMessage) {
-	if method != "session/update" {
-		return
+	switch method {
+	case "session/update":
+		if s.ownsSharedProcess() {
+			s.shared.dispatchNotification(params)
+			return
+		}
+		s.deliver(params)
+	case ChildUpdateMethod:
+		// OpenCode's private child stream. Without handling it the child's
+		// text, final tool statuses and lifecycle never reach the UI.
+		if s.ownsSharedProcess() {
+			s.shared.dispatchChildUpdate(params)
+			return
+		}
+		s.deliverChildUpdate(params)
 	}
-	if s.ownsSharedProcess() {
-		s.shared.dispatchNotification(params)
-		return
-	}
-	s.deliver(params)
 }
 
 // deliver parses one session/update for this view, applies its session metadata
@@ -793,6 +801,26 @@ func (s *Session) deliver(params json.RawMessage) {
 		return
 	}
 	s.applyInfoEvent(*ev)
+	s.eventsMu.Lock()
+	if !s.eventsActive {
+		s.events = append(s.events, *ev)
+		s.eventsMu.Unlock()
+		return
+	}
+	if s.cfg.OnUpdate != nil {
+		s.cfg.OnUpdate(*ev)
+	}
+	s.eventsMu.Unlock()
+}
+
+// deliverChildUpdate forwards one opencode/session/child_update notification
+// to OnUpdate. It is the child-session counterpart of deliver, and skips the
+// session metadata path because the payload names a child, not this view.
+func (s *Session) deliverChildUpdate(params json.RawMessage) {
+	ev := parseChildUpdate(s, cloneRaw(params))
+	if ev == nil {
+		return
+	}
 	s.eventsMu.Lock()
 	if !s.eventsActive {
 		s.events = append(s.events, *ev)

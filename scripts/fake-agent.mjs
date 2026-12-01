@@ -15,6 +15,8 @@
  *   /notice       先发 startup / auto_retry 状态块，再正常回复
  *   /subagent     声明并流式输出一个子代理子会话
  *   /subagent /permission  在子代理会话里请求权限
+ *   /live-subagent  父回合先结束，再用 OpenCode 的 child_update 通道
+ *                   报告子代理文本、工具与状态（用于计时/待处理测试）
  *   /writefile p  任务 executor 在当前目录写一个文件（用于失败回滚测试）
  *   /refuse       任务 executor 写完文件后以 refusal 结束
  *   /eventually   配合 FAKE_TASK_CHECK_STATE：checker 先 incomplete 再 complete
@@ -59,6 +61,7 @@ let subagentCounter = 0;
 let lastSessionId = 'fake-session';
 let lastMCPServers = [];
 let clientSupportsSubagents = false;
+let clientSupportsChildUpdates = false;
 
 const state = {
   get modes() {
@@ -116,6 +119,10 @@ const pendingPermissions = new Map();
 
 function sendUpdate(params) {
   send({ jsonrpc: '2.0', method: 'session/update', params });
+}
+
+function sendChildUpdate(params) {
+  send({ jsonrpc: '2.0', method: 'opencode/session/child_update', params });
 }
 
 function sessionState(extra = {}) {
@@ -337,6 +344,123 @@ function startSubagent(turn, withPermission) {
   });
 }
 
+// startLiveSubagent mimics OpenCode: the parent prompt ends first, then the
+// child reports its own text, tools and lifecycle on the private child channel.
+function startLiveSubagent(turn) {
+  if (!clientSupportsChildUpdates) {
+    sendChunk(turn, 'child updates disabled');
+    finishTurn(turn);
+    return;
+  }
+  subagentCounter += 1;
+  const childSessionId = `fake-live-${subagentCounter}`;
+  const child = {
+    rootSessionId: turn.sessionId,
+    childSessionId,
+    parentSessionId: turn.sessionId,
+    depth: 1,
+    title: 'Live researcher',
+  };
+  const spawnId = `spawn-${childSessionId}`;
+  sendUpdate({
+    sessionId: turn.sessionId,
+    update: {
+      sessionUpdate: 'tool_call',
+      toolCallId: spawnId,
+      title: 'Spawn live subagent',
+      kind: 'other',
+      status: 'pending',
+      rawInput: { task: 'Inspect the workspace slowly' },
+    },
+  });
+  sendChildUpdate({ ...child, type: 'status', status: 'created' });
+  sendUpdate({
+    sessionId: turn.sessionId,
+    update: { sessionUpdate: 'tool_call_update', toolCallId: spawnId, status: 'completed' },
+  });
+  sendChunk(turn, 'Launched a background subagent.');
+  finishTurn(turn, 'end_turn');
+
+  setTimeout(() => {
+    sendChildUpdate({ ...child, type: 'status', status: 'running' });
+    sendChildUpdate({
+      ...child,
+      type: 'update',
+      update: {
+        sessionUpdate: 'agent_thought_chunk',
+        messageId: `${childSessionId}-m1:reasoning:0`,
+        content: { type: 'text', text: 'Checking the workspace first.' },
+      },
+    });
+    sendChildUpdate({
+      ...child,
+      type: 'update',
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: `${childSessionId}:call_1`,
+        title: 'Live researcher: shell',
+        kind: 'execute',
+        status: 'pending',
+        rawInput: { command: 'echo live' },
+      },
+    });
+    sendChildUpdate({
+      ...child,
+      type: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: `${childSessionId}-m1`,
+        content: { type: 'text', text: 'The live subagent is still working.' },
+      },
+    });
+  }, 250);
+
+  setTimeout(() => {
+    sendChildUpdate({
+      ...child,
+      type: 'update',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: `${childSessionId}:call_1`,
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'live\n' } }],
+      },
+    });
+    sendChildUpdate({
+      ...child,
+      type: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: `${childSessionId}-m2`,
+        content: { type: 'text', text: 'Live subagent finished.' },
+      },
+    });
+    sendChildUpdate({ ...child, type: 'status', status: 'completed' });
+    // The parent gets the child result as a new, unprompted message and then
+    // starts its own reaction, which OpenCode has no end marker for yet.
+    setTimeout(() => {
+      sendUpdate({
+        sessionId: turn.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          messageId: `parent-result-${childSessionId}`,
+          content: { type: 'text', text: 'Background result received. ' },
+        },
+      });
+    }, 120);
+    setTimeout(() => {
+      sendUpdate({
+        sessionId: turn.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          messageId: `parent-result-${childSessionId}`,
+          content: { type: 'text', text: 'Summary written.' },
+        },
+      });
+    }, 260);
+  }, 600);
+}
+
 function requestPermission(turn) {
   const permissionId = nextPermissionId++;
   const toolCallId = `tool-${permissionId}`;
@@ -529,6 +653,12 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
     return;
   }
 
+  // Check the longer command first: /live-subagent contains /subagent.
+  if (text.includes('/live-subagent')) {
+    startLiveSubagent(turn);
+    return;
+  }
+
   if (text.includes('/subagent')) {
     startSubagent(turn, text.includes('/permission'));
     return;
@@ -647,6 +777,8 @@ rl.on('line', (line) => {
   switch (method) {
     case 'initialize':
       clientSupportsSubagents = params.clientCapabilities?.subagents != null;
+      clientSupportsChildUpdates =
+        params.clientCapabilities?._meta?.['opencode/child-session-updates'] === true;
       send({
         jsonrpc: '2.0',
         id,

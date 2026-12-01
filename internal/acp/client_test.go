@@ -166,6 +166,9 @@ func TestCall(t *testing.T) {
 	if !bytes.Contains(req.Params, []byte(`"subagents":{}`)) {
 		t.Errorf("initialize did not serialize subagents capability: %s", req.Params)
 	}
+	if !bytes.Contains(req.Params, []byte(`"opencode/child-session-updates":true`)) {
+		t.Errorf("initialize did not opt into OpenCode child updates: %s", req.Params)
+	}
 
 	peer.writeJSON(struct {
 		JSONRPC string          `json:"jsonrpc"`

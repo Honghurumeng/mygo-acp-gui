@@ -179,6 +179,75 @@ func TestParseEventOpenCodeChildSession(t *testing.T) {
 	}
 }
 
+func TestParseChildUpdate(t *testing.T) {
+	status := parseChildUpdate(nil, json.RawMessage(`{"rootSessionId":"root","childSessionId":"child",`+
+		`"parentSessionId":"root","depth":1,"title":"Researcher","type":"status","status":"running"}`))
+	if status == nil || status.Subagent == nil || status.ChildSession == nil {
+		t.Fatalf("status update not parsed: %+v", status)
+	}
+	if status.SessionID != "root" || status.Subagent.SessionID != "child" ||
+		status.Subagent.State != "running" || !status.Subagent.StateKnown || !status.Subagent.Live {
+		t.Errorf("status = %+v (envelope %q)", status.Subagent, status.SessionID)
+	}
+	if status.Subagent.Title == nil || *status.Subagent.Title != "Researcher" {
+		t.Errorf("status title = %+v", status.Subagent.Title)
+	}
+	if status.ChildSession.ID != "child" || status.ChildSession.ParentID != "root" ||
+		status.ChildSession.Depth != 1 || !status.ChildSession.Live {
+		t.Errorf("child session = %+v", status.ChildSession)
+	}
+
+	update := parseChildUpdate(nil, json.RawMessage(`{"rootSessionId":"root","childSessionId":"child",`+
+		`"parentSessionId":"root","depth":1,"title":"Researcher","type":"update",`+
+		`"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1",`+
+		`"content":{"type":"text","text":"hello"}}}`))
+	if update == nil || update.SessionID != "child" || update.Text != "hello" ||
+		update.Kind != UpdateMessageChunk {
+		t.Fatalf("child chunk = %+v", update)
+	}
+	if update.ChildSession == nil || update.ChildSession.ID != "child" ||
+		update.ChildSession.ParentID != "root" || !update.ChildSession.Live {
+		t.Errorf("child chunk identity = %+v", update.ChildSession)
+	}
+
+	for _, tc := range []struct{ in, want string }{
+		{"created", "starting"},
+		{"running", "running"},
+		{"completed", "completed"},
+		{"interrupted", "cancelled"},
+		{"failed", "failed"},
+	} {
+		if got := childUpdateState(tc.in); got != tc.want {
+			t.Errorf("childUpdateState(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestChildUpdateNotificationDelivers(t *testing.T) {
+	var got []Event
+	s := &Session{eventsActive: true, cfg: Config{OnUpdate: func(ev Event) {
+		got = append(got, ev)
+	}}}
+	s.handleNotification(ChildUpdateMethod, json.RawMessage(`{"rootSessionId":"root",`+
+		`"childSessionId":"child","parentSessionId":"root","title":"Researcher",`+
+		`"type":"status","status":"running"}`))
+	s.handleNotification(ChildUpdateMethod, json.RawMessage(`{"rootSessionId":"root",`+
+		`"childSessionId":"child","parentSessionId":"root","type":"update",`+
+		`"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1",`+
+		`"content":{"type":"text","text":"hello"}}}`))
+	if len(got) != 2 {
+		t.Fatalf("delivered %d events, want 2: %+v", len(got), got)
+	}
+	if got[0].Subagent == nil || got[0].Subagent.SessionID != "child" ||
+		got[0].Subagent.State != "running" || !got[0].Subagent.Live {
+		t.Errorf("status event = %+v", got[0].Subagent)
+	}
+	if got[1].ChildSession == nil || got[1].ChildSession.ID != "child" ||
+		!got[1].ChildSession.Live || got[1].Text != "hello" || got[1].SessionID != "child" {
+		t.Errorf("child chunk event = %+v", got[1])
+	}
+}
+
 func TestParseEventSessionMessage(t *testing.T) {
 	update := `{"sessionUpdate":"session_message","messageId":"child-message",` +
 		`"senderSessionId":"parent","recipientSessionId":"child-1",` +

@@ -7,8 +7,8 @@
 | 类别 | 现状 |
 | --- | --- |
 | 基础 ACP v1 链路 | 合规：`initialize`、`session/new`、`session/prompt`、`session/cancel`、`session/update`、`session/request_permission` |
-| 客户端能力 | `fs: false` / `terminal: false` 合规；`subagents` 属于 v1 draft，且默认发送 |
-| 子代理语义 | 声明范围大于实现：缺 `session_message_chunk`、upsert、`null` 清除、idle 语义 |
+| 客户端能力 | `fs: false` / `terminal: false` 合规；`subagents` 属于 v1 draft，且默认发送；OpenCode child 通道由 `clientCapabilities._meta` 私有标志启用 |
+| 子代理语义 | ACP draft 部分实现；OpenCode 私有 child 通道已启用完整文本/工具/状态；仍缺 `session_message_chunk`、upsert、`null` 清除、idle 语义 |
 | pi-acp 状态/回放 | `_meta.piAcp.*` 是 fork 私有扩展，不是 ACP 标准 |
 | 旧 codex-acp | `subagent_spawned` / `subagent_state_update` 是历史私有事件 |
 | 可选方法 | 未按 `loadSession` / `sessionCapabilities.list` / `close` 做能力预检 |
@@ -45,7 +45,7 @@
 | `session_message` upsert | 每收到一条就新建 UI 行；`MessageID` 解析后未用于身份 | 同一 `messageId` 的后续 patch 会重复显示 |
 | 字段省略=保持、`null`=清除 | `parseSubagentUpdate` 用 `*string` / `Known` 标志，无法区分省略和 `null`；`applySubagentUpdate` 只应用非 nil / Known 字段 | `title`、`description`、`cwd`、`state`、`capabilities` 无法被清空 |
 | `state.idle` 可复用、不是终态 | `subagentStatusLabel` 把 idle 显示为 Completed，`subagentStateTerminal` 把 idle 算终态 | UI 把可继续接收任务的 child 显示成已完成 |
-| child 可跨父回合复用 | `finishSubagents` 在父 prompt 结束时把运行中的 child 强制改为 completed/failed/cancelled | UI 状态可能覆盖 agent 的真实状态 |
+| child 可跨父回合复用 | OpenCode 私有 child 通道（`ChildSession.Live`）的 child 在父 prompt 返回后保持运行，由通道的终态收尾；其它 agent 的 child 仍在父 prompt 结束时被强制改为 completed/failed/cancelled | 私有通道已符合；draft 通用语义仍不完整 |
 
 结论：保留 `subagents: {}` 就必须补齐上述 draft 语义；否则这个 capability 的声明不真实。
 
@@ -67,16 +67,30 @@
 
 `_meta` 本身是 ACP 允许的扩展点，但这些字段的语义是 pi-acp fork 私有的，其他 agent 不保证。稳定 v1 的 `ContentChunk` 已经有标准 `messageId`；客户端现在用它把同一消息的流式文本/思考固定到一行（OpenCode 的思考 id 带 `:reasoning:<n>` 后缀，解析时归一化），replay 行身份仍优先用 `_meta.piAcp.replay`。
 
-### OpenCode `_meta.opencode/child-session`
+### OpenCode child-session 扩展
 
-OpenCode 2.4.3 把子代理的工具调用放在**父会话**的 `session/update` 信封里，子会话身份只出现在 `_meta`：
+OpenCode 2.4.3 有两条 child-session 路径，都是私有扩展，不是 ACP v1 draft 的 `subagent_update`：
 
-```json
-{"sessionUpdate":"tool_call","toolCallId":"ses_child:call_...",
- "_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent","depth":1,"title":"..."}}}
-```
+- **兼容回退**：child 工具调用复用父会话的 `session/update` 信封，子会话身份只在 `_meta`：
 
-`internal/session/events.go` 解析为 `Event.ChildSession`，UI 在父信封上把这些工具路由到子代理 transcript。它是 OpenCode 私有扩展，不是 ACP v1 draft 的 `subagent_update`；`initialize` 的 `agentCapabilities._meta["opencode/child-session-updates"]` 是能力提示，当前只按 `_meta` 的每次出现处理。
+  ```json
+  {"sessionUpdate":"tool_call","toolCallId":"ses_child:call_...",
+   "_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent","depth":1,"title":"..."}}}
+  ```
+
+  回退路径覆盖不全，结束时可能收不到工具终态和 child 生命周期。
+
+- **私有 child 通道（客户端主动启用）**：`initialize` 的
+  `clientCapabilities._meta["opencode/child-session-updates"] = true` 后，OpenCode
+  发送扩展通知 `opencode/session/child_update`，`type` 为 `status`
+  （`created`/`running`/`completed`/`interrupted`/`failed`）或 `update`（一条完整
+  `sessionUpdate`）。这条通道有 child 文本、思考、工具终态和生命周期。
+
+`internal/acp.DefaultClientCapabilities` 默认发送该 `_meta` 标志；`internal/session`
+同时处理 `session/update` 和 `opencode/session/child_update`，统一解析为
+`Event.ChildSession`（`Live: true` 表示私有通道）。它是 OpenCode 私有字段：其它
+agent 会忽略未知 `_meta`，文档不能把它写成 ACP 标准。回退路径的
+`_meta.opencode/child-session` 仍然保留，用于旧版本或未启用通道的会话。
 
 ### 旧 codex-acp 事件
 
@@ -150,7 +164,7 @@ replay 仍用 `Event.Replay`（pi 私有 `_meta`）判断新行；codex-acp 使�
 ## 待办
 
 - [ ] 明确子代理目标：严格稳定 v1（默认关闭 `subagents`、删除 `SessionCapabilities.Subagents`、修正文档）或继续完整实现 v1 draft。
-- [ ] 若保留 draft：处理 `session_message_chunk`、`session_message` upsert、`subagent_update` 的 `null` 清除、idle 可复用语义，并决定父回合结束时是否结束 child。
+- [ ] 若保留 draft：处理 `session_message_chunk`、`session_message` upsert、`subagent_update` 的 `null` 清除、idle 可复用语义；父回合结束时的 child 收尾已按 `ChildSession.Live` 区分（私有通道保留运行，其余 agent 仍强制结束）。
 - [ ] 给 `session/load` / `session/list` / `session/close` 加 capability 预检，不支持时静默降级。
 - [ ] 用稳定 `ContentChunk.messageId` 作为 replay 行身份，`_meta.piAcp.replay` 仅作 fallback。
 - [ ] 支持 grouped select / boolean config option，或至少逐项跳过坏选项，避免整份 `session/new` 失败。
@@ -159,7 +173,8 @@ replay 仍用 `Event.Replay`（pi 私有 `_meta`）判断新行；codex-acp 使�
 
 ## 相关测试
 
-- `internal/acp/client_test.go`：`TestCall` 目前强制 `subagents` 存在。
-- `internal/session/events_test.go`：`TestParseEventSubagentUpdate` 覆盖 `subagent_update` 的基本解析（不覆盖 `null` 清除 / chunk / upsert）。
+- `internal/acp/client_test.go`：`TestCall` 强制 `subagents` 和 OpenCode child 通道的 `_meta` 标志存在。
+- `internal/session/events_test.go`：`TestParseEventSubagentUpdate` 覆盖 `subagent_update` 的基本解析（不覆盖 `null` 清除 / chunk / upsert）；`TestParseChildUpdate` 覆盖私有通道的 status/update。
+- `internal/ui/subagent_test.go`：`TestLiveSubagentKeepsTurnOpenUntilItFinishes` 用一个父回合先结束的真实假 agent 覆盖计时、终态和工具收尾。
 - `internal/acp/usage_test.go`：`PromptResponse.usage` 解析。
 - `internal/ui/replay_test.go`：replay 行合并（目前主要覆盖 pi `_meta` 路径）。

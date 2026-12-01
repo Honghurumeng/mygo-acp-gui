@@ -48,6 +48,23 @@ type Chat struct {
 	Streaming  bool
 	Cancelling bool
 	LastStop   string
+	// deferredTurn is the turn whose prompt result already arrived while one
+	// of its live child sessions is still running. The live timer keeps
+	// counting and the Took row is added when the last child settles and the
+	// parent's own reaction to the report goes quiet, so the summary covers
+	// the whole wait instead of only the parent's reply.
+	deferredTurn *turnState
+	// deferredSettleAt is when the deferred turn may close if nothing else
+	// happens. A live child settling arms a grace window; every parent update
+	// after that shortens it to the quiet window. OpenCode does not mark the
+	// start or end of the turn it resumes after a background child reports
+	// (anomalyco/opencode#63855), so the quiet window is the only boundary a
+	// client can observe today.
+	deferredSettleAt time.Time
+	// deferredStopReason and deferredErr feed the completion notification
+	// that was held back with the Took row.
+	deferredStopReason string
+	deferredErr        error
 
 	Commands    []acp.AvailableCommand
 	Attachments []Attachment
@@ -435,6 +452,10 @@ func (c *Chat) restore(state conversationState) {
 	c.replayKey = ""
 	c.Streaming = false
 	c.Cancelling = false
+	c.deferredTurn = nil
+	c.deferredSettleAt = time.Time{}
+	c.deferredStopReason = ""
+	c.deferredErr = nil
 }
 
 // chatIndex returns the position of chat in the tabs.

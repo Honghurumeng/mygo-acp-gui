@@ -38,9 +38,9 @@
 
 ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagents = {}` 协商；稳定 ACP v1 没有这个能力，当前应用默认在 `initialize` 中发送它。应用把 agent 管理的 child session 挂在父 `Chat` 下，而不是新建侧栏会话：`subagent_update` 建立 child id、名称、描述、cwd、运行状态和取消能力；`session_message` 的 recipient 视图显示会话间任务/回传；后续 child `sessionId`（或 OpenCode `_meta.opencode/child-session` 标记的父信封）的文本、思考、工具调用与历史重放都进入父聊天。
 
-每个 child 维护独立的流式文本和工具 map，因此子代理工具不会截断主代理当前回复。OpenCode 2.4.3 会把 child 工具调用复用父 `sessionId` 的信封，UI 按 `_meta` 路由到对应 child，同样不会关闭父回复行。子代理公告使用专用 `RoleSubagent` 状态卡：名称、任务摘要、最终回复摘要与 Starting/Running/Waiting/Completed/Cancelled/Failed/Disconnected/Unknown 用户文案直接可见，workspace 和 ACP child session id 折叠在详情中；未知状态不再冒充 disconnected。child 的行默认按 `SubagentID` 收进卡片，只有展开卡片才把该 child 的任务、回复和工具调用按原顺序插在卡片下方，避免并行子代理把主线程冲散。权限弹窗继续按父 Chat 排队，并额外显示子代理名称。`spawn/send_input/followup_task/wait_agent/list_agents/resume_agent/close_agent` 等编排调用映射为用户可读事件，不为 `wait`/`closeAgent` 展开 `agentsStates`、thread id 等传输 JSON；无 payload 的工具事件显示为紧凑行。父回合取消/结束时关闭未完成的 child 行，退出进程时标记为 disconnected。兼容旧版 `subagent_spawned` / `subagent_state_update`，但不实现 AIR 私有 native-subagent 扩展。
+每个 child 维护独立的流式文本和工具 map，因此子代理工具不会截断主代理当前回复。OpenCode 2.4.3 优先走私有 `opencode/session/child_update` 通道（initialize 的 `clientCapabilities._meta` 启用）：child 的文本、思考、工具终态和 created/running/completed/interrupted/failed 生命周期都会到达；未启用时退回父信封上的 `_meta.opencode/child-session` 工具路由，两条路径都不会关闭父回复行。子代理公告使用专用 `RoleSubagent` 状态卡：名称、任务摘要、最终回复摘要与 Starting/Running/Waiting/Completed/Cancelled/Failed/Disconnected/Unknown 用户文案直接可见，workspace 和 ACP child session id 折叠在详情中；未知状态不再冒充 disconnected。child 的行按 `SubagentID` 收进卡片，不进主对话流；展开卡片时，该 child 的任务、回复和工具调用按原顺序显示在卡片内一个最大 340 DIP、可独立滚动的窗口里（`TRANSCRIPT`），窗口默认停在末尾并跟随实时输出，滚轮先在窗口内滚动、到末尾后再传给外层对话，避免并行子代理把主线程冲散；child 的 assistant 正文不单独加 `Subagent · name` 行；该标记只保留在没有卡片的孤儿 child 工具卡 header 上（超长时横向滚动），卡片窗口内由卡片标题负责归属。权限弹窗继续按父 Chat 排队，并额外显示子代理名称。`spawn/send_input/followup_task/wait_agent/list_agents/resume_agent/close_agent` 等编排调用映射为用户可读事件，不为 `wait`/`closeAgent` 展开 `agentsStates`、thread id 等传输 JSON；无 payload 的工具事件显示为紧凑行。后台子代理的父 prompt 先返回时，private 通道的 child 保持运行，浮动计时继续；最后一个 live child 结束后不立即结算，而是继续覆盖 OpenCode 自动续写的主会话回复：根会话每次 update 重置 2 秒静默窗口，安静满 2 秒才写 `Took` 行；child 结束后先给 5 秒宽限，宽限内没有根会话 update 也会结算（提前发下一条、Force stop 或进程退出时立即结算）。OpenCode 2.4.3 没有该自动回合的开始/结束通知（anomalyco/opencode#63855），这是当前可观测的兜底边界。child 终态会把仍为 pending/in_progress 的工具卡兜底收尾。非 private 通道的 child 以及取消/失败的回合仍在父回合结束时关闭，退出进程时标记为 disconnected。兼容旧版 `subagent_spawned` / `subagent_state_update`，但不实现 AIR 私有 native-subagent 扩展。
 
-当前实现只覆盖 draft 的一部分：没有解析 `session_message_chunk`，`session_message` 没有按 `messageId` 做 upsert，`subagent_update` 的 `null` 清除语义未实现；`state.idle` 被当成完成态，父回合结束时还会强制结束运行中的 child。完整差异、风险和待办见 [acp-conformance.md](acp-conformance.md)。
+当前实现只覆盖 draft 的一部分：没有解析 `session_message_chunk`，`session_message` 没有按 `messageId` 做 upsert，`subagent_update` 的 `null` 清除语义未实现；`state.idle` 被当成完成态，非 private 通道的 child 在父回合结束时仍会被强制结束（OpenCode private 通道已按真实状态收尾）。完整差异、风险和待办见 [acp-conformance.md](acp-conformance.md)。
 - 每个会话保留自己的消息列表滚动位置、输入草稿、图片附件、配置选择和计划面板。
 - 顶部工具栏只保留侧栏开关、会话标题和 `Cancel`（仅连接中）；右侧面板的开关由窗口最右缘的窄图标栏完成，会话由工作区上的 `＋` 创建。
 - 右侧 Files 面板按当前 workspace 懒加载文件树，显示 Git 状态，支持右键揭示/重命名/删除、新建文件和文件夹、拖动移动，点文件在共享卡片里查看/编辑；详见 [files.md](files.md)、[viewer.md](viewer.md)。
@@ -217,6 +217,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 回答进行中，会话流右下角浮出不可点击的 `Working 1m 23s` 胶囊（`IgnoreInput`），样式与 `↓ Latest` 一致：Surface 背景、1px 边框、阴影，绝对定位 `Right(14).Bottom(14)`，不参与列布局。
 - 计时读取 `chat.turn.startedAt` 和当前帧的 `Context.Now()`；每个活动帧用 `Context.After(100 * time.Millisecond)` 请求下一帧，所以 10 秒内按 0.1 秒刷新，之后按秒刷新。
 - prompt 结果、取消、错误或 agent 退出后 `chat.Streaming`/`turn.startedAt` 清除，胶囊立即消失；持久化的 `Took …` 行仍按“已保存会话与本地存档”写入会话流。
+- 后台子代理的父 prompt 先返回时，回合进入 deferred：`deferredTurn` 保留 `startedAt`，胶囊继续计时；最后一个 live child 结束后给 5 秒宽限，之后根会话每次 update 把 2 秒静默窗口推后，窗口到期才清除计时并写 `Took` 行。OpenCode 没有该自动续写回合的开始/结束通知（anomalyco/opencode#63855），这里用可观测的活动 + 静默兜底；下一 prompt、Force stop 或进程退出会立即结算。
 
 ## 计划、标题与用量
 

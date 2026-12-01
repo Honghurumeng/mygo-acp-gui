@@ -14,7 +14,12 @@ import (
 // The pill asks for another frame every 100 ms so formatElapsed's sub-second
 // part keeps moving. The final Took row is separate and persisted.
 func (a *App) turnTimer(c *mui.Context, chat *Chat) {
-	if chat == nil || !chat.Streaming || chat.turn == nil || chat.turn.startedAt.IsZero() {
+	if chat == nil || chat.turn == nil || chat.turn.startedAt.IsZero() {
+		return
+	}
+	// A deferred turn has no parent prompt left but its live child is still
+	// working: keep the timer visible until that child settles.
+	if !chat.Streaming && chat.deferredTurn == nil {
 		return
 	}
 	elapsed := c.Now().Sub(chat.turn.startedAt)

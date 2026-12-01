@@ -40,7 +40,7 @@ func (a *App) toolMessage(c *mui.Context, m *Message) {
 		// user-facing payload. Draw them as a compact event instead of an
 		// expandable card whose panel would otherwise be empty.
 		surfaceCard(c, mui.Row(c).Gap(6).MaxWidth(chatMaxWidth).Padding(8, 10).AlignItems(mui.Center)).Children(func() {
-			a.subagentLabel(c, m)
+			a.subagentCardTag(c, m)
 			mutedText(c, "•", a.chatFont(12)).Width(8).Shrink(0)
 			if m.ToolKind == "execute" {
 				mutedText(c, "$", a.chatFont(11)).Shrink(0).Font("monospace")
@@ -103,7 +103,6 @@ func (a *App) diffToolCard(c *mui.Context, m *Message, status string, statusColo
 	verb := toolDiffVerb(m)
 	path := toolDiffPath(m)
 	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
-		a.subagentLabel(c, m)
 		// Created inside the card: nodes join their parent as they are built,
 		// so a trigger built before it would sit outside the card's surface.
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
@@ -114,6 +113,7 @@ func (a *App) diffToolCard(c *mui.Context, m *Message, status string, statusColo
 				mark = "▾"
 			}
 			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			a.subagentCardTag(c, m)
 			mui.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
 			sectionLabel(c, verb)
 			a.toolPathLabel(c, path)
@@ -159,7 +159,6 @@ func (a *App) diffToolCard(c *mui.Context, m *Message, status string, statusColo
 // text.
 func (a *App) textToolCard(c *mui.Context, m *Message, status string, statusColor mui.Color) {
 	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
-		a.subagentLabel(c, m)
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
 		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
 			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
@@ -169,6 +168,7 @@ func (a *App) textToolCard(c *mui.Context, m *Message, status string, statusColo
 			}
 			// A fixed arrow width keeps the panel aligned with the command.
 			mutedText(c, mark, a.chatFont(10)).Width(10)
+			a.subagentCardTag(c, m)
 			title := mui.Text(c, m.Title).Bold().FontSize(a.chatFont(12)).Grow(1)
 			if !m.DetailOpen {
 				// Long commands stay one line until the card is opened.
@@ -244,7 +244,6 @@ func (a *App) toolLongTextToggle(c *mui.Context, m *Message) {
 func (a *App) thinkToolCard(c *mui.Context, m *Message, status string, statusColor mui.Color) {
 	t := c.Theme()
 	mui.Column(c).Gap(2).MaxWidth(chatMaxWidth).Children(func() {
-		a.subagentLabel(c, m)
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
 		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
 			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
@@ -253,6 +252,7 @@ func (a *App) thinkToolCard(c *mui.Context, m *Message, status string, statusCol
 				mark = "▾"
 			}
 			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			a.subagentCardTag(c, m)
 			mui.Icon(c, sparklesIcon).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 			mui.Text(c, m.Title).FontSize(a.chatFont(11)).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			if elapsed := toolCardDuration(m); elapsed != "" {
@@ -281,7 +281,6 @@ func (a *App) fetchToolCard(c *mui.Context, m *Message, status string, statusCol
 		target = m.Title
 	}
 	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
-		a.subagentLabel(c, m)
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
 		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
 			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
@@ -290,6 +289,7 @@ func (a *App) fetchToolCard(c *mui.Context, m *Message, status string, statusCol
 				mark = "▾"
 			}
 			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			a.subagentCardTag(c, m)
 			sectionLabel(c, T("Fetch"))
 			mui.Text(c, toolURLHost(target)).FontSize(a.chatFont(12)).Bold().Grow(1).MinWidth(0).SingleLine()
 			if elapsed := toolCardDuration(m); elapsed != "" {
@@ -352,7 +352,6 @@ func (a *App) readToolCard(c *mui.Context, m *Message, status string, statusColo
 		start = 1
 	}
 	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
-		a.subagentLabel(c, m)
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
 		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
 			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
@@ -361,6 +360,7 @@ func (a *App) readToolCard(c *mui.Context, m *Message, status string, statusColo
 				mark = "▾"
 			}
 			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			a.subagentCardTag(c, m)
 			mui.Icon(c, fileIconFor(filepath.Base(path))).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
 			sectionLabel(c, T("Read"))
 			a.toolPathLabel(c, path)
@@ -401,7 +401,6 @@ func (a *App) readToolCard(c *mui.Context, m *Message, status string, statusColo
 func (a *App) searchToolCard(c *mui.Context, m *Message, status string, statusColor mui.Color) {
 	t := c.Theme()
 	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
-		a.subagentLabel(c, m)
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
 		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
 			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
@@ -410,6 +409,7 @@ func (a *App) searchToolCard(c *mui.Context, m *Message, status string, statusCo
 				mark = "▾"
 			}
 			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			a.subagentCardTag(c, m)
 			mui.Icon(c, folderTreeIcon).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
 			sectionLabel(c, T("Search"))
 			mui.Text(c, m.Title).FontSize(a.chatFont(12)).Grow(1).MinWidth(0).SingleLine()
@@ -595,7 +595,6 @@ func (a *App) executeToolCard(c *mui.Context, m *Message, status string, statusC
 	t := c.Theme()
 	command := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.Title), "$ "))
 	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
-		a.subagentLabel(c, m)
 		parts := mui.CollapsibleBase(c, &m.DetailOpen)
 		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
 			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
@@ -604,6 +603,7 @@ func (a *App) executeToolCard(c *mui.Context, m *Message, status string, statusC
 				mark = "▾"
 			}
 			mutedText(c, mark, a.chatFont(10)).Width(10).Shrink(0)
+			a.subagentCardTag(c, m)
 			mui.Icon(c, terminalIcon).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
 			mutedText(c, "$", a.chatFont(11)).Font("monospace").Shrink(0)
 			commandElement := mui.Text(c, command).Font("monospace").FontSize(a.chatFont(12)).Grow(1).MinWidth(0)
