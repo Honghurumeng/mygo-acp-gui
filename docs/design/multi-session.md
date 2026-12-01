@@ -81,7 +81,7 @@
 - OpenCode 已改为共享进程（`internal/session/shared.go` + `internal/ui/shared.go`）：
   - `StartShared` 只做 spawn + initialize，是进程容器（anchor）；`Shared.Attach` 用 `session/new` 或 `session/load` 创建会话并返回一个 `*Session` 视图，视图的 `Close` 只 detach 自己（`session/close`），`Shared.Close` 才杀进程组。
   - `session/update` 按 envelope 的 `sessionId` 路由到视图；Attach 返回前到达的更新按 id 缓存（上限 256）并在注册时补发，`available_commands_update` 和 load 重放不会丢。
-  - `session/request_permission` 按请求的 `sessionId` 路由（OpenCode 用父会话 id，子代理工具也落在父会话）。
+  - `session/request_permission` 按请求的 `sessionId` 路由（OpenCode 用父会话 id，子代理工具也落在父会话）。子代理工具调用本身也在父信封上，UI 按 `_meta.opencode/child-session` 收进对应 child（见 [opencode.md](opencode.md#子代理与消息分组)）。
   - `session/load` / `session/new` 换了 id 时重新登记（rekey）；同一 id 二次 Attach 会被拒绝（避免两个视图争同一会话）。
   - 生命周期：共享进程崩溃、应用退出时关闭；Refresh agents 只关闭没有视图在用的进程（有会话时保留，避免踢下线）；单个会话 Force stop 只 detach。
   - 空闲 sleeper 不处理共享会话（`canHibernate` 直接返回 false）：共享进程已经常驻，关闭单个会话不释放运行时，只会让下次发送重放 `session/load`。共享进程的 cwd 是第一个会话的工作区，其它会话各带自己的 cwd。

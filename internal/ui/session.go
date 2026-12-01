@@ -814,9 +814,7 @@ func (a *App) resetConversation(chat *Chat) {
 		return
 	}
 	a.cancelPermissionsFor(chat)
-	if chat.turn != nil && chat.turn.assistant != nil {
-		chat.turn.assistant.Done = true
-	}
+	chat.turn.finishAssistants()
 	chat.Messages = nil
 	chat.Subagents = nil
 	chat.turn = nil
@@ -1260,6 +1258,38 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		a.applySessionMessage(chat, ev)
 		return
 	}
+	// OpenCode multiplexes a child session's tool calls onto the parent
+	// envelope and identifies the child only in _meta. Route them into that
+	// child's transcript instead of letting a child tool close the parent's
+	// streaming assistant row. A child envelope with its own session id keeps
+	// using the path below.
+	if ev.ChildSession != nil && (ev.SessionID == "" || chat.Info.SessionID == "" ||
+		ev.SessionID == chat.Info.SessionID) {
+		if parent := ev.ChildSession.ParentID; parent != "" && chat.Info.SessionID != "" &&
+			parent != chat.Info.SessionID {
+			return
+		}
+		parentID := ev.ChildSession.ParentID
+		if parentID == "" {
+			parentID = chat.Info.SessionID
+		}
+		sub := chat.subagent(ev.ChildSession.ID)
+		if sub == nil && (chat.Streaming || chat.replaying) {
+			sub = a.ensureSubagent(chat, ev.ChildSession.ID, parentID)
+		}
+		if sub == nil {
+			return
+		}
+		if sub.Title == "" && ev.ChildSession.Title != "" {
+			sub.Title = ev.ChildSession.Title
+		}
+		if sub.State == "" || sub.State == "starting" {
+			sub.State = "running"
+		}
+		a.refreshSubagent(chat, sub)
+		a.applySubagentEvent(chat, ev)
+		return
+	}
 	// Root-session events keep the existing path. Child-session events share
 	// the ACP connection but need their own streaming and tool-call state.
 	// Anything else is a late update from a session this chat no longer owns.
@@ -1383,19 +1413,21 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 	var turn *turnState
 	switch ev.Kind {
 	case session.UpdateMessageChunk:
-		turn = a.ensureTurn(chat, true)
-		turn.assistant.Done = !chat.Streaming
-		turn.assistant.Text += ev.Text
-		a.addMessageImages(chat, turn.assistant, ev.Content)
+		turn = a.ensureTurn(chat)
+		message := a.assistantChunk(chat, turn, ev.MessageID)
+		message.Done = !chat.Streaming
+		message.Text += ev.Text
+		a.addMessageImages(chat, message, ev.Content)
 	case session.UpdateUserChunk:
 		msg := a.replayMessage(chat, RoleUser, false)
 		msg.Text += ev.Text
 		a.addMessageImages(chat, msg, ev.Content)
 	case session.UpdateThoughtChunk:
-		turn = a.ensureTurn(chat, true)
-		turn.assistant.Thought += ev.Text
+		turn = a.ensureTurn(chat)
+		message := a.assistantChunk(chat, turn, ev.MessageID)
+		message.Thought += ev.Text
 	case session.UpdateToolCall, session.UpdateToolCallDone:
-		turn = a.ensureTurn(chat, false)
+		turn = a.ensureTurn(chat)
 		if ev.ToolCall == nil {
 			return
 		}
@@ -1559,6 +1591,9 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 
 func (a *App) applySubagentEvent(chat *Chat, ev session.Event) {
 	sub := chat.subagent(ev.SessionID)
+	if sub == nil && ev.ChildSession != nil {
+		sub = chat.subagent(ev.ChildSession.ID)
+	}
 	if sub == nil {
 		return
 	}
@@ -1590,7 +1625,7 @@ func (a *App) applySubagentEvent(chat *Chat, ev session.Event) {
 			}
 			return
 		}
-		message := a.subagentAssistant(chat, sub)
+		message := a.subagentChunkAssistant(chat, sub, ev.MessageID)
 		message.Text += ev.Text
 		a.addMessageImages(chat, message, ev.Content)
 	case session.UpdateUserChunk:
@@ -1598,7 +1633,7 @@ func (a *App) applySubagentEvent(chat *Chat, ev session.Event) {
 		message.Text += ev.Text
 		a.addMessageImages(chat, message, ev.Content)
 	case session.UpdateThoughtChunk:
-		message := a.subagentAssistant(chat, sub)
+		message := a.subagentChunkAssistant(chat, sub, ev.MessageID)
 		message.Thought += ev.Text
 	case session.UpdateToolCall, session.UpdateToolCallDone:
 		a.applySubagentToolCall(chat, sub, ev.ToolCall)
@@ -1789,21 +1824,53 @@ func (a *App) subagentAssistant(chat *Chat, sub *Subagent) *Message {
 	if sub == nil {
 		return &Message{}
 	}
-	if sub.incoming != nil {
+	a.closeSubagentIncoming(sub)
+	turn := a.ensureSubagentTurn(sub)
+	if turn.assistant == nil || turn.assistant.Done {
+		turn.assistant = a.newSubagentAssistant(chat, sub)
+	}
+	return turn.assistant
+}
+
+func (a *App) newSubagentAssistant(chat *Chat, sub *Subagent) *Message {
+	return a.addMessage(chat, &Message{
+		ID:           a.nextID(),
+		Role:         RoleAssistant,
+		SubagentID:   sub.ID,
+		SubagentName: subagentName(sub),
+	})
+}
+
+// subagentChunkAssistant is the child-session counterpart of assistantChunk.
+// Child updates usually omit messageId, so the fallback keeps the existing
+// one-row streaming behavior.
+func (a *App) subagentChunkAssistant(chat *Chat, sub *Subagent, messageID string) *Message {
+	if sub == nil {
+		return &Message{}
+	}
+	key := chunkMessageKey(messageID)
+	if key == "" {
+		return a.subagentAssistant(chat, sub)
+	}
+	a.closeSubagentIncoming(sub)
+	turn := a.ensureSubagentTurn(sub)
+	if turn.assistants == nil {
+		turn.assistants = make(map[string]*Message)
+	}
+	if message := turn.assistants[key]; message != nil {
+		return message
+	}
+	message := a.newSubagentAssistant(chat, sub)
+	turn.assistants[key] = message
+	turn.assistant = message
+	return message
+}
+
+func (a *App) closeSubagentIncoming(sub *Subagent) {
+	if sub != nil && sub.incoming != nil {
 		sub.incoming.Done = true
 		sub.incoming = nil
 	}
-	turn := a.ensureSubagentTurn(sub)
-	if turn.assistant == nil || turn.assistant.Done {
-		turn.assistant = &Message{
-			ID:           a.nextID(),
-			Role:         RoleAssistant,
-			SubagentID:   sub.ID,
-			SubagentName: subagentName(sub),
-		}
-		a.addMessage(chat, turn.assistant)
-	}
-	return turn.assistant
 }
 
 func (a *App) subagentInbound(chat *Chat, sub *Subagent) *Message {
@@ -1875,8 +1942,8 @@ func (a *App) finishSubagentMessages(sub *Subagent) {
 		sub.incoming.Done = true
 		sub.incoming = nil
 	}
-	if sub.turn != nil && sub.turn.assistant != nil {
-		sub.turn.assistant.Done = true
+	if sub.turn != nil {
+		sub.turn.finishAssistants()
 		sub.turn.assistant = nil
 	}
 }
@@ -1902,14 +1969,74 @@ func (a *App) finishSubagents(chat *Chat, stopReason string) {
 	}
 }
 
-func (a *App) ensureTurn(chat *Chat, needAssistant bool) *turnState {
+// chunkMessageKey normalizes a chunk's messageId. OpenCode streams a step's
+// thinking as "<messageId>:reasoning:<n>" and its reply text as
+// "<messageId>"; both belong to one assistant row.
+func chunkMessageKey(messageID string) string {
+	key := strings.TrimSpace(messageID)
+	if at := strings.Index(key, ":reasoning:"); at > 0 {
+		key = key[:at]
+	}
+	return key
+}
+
+// assistantChunk returns the assistant row a content chunk continues. Chunks
+// of one messageId stay in the same row even when a tool call or another
+// message arrives between them. Agents that omit messageId keep the existing
+// single current-row behavior.
+func (a *App) assistantChunk(chat *Chat, turn *turnState, messageID string) *Message {
+	key := chunkMessageKey(messageID)
+	if key == "" {
+		if turn.assistant == nil {
+			turn.assistant = a.newAssistant(chat)
+		}
+		return turn.assistant
+	}
+	if turn.assistants == nil {
+		turn.assistants = make(map[string]*Message)
+	}
+	if message := turn.assistants[key]; message != nil {
+		return message
+	}
+	// The first message may adopt the eager row sendChat created. Later
+	// messages always get their own row, even if the eager one is still empty.
+	message := turn.assistant
+	if len(turn.assistants) > 0 || message == nil || message.Done || message.Text != "" ||
+		message.Thought != "" || len(message.Attachments) > 0 {
+		message = a.newAssistant(chat)
+	}
+	turn.assistants[key] = message
+	turn.assistant = message
+	return message
+}
+
+func (a *App) newAssistant(chat *Chat) *Message {
+	return a.addMessage(chat, &Message{
+		ID:   a.nextID(),
+		Role: RoleAssistant,
+		Done: !chat.Streaming,
+	})
+}
+
+// finishAssistants marks every assistant row of the turn done, not only the
+// current one.
+func (t *turnState) finishAssistants() {
+	if t == nil {
+		return
+	}
+	if t.assistant != nil {
+		t.assistant.Done = true
+	}
+	for _, message := range t.assistants {
+		if message != nil {
+			message.Done = true
+		}
+	}
+}
+
+func (a *App) ensureTurn(chat *Chat) *turnState {
 	if chat.turn == nil {
 		chat.turn = &turnState{tools: make(map[string]*Message)}
-	}
-	if needAssistant && chat.turn.assistant == nil {
-		assistant := &Message{ID: a.nextID(), Role: RoleAssistant, Done: !chat.Streaming}
-		a.addMessage(chat, assistant)
-		chat.turn.assistant = assistant
 	}
 	return chat.turn
 }
@@ -1936,9 +2063,7 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 	}
 	chat.markActive()
 	elapsed := a.finishTurnRuntime(chat, turn)
-	if turn.assistant != nil {
-		turn.assistant.Done = true
-	}
+	turn.finishAssistants()
 	subagentStop := res.StopReason
 	if err != nil && subagentStop == "" {
 		subagentStop = "error"
@@ -2005,9 +2130,7 @@ func (a *App) applyExit(chat *Chat, exit session.Exit) {
 		a.finishSubagentMessages(sub)
 	}
 	if chat.turn != nil {
-		if chat.turn.assistant != nil {
-			chat.turn.assistant.Done = true
-		}
+		chat.turn.finishAssistants()
 		exitErr := exit.Err
 		if exitErr == nil {
 			exitErr = errors.New("agent exited")

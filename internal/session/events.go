@@ -47,6 +47,14 @@ type Event struct {
 	Usage          *acp.Usage
 	Subagent       *SubagentUpdate
 	SessionMessage *SessionMessage
+	// MessageID identifies the assistant message a content chunk belongs to.
+	// Chunks of one message share it even when tool calls or another message's
+	// chunks arrive between them. Agents that do not send it leave it empty.
+	MessageID string
+	// ChildSession marks a tool call that belongs to a child session although
+	// the envelope carries the parent session id. OpenCode multiplexes its
+	// child-session tool calls this way and names the child in _meta.
+	ChildSession *ChildSession
 	// StartupInfo marks the synthetic pi-acp startup prelude. It is not part
 	// of the model's answer and should be shown separately or dropped.
 	StartupInfo bool
@@ -79,6 +87,16 @@ type SubagentUpdate struct {
 	CWDKnown    bool
 	CanCancel   bool
 	CancelKnown bool
+}
+
+// ChildSession identifies a child session that owns a tool call multiplexed
+// onto the parent session's stream. Adapters that send a child envelope and
+// child session id directly (codex-acp, pi-acp) do not need this.
+type ChildSession struct {
+	ID       string
+	ParentID string
+	Title    string
+	Depth    int
 }
 
 // SessionMessage is one inter-session message routed by the agent. Events are
@@ -258,6 +276,12 @@ func parseEvent(s *Session, params json.RawMessage) *Event {
 	}
 	switch head.Kind {
 	case UpdateMessageChunk, UpdateUserChunk, UpdateThoughtChunk:
+		var chunk struct {
+			MessageID string `json:"messageId"`
+		}
+		if json.Unmarshal(update, &chunk) == nil {
+			ev.MessageID = strings.TrimSpace(chunk.MessageID)
+		}
 		ev.Content = contentBlocks(update)
 		ev.Text = blocksText(ev.Content)
 	case UpdateToolCall, UpdateToolCallDone:
@@ -265,6 +289,7 @@ func parseEvent(s *Session, params json.RawMessage) *Event {
 		if err := json.Unmarshal(update, &call); err == nil {
 			ev.ToolCall = &call
 		}
+		ev.ChildSession = childSessionMeta(update)
 	case UpdatePlan:
 		var plan struct {
 			Entries []PlanEntry `json:"entries"`
@@ -356,6 +381,38 @@ func parseEvent(s *Session, params json.RawMessage) *Event {
 		}
 	}
 	return ev
+}
+
+// childSessionMeta reads OpenCode's private marker for a tool call that
+// belongs to a child session but arrives on the parent's envelope:
+// "_meta":{"opencode/child-session":{"id":"...","parentID":"...",...}}.
+// Other agents leave it nil.
+func childSessionMeta(raw json.RawMessage) *ChildSession {
+	var payload struct {
+		Meta *struct {
+			Child *struct {
+				ID       string `json:"id"`
+				ParentID string `json:"parentID"`
+				Title    string `json:"title"`
+				Depth    int    `json:"depth"`
+			} `json:"opencode/child-session"`
+		} `json:"_meta"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil ||
+		payload.Meta == nil || payload.Meta.Child == nil {
+		return nil
+	}
+	child := payload.Meta.Child
+	id := strings.TrimSpace(child.ID)
+	if id == "" {
+		return nil
+	}
+	return &ChildSession{
+		ID:       id,
+		ParentID: strings.TrimSpace(child.ParentID),
+		Title:    strings.TrimSpace(child.Title),
+		Depth:    child.Depth,
+	}
 }
 
 func parseSubagentUpdate(raw json.RawMessage) *SubagentUpdate {

@@ -227,7 +227,12 @@ const (
 
 type turnState struct {
 	assistant *Message
-	tools     map[string]*Message
+	// assistants maps a content chunk's messageId to the assistant row it
+	// continues. Chunks of one message stay in that row even when tool calls
+	// or another message's chunks arrive between them. Agents that do not
+	// send messageId leave the map empty and use assistant only.
+	assistants map[string]*Message
+	tools      map[string]*Message
 	// number is the user-turn ordinal this prompt belongs to, and startedAt
 	// is when it was sent. Both stay zero for replayed history.
 	number    int

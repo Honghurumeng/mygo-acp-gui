@@ -142,6 +142,43 @@ func TestParseEventLegacySubagentUpdates(t *testing.T) {
 	}
 }
 
+func TestParseEventChunkMessageID(t *testing.T) {
+	thought := parseEvent(nil, json.RawMessage(`{"sessionId":"s","update":`+
+		`{"sessionUpdate":"agent_thought_chunk","messageId":"msg-1:reasoning:0",`+
+		`"content":{"type":"text","text":"plan"}}}`))
+	if thought == nil || thought.MessageID != "msg-1:reasoning:0" || thought.Text != "plan" {
+		t.Fatalf("thought chunk = %+v", thought)
+	}
+	text := parseEvent(nil, json.RawMessage(`{"sessionId":"s","update":`+
+		`{"sessionUpdate":"agent_message_chunk","messageId":"msg-1",`+
+		`"content":{"type":"text","text":"answer"}}}`))
+	if text == nil || text.MessageID != "msg-1" || text.Text != "answer" {
+		t.Fatalf("text chunk = %+v", text)
+	}
+}
+
+func TestParseEventOpenCodeChildSession(t *testing.T) {
+	update := `{"sessionUpdate":"tool_call","toolCallId":"ses_child:call_1",` +
+		`"title":"read README.md","kind":"read","status":"pending",` +
+		`"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent",` +
+		`"depth":1,"title":"Explore repository"}}}`
+	ev := parseEvent(nil, json.RawMessage(`{"sessionId":"ses_parent","update":`+update+`}`))
+	if ev == nil || ev.ToolCall == nil || ev.ChildSession == nil {
+		t.Fatalf("child tool call not parsed: %+v", ev)
+	}
+	if ev.SessionID != "ses_parent" || ev.ChildSession.ID != "ses_child" ||
+		ev.ChildSession.ParentID != "ses_parent" || ev.ChildSession.Depth != 1 ||
+		ev.ChildSession.Title != "Explore repository" {
+		t.Errorf("child session = %+v (envelope %q)", ev.ChildSession, ev.SessionID)
+	}
+
+	parent := parseEvent(nil, json.RawMessage(`{"sessionId":"ses_parent","update":`+
+		`{"sessionUpdate":"tool_call","toolCallId":"call_2","title":"shell","kind":"execute"}}`))
+	if parent == nil || parent.ChildSession != nil {
+		t.Errorf("parent tool call got a child session: %+v", parent)
+	}
+}
+
 func TestParseEventSessionMessage(t *testing.T) {
 	update := `{"sessionUpdate":"session_message","messageId":"child-message",` +
 		`"senderSessionId":"parent","recipientSessionId":"child-1",` +

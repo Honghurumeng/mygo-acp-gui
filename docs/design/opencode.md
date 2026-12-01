@@ -50,7 +50,8 @@ OpenCode 支持 ACP。`opencode acp` 是一个 ACP v1 server（`protocolVersion:
 - `sessionCapabilities` 的 `list` / `fork` / `resume` / `delete` / `close` / `additionalDirectories`
   是 v1 会话管理能力；本应用暂不调用（与 codex 相同），不影响连接。
 - 顶层 `_meta.steering` 与 `agentCapabilities._meta["opencode/child-session-updates"]` 都是
-  OpenCode 私有扩展（2.4.3 起新增 `steering`），不解析。
+  OpenCode 私有扩展（2.4.3 起新增 `steering`）；前者不解析，后者只作为能力提示。
+  每个 update 上的 `_meta.opencode/child-session` 用于子代理工具路由，见下文。
 - 认证只有一个方法 `opencode-login`，`description` 已给出终端命令；本应用只在
   “需要登录”状态里展示 `authMethods` 和 `LoginHint`，不代登录。
 
@@ -95,6 +96,42 @@ mode chip；`mode` 作为普通 select 出现在模型面板里，不需要特�
 约束，首轮可能扫不完；每次启动只补缺的，扫到一条就落盘一条。扫不到的模型在草稿里只隐藏
 thinking 档位（提示 `Connect to load levels`），Connect 后由真实 session 补齐，不影响聊天。
 `ollama/*` 没有本地服务时切换会报错，该模型记作“缺快照”，下次启动重试。
+
+## 子代理与消息分组
+
+OpenCode 2.4.3 的 ACP 适配层会把子代理（child session）的工具调用**复用父会话的
+`session/update` 信封**，子会话身份只放在私有 `_meta` 里：
+
+```json
+{"sessionUpdate":"tool_call",
+ "toolCallId":"ses_child:call_...",
+ "_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent",
+          "depth":1,"title":"Read README.md and report"}}}
+```
+
+`toolCallId` 前缀也是子会话 id，但以 `_meta` 为准；`initialize` 的
+`agentCapabilities._meta["opencode/child-session-updates"]: true` 声明了这种复用。
+
+- `internal/session/events.go` 把 `_meta["opencode/child-session"]` 解析为
+  `Event.ChildSession`。`internal/ui` 的 `applyUpdate` 在信封 `sessionId` 是父会话时，
+  把这些工具调用路由到对应 `Subagent` 的 transcript，并用 meta 的 title 懒建状态卡。
+- 子工具不再关闭父会话正在流式输出的 assistant 行。否则正文会被切成
+  “（会话 / `ses_...` / ），让它…” 这样夹着工具卡的多行；子工具现在只在展开
+  子代理卡片时显示。
+- 权限请求仍按父会话 id 进入父 Chat 的权限队列（见 [multi-session.md](multi-session.md)）。
+
+### `messageId` 分组
+
+OpenCode 的每个 `agent_message_chunk` / `agent_thought_chunk` 带顶层 `messageId`：
+同一模型 step 的正文是 `msg_...`，思考是 `msg_...:reasoning:<n>`。不同 step 的
+chunk 可能交错到达（后台子代理运行时尤其明显）。
+
+- `internal/ui` 用规范化后的 `messageId`（去掉 `:reasoning:<n>`）把同一消息的
+  文本和思考固定到同一个 assistant 行；不同 `messageId` 各自成行。
+- 同一段正文不会因为中间插入的思考/工具事件被拆成多行，不同消息的 chunk 也不会
+  被错误合并到“当前行”。
+- 没有 `messageId` 的 agent（pi、Command Code、现有 codex 适配器）保持原来的
+  单行流式行为：新工具调用关闭当前行，后续文本另起一行。
 
 ## 安装形态与 Node
 
@@ -188,6 +225,6 @@ opencode auth login
 ## 非目标
 
 - 不实现 OpenCode 的 `session/list` / `fork` / `resume` / `delete` 专用 UI。
-- 不解析 `_meta` 私有字段，不接 `opencode serve` 的 HTTP API。
+- 只解析 `_meta.opencode/child-session`（子代理工具路由）和 chunk `messageId`；其它 `_meta` 私有字段不解析，不接 `opencode serve` 的 HTTP API。
 - 不代登录、不捆绑 OpenCode、不自动安装或升级。
 - 不做 npm 更新提示（理由见上）。

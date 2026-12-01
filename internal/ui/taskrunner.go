@@ -1011,9 +1011,7 @@ func (a *App) finishTaskChat(chat *Chat) {
 	a.cancelPermissionsFor(chat)
 	if chat.turn != nil {
 		elapsed := a.finishTurnRuntime(chat, chat.turn)
-		if chat.turn.assistant != nil {
-			chat.turn.assistant.Done = true
-		}
+		chat.turn.finishAssistants()
 		chat.turn = nil
 		a.addTurnSummary(chat, elapsed)
 	}

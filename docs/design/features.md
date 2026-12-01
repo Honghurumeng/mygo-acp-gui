@@ -36,9 +36,9 @@
 
 ### 子代理
 
-ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagents = {}` 协商；稳定 ACP v1 没有这个能力，当前应用默认在 `initialize` 中发送它。应用把 agent 管理的 child session 挂在父 `Chat` 下，而不是新建侧栏会话：`subagent_update` 建立 child id、名称、描述、cwd、运行状态和取消能力；`session_message` 的 recipient 视图显示会话间任务/回传；后续 child `sessionId` 的文本、思考、工具调用与历史重放都进入父聊天。
+ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagents = {}` 协商；稳定 ACP v1 没有这个能力，当前应用默认在 `initialize` 中发送它。应用把 agent 管理的 child session 挂在父 `Chat` 下，而不是新建侧栏会话：`subagent_update` 建立 child id、名称、描述、cwd、运行状态和取消能力；`session_message` 的 recipient 视图显示会话间任务/回传；后续 child `sessionId`（或 OpenCode `_meta.opencode/child-session` 标记的父信封）的文本、思考、工具调用与历史重放都进入父聊天。
 
-每个 child 维护独立的流式文本和工具 map，因此子代理工具不会截断主代理当前回复。子代理公告使用专用 `RoleSubagent` 状态卡：名称、任务摘要、最终回复摘要与 Starting/Running/Waiting/Completed/Cancelled/Failed/Disconnected/Unknown 用户文案直接可见，workspace 和 ACP child session id 折叠在详情中；未知状态不再冒充 disconnected。child 的行默认按 `SubagentID` 收进卡片，只有展开卡片才把该 child 的任务、回复和工具调用按原顺序插在卡片下方，避免并行子代理把主线程冲散。权限弹窗继续按父 Chat 排队，并额外显示子代理名称。`spawn/send_input/followup_task/wait_agent/list_agents/resume_agent/close_agent` 等编排调用映射为用户可读事件，不为 `wait`/`closeAgent` 展开 `agentsStates`、thread id 等传输 JSON；无 payload 的工具事件显示为紧凑行。父回合取消/结束时关闭未完成的 child 行，退出进程时标记为 disconnected。兼容旧版 `subagent_spawned` / `subagent_state_update`，但不实现 AIR 私有 native-subagent 扩展。
+每个 child 维护独立的流式文本和工具 map，因此子代理工具不会截断主代理当前回复。OpenCode 2.4.3 会把 child 工具调用复用父 `sessionId` 的信封，UI 按 `_meta` 路由到对应 child，同样不会关闭父回复行。子代理公告使用专用 `RoleSubagent` 状态卡：名称、任务摘要、最终回复摘要与 Starting/Running/Waiting/Completed/Cancelled/Failed/Disconnected/Unknown 用户文案直接可见，workspace 和 ACP child session id 折叠在详情中；未知状态不再冒充 disconnected。child 的行默认按 `SubagentID` 收进卡片，只有展开卡片才把该 child 的任务、回复和工具调用按原顺序插在卡片下方，避免并行子代理把主线程冲散。权限弹窗继续按父 Chat 排队，并额外显示子代理名称。`spawn/send_input/followup_task/wait_agent/list_agents/resume_agent/close_agent` 等编排调用映射为用户可读事件，不为 `wait`/`closeAgent` 展开 `agentsStates`、thread id 等传输 JSON；无 payload 的工具事件显示为紧凑行。父回合取消/结束时关闭未完成的 child 行，退出进程时标记为 disconnected。兼容旧版 `subagent_spawned` / `subagent_state_update`，但不实现 AIR 私有 native-subagent 扩展。
 
 当前实现只覆盖 draft 的一部分：没有解析 `session_message_chunk`，`session_message` 没有按 `messageId` 做 upsert，`subagent_update` 的 `null` 清除语义未实现；`state.idle` 被当成完成态，父回合结束时还会强制结束运行中的 child。完整差异、风险和待办见 [acp-conformance.md](acp-conformance.md)。
 - 每个会话保留自己的消息列表滚动位置、输入草稿、图片附件、配置选择和计划面板。

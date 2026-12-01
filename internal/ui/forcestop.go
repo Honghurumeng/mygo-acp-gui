@@ -46,6 +46,7 @@ func (a *App) forceStopChat(chat *Chat) {
 		// Close or remove the eager assistant row before the notice lands.
 		a.addNotice(chat, T("Stopped by user."), &session.Notice{Kind: "force_stop", Level: "warning"})
 	}
+	chat.turn.finishAssistants()
 	chat.turn = nil
 	chat.Streaming = false
 	chat.Cancelling = false

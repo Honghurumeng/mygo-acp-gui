@@ -12,7 +12,7 @@
 | pi-acp 状态/回放 | `_meta.piAcp.*` 是 fork 私有扩展，不是 ACP 标准 |
 | 旧 codex-acp | `subagent_spawned` / `subagent_state_update` 是历史私有事件 |
 | 可选方法 | 未按 `loadSession` / `sessionCapabilities.list` / `close` 做能力预检 |
-| 稳定字段覆盖 | `ContentChunk.messageId`、grouped/boolean config option、`title: null` 清除尚未实现 |
+| 稳定字段覆盖 | `ContentChunk.messageId` 已用于 live 分组；replay 行身份、grouped/boolean config option、`title: null` 清除尚未实现 |
 
 ## 稳定 v1 合规项
 
@@ -65,7 +65,18 @@
 - `_meta.piAcp.notice` / `_meta.piAcp.notify`：重试、压缩、排队、扩展通知。
 - `_meta.piAcp.replay`：`session/load` 时每条持久化消息的 key 和时间戳。
 
-`_meta` 本身是 ACP 允许的扩展点，但这些字段的语义是 pi-acp fork 私有的，其他 agent 不保证。稳定 v1 的 `ContentChunk` 已经有标准 `messageId`；当前客户端忽略它，只优先用 `_meta.piAcp.replay` 做 replay 行身份，见下文“稳定字段覆盖”。
+`_meta` 本身是 ACP 允许的扩展点，但这些字段的语义是 pi-acp fork 私有的，其他 agent 不保证。稳定 v1 的 `ContentChunk` 已经有标准 `messageId`；客户端现在用它把同一消息的流式文本/思考固定到一行（OpenCode 的思考 id 带 `:reasoning:<n>` 后缀，解析时归一化），replay 行身份仍优先用 `_meta.piAcp.replay`。
+
+### OpenCode `_meta.opencode/child-session`
+
+OpenCode 2.4.3 把子代理的工具调用放在**父会话**的 `session/update` 信封里，子会话身份只出现在 `_meta`：
+
+```json
+{"sessionUpdate":"tool_call","toolCallId":"ses_child:call_...",
+ "_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent","depth":1,"title":"..."}}}
+```
+
+`internal/session/events.go` 解析为 `Event.ChildSession`，UI 在父信封上把这些工具路由到子代理 transcript。它是 OpenCode 私有扩展，不是 ACP v1 draft 的 `subagent_update`；`initialize` 的 `agentCapabilities._meta["opencode/child-session-updates"]` 是能力提示，当前只按 `_meta` 的每次出现处理。
 
 ### 旧 codex-acp 事件
 
@@ -110,9 +121,9 @@ ACP 规定可选方法只有在 agent 声明对应 capability 后才可用。以
 
 ### `ContentChunk.messageId`
 
-稳定 v1 的 `agent_message_chunk` / `user_message_chunk` / `agent_thought_chunk` 可以带 `messageId`。`internal/session.Event` 没有这个字段；`ui.applyUpdate` 在 replay 时用 `Event.Replay`（pi 私有 `_meta`）判断新行，否则按角色合并。codex-acp 使用标准 `messageId`，因此 codex 的 `session/load` 重放可能把同角色的相邻消息合并错。
+稳定 v1 的 `agent_message_chunk` / `user_message_chunk` / `agent_thought_chunk` 可以带 `messageId`。`internal/session.Event` 已经解析它；`ui.applyUpdate` 用规范化后的 id（OpenCode 的思考 id 带 `:reasoning:<n>` 后缀）把同一消息的文本/思考固定到同一行，不同消息各自成行。没有 `messageId` 的 agent 保持原来的按角色/当前行合并。
 
-建议：优先用 `messageId` 作为 replay 行身份，`_meta.piAcp.replay` 只作为没有 `messageId` 时的 fallback。
+replay 仍用 `Event.Replay`（pi 私有 `_meta`）判断新行；codex-acp 使用标准 `messageId`，因此 codex 的 `session/load` 重放仍可能把同角色的相邻消息合并错。建议 replay 行身份也优先用 `messageId`，`_meta.piAcp.replay` 只作为没有 `messageId` 时的 fallback。
 
 ### `SessionConfigOption` 的完整联合类型
 
