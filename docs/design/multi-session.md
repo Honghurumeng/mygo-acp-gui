@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | ACP 协议 / SDK | 支持 | 每个请求自带 `sessionId`，协议本身不限制数量 |
 | Command Code 1.88.5 | 支持，可并发 prompt | 所有活动会话必须共用同一个 cwd；换工作区要新起进程 |
-| vendored pi-acp 0.4.0 fork | 不支持并发 | `session/new` / `load` / `resume` 会关闭此前所有会话，只保留最新一个 |
+| vendored pi-acp 0.4.0 fork | 不支持并发 | `session/new` / `load` / `resume` 会关闭此前所有会话，只保留最新一个；`piAcp/session/*` 只是同进程内换会话（要 rekey），不是并发 |
 | OpenCode 2.4.3 | 支持，可并发 prompt，**可跨 cwd** | `session/close` 会丢弃从未发过 prompt 的空会话（之后 `load` 报 not found） |
 | 当前 GUI | pi / command-code / codex 每会话独立进程；OpenCode 每个 agent 一个共享进程 | 见 [features.md](features.md#多会话)；OpenCode 走 `session.Shared` |
 
@@ -52,6 +52,8 @@
 
 实际语义是“可以反复创建会话，但同一进程同时只有一个活会话”：第二次 `session/new` 会让第一个会话的 pi 子进程退出，之后只能靠 `session/load` 重新拉起。pi 的会话文件仍保存在磁盘上，因此历史不会丢。
 
+fork 额外把 pi 的 `new_session` / `fork` / `clone` 暴露成私有 ACP 方法 `piAcp/session/new`、`piAcp/session/fork-messages`、`piAcp/session/fork`、`piAcp/session/clone`（`Agent.extMethod`，`initialize.agentCapabilities._meta.piAcp.sessionControl` 公告）。它们在同一 pi 子进程内切换会话文件，返回新的 pi 会话 id；ACP 的 `sessionId` 随之改变，客户端必须按旧 id 上的 `_meta.piAcp.rekey` rekey。它们**不**改变 `closeAllExcept` 的限制：同一进程仍只有一个活会话，也不能并发 prompt。详见 [pi-fork.md](pi-fork.md) 与 [acp-conformance.md](acp-conformance.md)。
+
 ## OpenCode（2.4.3 实测）
 
 单个 `opencode acp` 进程可以同时持有多个会话，实测全部通过：
@@ -88,7 +90,7 @@
   - 崩溃影响：OpenCode 进程挂掉会一起断开该 agent 的所有会话（`OnExit` 逐个通知视图）；这是共享进程的取舍。
 - 若未来想共享进程：
   - Command Code：可按 workspace 复用进程（同一 cwd），跨 workspace 继续新建；需要把进程按路由归属到会话，并处理一个进程内多会话的权限/取消/usage 分发。
-  - pi：需要修改 pi-acp（去掉或放宽 `closeAllExcept`）才能并发；否则共享进程只能串行切会话，收益有限。
+  - pi：需要修改 pi-acp（去掉或放宽 `closeAllExcept`）才能并发；否则共享进程只能串行切会话。私有 `piAcp/session/*` 已能在同一进程内换会话，但仍是单活会话。
   - OpenCode：不需要改 agent、也不需要按 cwd 分组，可以直接尝试一个 agent 进程承载多个会话；但要处理 `session/close` 空会话不可恢复、以及进程内多会话的权限/取消/usage 分发。
 - 不要仅凭协议支持就假设 pi 能并发；以 vendored bundle 的实际行为为准。
 

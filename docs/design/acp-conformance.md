@@ -9,7 +9,7 @@
 | 基础 ACP v1 链路 | 合规：`initialize`、`session/new`、`session/prompt`、`session/cancel`、`session/update`、`session/request_permission` |
 | 客户端能力 | `fs: false` / `terminal: false` 合规；`subagents` 属于 v1 draft，且默认发送；OpenCode child 通道由 `clientCapabilities._meta` 私有标志启用 |
 | 子代理语义 | ACP draft 部分实现；OpenCode 私有 child 通道已启用完整文本/工具/状态；仍缺 `session_message_chunk`、upsert、`null` 清除、idle 语义 |
-| pi-acp 状态/回放 | `_meta.piAcp.*` 是 fork 私有扩展，不是 ACP 标准 |
+| pi-acp 状态/回放/会话控制 | `_meta.piAcp.*` 与 `piAcp/session/*` 都是 fork 私有扩展，不是 ACP 标准 |
 | 旧 codex-acp | `subagent_spawned` / `subagent_state_update` 是历史私有事件 |
 | 可选方法 | 未按 `loadSession` / `sessionCapabilities.list` / `close` 做能力预检 |
 | 稳定字段覆盖 | `ContentChunk.messageId` 已用于 live 分组；replay 行身份、grouped/boolean config option、`title: null` 清除尚未实现 |
@@ -66,6 +66,19 @@
 - `_meta.piAcp.replay`：`session/load` 时每条持久化消息的 key 和时间戳。
 
 `_meta` 本身是 ACP 允许的扩展点，但这些字段的语义是 pi-acp fork 私有的，其他 agent 不保证。稳定 v1 的 `ContentChunk` 已经有标准 `messageId`；客户端现在用它把同一消息的流式文本/思考固定到一行（OpenCode 的思考 id 带 `:reasoning:<n>` 后缀，解析时归一化），replay 行身份仍优先用 `_meta.piAcp.replay`。
+
+### pi-acp 私有会话控制方法
+
+fork 把 pi RPC 的 `new_session` / `fork` / `clone` 暴露成 ACP 扩展方法（SDK 的 `Agent.extMethod`，不在任何上游 schema 里）：
+
+| 方法 | 参数 | 返回 |
+| --- | --- | --- |
+| `piAcp/session/new` | `{sessionId, parentSession?}` | `{kind, cancelled, sessionId, previousSessionId?, sessionFile?, message?}` |
+| `piAcp/session/fork-messages` | `{sessionId}` | `{messages: [{entryId, text}]}` |
+| `piAcp/session/fork` | `{sessionId, entryId}` | 同上 + `message` |
+| `piAcp/session/clone` | `{sessionId}` | 同上，无 `message` |
+
+它们是**会话内切换**，不是 ACP `session/new`：不新建 ACP 会话、不 spawn 新进程，只让同一个 pi 子进程换到另一个 pi 会话，所以 ACP `sessionId` 改为返回值，客户端必须按旧 id 上的 `session_info_update._meta.piAcp.rekey` rekey。能力在 `initialize.agentCapabilities._meta.piAcp.sessionControl` 公告；其它未知方法仍回 `-32601`。文档不得把这组方法写成 ACP 标准，也不能拿它证明“pi 支持并发会话”——`closeAllExcept` 限制不变。
 
 ### OpenCode child-session 扩展
 

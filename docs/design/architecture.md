@@ -154,6 +154,8 @@ ClientCapabilities{
 
 `fs: false` / `terminal: false` 仍表示客户端不代读文件、不提供终端。`subagents: {}` 在当前 draft 中声明客户端理解 child association、work-state、session-directed messages/chunks 和受限会话语义；当前实现只覆盖了一部分（没有 `session_message_chunk`、没有 upsert、`null` 清除未实现），完整差异见 [acp-conformance.md](acp-conformance.md)。pi 自己的工具在工作区内读写执行；客户端只负责展示和审批。
 
+pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`fork`/`clone`）（SDK 的 `Agent.extMethod`）：在同一个 pi 子进程内切换会话，返回新的 `sessionId`，并用旧 id 上的 `_meta.piAcp.rekey` 通知客户端 rekey。它们不是 ACP 标准，当前客户端尚未调用；语义与错误码见 [pi-fork.md](pi-fork.md) 与 [acp-conformance.md](acp-conformance.md)。
+
 ## 进程管理
 
 - Unix：`Setpgid: true`，退出时 `kill(-pid, SIGTERM)`，宽限 1.5 秒后 `SIGKILL`。

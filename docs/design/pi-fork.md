@@ -1,11 +1,11 @@
 # pi-acp fork 修改清单
 
-目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、单轮用量，正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，并让工具调用标题带上具体目标。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
+目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、单轮用量，正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
 状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`ebd6688170471382e456257a239093d4a90f4ef124f79b1afca748c1e962b239`
-- 体积：462 KiB
+- bundle sha256：`897e496c9596bceba40f2083c7444c3db26c71fdfdf4b77c89b085941b8efb23`
+- 体积：469 KiB
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -136,6 +136,27 @@ GUI 侧：
 - `sessions.json` 的 `durationMs` 仍按用户轮次恢复；因为边界不再丢失，`Took …` 行会回到正确位置。
 - 测试：`internal/ui/replay_test.go`、`internal/session/events_test.go`。
 
+### pi 会话控制（私有 ACP 方法）
+
+把 pi RPC 的 `new_session` / `fork` / `clone` 暴露成 ACP 扩展方法（SDK 的 `Agent.extMethod`，协议外的私有命名空间 `piAcp/*`）：
+
+| 方法 | 参数 | 返回 |
+| --- | --- | --- |
+| `piAcp/session/new` | `{sessionId, parentSession?}` | `{kind, cancelled, sessionId, previousSessionId?, sessionFile?, message?}` |
+| `piAcp/session/fork-messages` | `{sessionId}` | `{messages: [{entryId, text}]}`，`fork` 需要的 entry id |
+| `piAcp/session/fork` | `{sessionId, entryId}` | 同上，`message` 是被 fork 的用户消息文本 |
+| `piAcp/session/clone` | `{sessionId}` | 同上，无 `message` |
+
+语义与边界：
+
+- **不是 ACP `session/new`**：不新建 ACP 会话、不 spawn 新进程，只让同一个 pi 子进程换到另一个 pi 会话，所以 ACP `sessionId` 会变成返回的新 id，客户端必须 rekey。
+- 校验：`sessionId` 必须已注册（否则 `-32602`）；有运行中或排队的回合时拒绝（`-32600`，`data.reason = "busy"`）；`fork` 缺 `entryId` 为 `-32602`；pi 命令级拒绝（如空会话 fork/clone 的 “has not been saved yet”）映射为 `-32600`，传输/超时失败为 `-32603`。
+- 成功后清空会话作用域缓存（子代理 fleet、plan、工具与文件快照、usage），在**旧 id** 上发 `session_info_update`，`_meta.piAcp.rekey = {kind, sessionId, previousSessionId, sessionFile?}`；再在新 id 上发空 `plan` 清掉旧分支的计划。旧会话文件不动，`session/list` 仍能看到。
+- 取消：pi 扩展的 `session_before_switch` / `session_before_fork` 取消切换时返回 `{cancelled: true, sessionId: <原 id>}`，不 rekey、不发公告。
+- 能力公告：`initialize.agentCapabilities._meta.piAcp.sessionControl` 列出四个方法名；不认识的客户端忽略 `_meta`，其它未知方法仍回 `-32601`。
+- 实现点：`PiRpcProcess.newSession/fork/clone/getForkMessages`、`SessionManager.rekey`、`PiAcpSession.adoptSessionId` / `beginSessionSwitch`（切换期间拒绝 prompt，避免更新落在旧 id）；测试在 `test/component/session-control.test.ts`。
+- 当前 GUI 尚未调用这些方法（只做了 fork 侧）；接入端要在 rekey 公告后把视图切到新 id。
+
 ### ACP 状态文本
 
 pi-acp 会自己生成一些状态文本，它们不是模型回答：
@@ -205,6 +226,6 @@ context=1609/1000000 turn={TotalTokens:1609 InputTokens:1350 OutputTokens:3 Cach
 - 保持 `@agentclientprotocol/sdk@0.26.0`、`zod@3.25.76` 不变；升级 SDK 属于独立变更。
 - `pi-acp-main` 缺少的 `LICENSE` 已从上游 0.4.0 补回；`.github` / `assets` 等发布用文件不需要。
 - bundle 旁的 `package.json` 决定 `agentInfo.name/version`；包名改了会显示在新状态行/日志里，但 Agent 下拉仍是内置的 pi。
-- 当前 `SessionManager.closeAllExcept` 让一个 ACP 进程只保留最新会话；如果未来要支持并发多会话，这是 fork 侧需要改的点（见 [multi-session.md](multi-session.md)）。
+- 当前 `SessionManager.closeAllExcept` 让一个 ACP 进程只保留最新会话；如果未来要支持并发多会话，这是 fork 侧需要改的点（见 [multi-session.md](multi-session.md)）。`piAcp/session/*` 只提供会话内切换（同一 pi 进程换会话文件），不影响这个限制。
 - 长期维护要 rebase 上游；若 usage / 推理强度映射是通用需求，优先给上游提 PR，届时可以直接回到 `scripts/vendor-pi-acp.sh` 的上游流程。
 - 接入后同步更新 `docs/design/pi.md` 的版本表、sha256、来源和用量说明。
