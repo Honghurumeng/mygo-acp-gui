@@ -469,3 +469,65 @@ func TestLanguageDefaultsToSystemAndRoundTrips(t *testing.T) {
 		t.Fatalf("language = %q, want zh-Hans", file.Language)
 	}
 }
+
+func TestWebhookDefaultsOffAndRoundTrips(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	if err := os.WriteFile(path, []byte(`{"version": 1, "lastAgent": "pi"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Webhook != (Webhook{}) {
+		t.Fatalf("a file without webhook = %+v, want it off and empty", file.Webhook)
+	}
+
+	file.Webhook = Webhook{
+		Enabled:      true,
+		FeishuURL:    " https://open.feishu.cn/open-apis/bot/v2/hook/abc \n",
+		SkipFinished: true,
+	}
+	if err := store.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	file, err = store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Webhook{Enabled: true, FeishuURL: "https://open.feishu.cn/open-apis/bot/v2/hook/abc", SkipFinished: true}
+	if file.Webhook != want {
+		t.Fatalf("webhook = %+v, want %+v", file.Webhook, want)
+	}
+}
+
+func TestWebhookWithBadAddressWarnsAndKeepsIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version": 1, "webhook": {"enabled": true, "feishuURL": "https://example.com/chat/abc"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(path).Load()
+	if err == nil || !strings.Contains(err.Error(), "custom-bot webhook") {
+		t.Fatalf("error = %v, want a webhook warning", err)
+	}
+	if !file.Webhook.Enabled || file.Webhook.FeishuURL != "https://example.com/chat/abc" {
+		t.Errorf("webhook = %+v, want the saved values kept", file.Webhook)
+	}
+}
+
+// A disabled webhook keeps whatever address the user left in the field without
+// a warning: nothing is posted, and the panel can fix it later.
+func TestDisabledWebhookIsNotValidated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version": 1, "webhook": {"feishuURL": "later"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(path).Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if file.Webhook.FeishuURL != "later" {
+		t.Errorf("webhook address = %q, want it kept", file.Webhook.FeishuURL)
+	}
+}

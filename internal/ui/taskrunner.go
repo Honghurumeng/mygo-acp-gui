@@ -694,26 +694,27 @@ func discardTaskSnapshot(ctx context.Context, snapshot git.WorktreeSnapshot, ok 
 	return T("Task changes discarded."), nil
 }
 
-// notifyTaskFinished announces the whole task, not each executor turn. It is
-// silent while the user is already looking at the task conversation.
+// notifyTaskFinished announces the whole task, not each executor turn. The
+// desktop notification stays silent while the user is already looking at the
+// task conversation; the webhook posts either way.
 func (a *App) notifyTaskFinished(chat *Chat, task taskstore.Task, result taskstore.Result, reason string) {
-	if !a.canNotify(chat) {
-		return
-	}
 	title := T("Task complete")
+	kind := notificationTurn
 	body := notificationSummary(chat)
 	if result == taskstore.ResultFailure {
 		title = T("Task failed")
+		kind = notificationFailure
 		if reason = strings.TrimSpace(reason); reason != "" {
 			body = singleLine(reason)
 		}
 	}
-	a.notifyDesktop(desktopNotification{
+	a.announce(chat, desktopNotification{
 		ID:       "acp-gui:task:" + task.ID,
 		Title:    title,
 		Subtitle: task.Title,
 		Body:     body,
 		Group:    "acp-gui:task:" + task.ID,
+		Kind:     kind,
 	})
 }
 

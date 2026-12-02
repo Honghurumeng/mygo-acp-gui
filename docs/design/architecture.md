@@ -48,6 +48,7 @@ MyGo 原生窗口 (Go + ui)
   internal/tasks/          tasks.json 任务索引 + workspace/tasks/*.md 总结读写
   internal/logs/           每个 agent 的滚动日志文件（已实现）
   internal/updatecheck/   只查内置 CLI 在 npm 上的 latest 版本，供“有新版本”提示（不安装）
+  internal/feishu/        飞书自定义机器人 Webhook：地址校验 + 纯文本消息（设置里的通知通道，见 webhook.md）
   internal/i18n/           应用文案词典（英文原文为 key，zh-Hans.json 内置）、语言解析与 Set/T/Tf（见 i18n.md）
   internal/git/            Git 探测、status 解析、提交、本地分支创建/切换、远端操作、任务失败回滚快照（不经过 shell）
   internal/ui/             多会话侧栏、聊天、流式 Markdown（含 Mermaid 图表）、权限队列、系统通知、Dock 角标、Git / Files 面板、主题系统、窗口更新（已实现）
@@ -196,7 +197,7 @@ pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`
 存储在 `mygo.App.Path(mygo.PathUserData)`：
 
 ```
-settings.json        lastAgent、lastWorkspace、workspaces、removedWorkspaces、lastSelections（每个 agent 的模型/thinking/mode）、appearance、theme、fonts、viewerWidth、sidebarWidth、rightPanelWidth、notifications、paths 覆盖、codexProvider（可选自定义供应商）
+settings.json        lastAgent、lastWorkspace、workspaces、removedWorkspaces、lastSelections（每个 agent 的模型/thinking/mode）、appearance、theme、fonts、viewerWidth、sidebarWidth、rightPanelWidth、notifications、dockBadge、webhook（飞书通知）、paths 覆盖、codexProvider（可选自定义供应商）
 codex-models.json    provider 开启且目标是 DeepSeek 时生成的 Codex 模型 catalog（CODEX_CONFIG.model_catalog_json）
 sessions.json        本地会话存档：agentId、sessionId、cwd、title、showName、show、会话时间、用户消息发送时间与每轮运行时间、最近一次上下文用量
 tasks.json           任务索引：workspace、title/text、pending/ongoing/complete、result、顺序、session、轮次、note、summaryPath
@@ -206,8 +207,9 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 
 `settings.json` 由 `internal/settings` 读写：
 
-- 结构：`{version, lastAgent, lastWorkspace, workspaces, removedWorkspaces, lastSelections, appearance, theme, language, fonts, viewerWidth, sidebarWidth, rightPanelWidth, notifications, dockBadge, paths:{shell,node,pi,commandCode,codex,openCode}, codexProvider:{enabled,name,baseURL,apiKey,models,contextWindow,autoCompactPercent,reasoningEfforts,titleModel}}`。`workspaces` 保留全部已知目录（含软删除项），`removedWorkspaces` 是软删除标记，二者都按侧栏顺序保存；`lastSelections` 按 agent ID 保存 `{configOptions:{id:value}, mode}`（模型、thinking、其他 select 和 session mode，见 [features.md](features.md)）；`appearance`/`theme` 缺省为 `system`/`default`（见 [themes.md](themes.md)）；`language` 缺省为空（跟随系统），可选 `system`/`en`/`zh-Hans`（见 [i18n.md](i18n.md)）；`notifications` 和 `dockBadge` 缺省为 true，显式 false 会持久化；`sidebarWidth`/`rightPanelWidth` 是拖动后的左右分栏宽度，缺省 0 表示内置宽度（292/300 DIP，见 [layout.md](layout.md)）。
-- 保存时机：切换会话、选择 agent/目录/model/thinking/mode、添加/移除/恢复工作区、切换设置面板里的语言/外观/主题/系统通知/Dock 角标、保存 Codex 自定义供应商（含推理档位复选框）、Connect 校验成功、退出。写入是原子的（同目录临时文件 + rename，0600），父目录不存在时创建。
+- 结构：`{version, lastAgent, lastWorkspace, workspaces, removedWorkspaces, lastSelections, appearance, theme, language, fonts, viewerWidth, sidebarWidth, rightPanelWidth, notifications, dockBadge, webhook:{enabled,feishuURL,skipPermission,skipFinished}, paths:{shell,node,pi,commandCode,codex,openCode}, codexProvider:{enabled,name,baseURL,apiKey,models,contextWindow,autoCompactPercent,reasoningEfforts,titleModel}}`。`workspaces` 保留全部已知目录（含软删除项），`removedWorkspaces` 是软删除标记，二者都按侧栏顺序保存；`lastSelections` 按 agent ID 保存 `{configOptions:{id:value}, mode}`（模型、thinking、其他 select 和 session mode，见 [features.md](features.md)）；`appearance`/`theme` 缺省为 `system`/`default`（见 [themes.md](themes.md)）；`language` 缺省为空（跟随系统），可选 `system`/`en`/`zh-Hans`（见 [i18n.md](i18n.md)）；`notifications` 和 `dockBadge` 缺省为 true，显式 false 会持久化；`sidebarWidth`/`rightPanelWidth` 是拖动后的左右分栏宽度，缺省 0 表示内置宽度（292/300 DIP，见 [layout.md](layout.md)）。
+- 保存时机：切换会话、选择 agent/目录/model/thinking/mode、添加/移除/恢复工作区、切换设置面板里的语言/外观/主题/系统通知/Dock 角标、修改飞书 Webhook 开关/地址/事件、保存 Codex 自定义供应商（含推理档位复选框）、Connect 校验成功、退出。写入是原子的（同目录临时文件 + rename，0600），父目录不存在时创建。
+- `webhook` 是可选的通知通道：只向用户填写的飞书自定义机器人地址发一张 1.0 结构卡片（事件标题配色 + 会话名 + 截断正文 + `agent · workspace · 时间` 页脚），可填写 `签名校验` 的密钥给每次请求签名；不重试、不排队，失败只写设置面板的 notice；地址在加载和发送前校验（https + `/open-apis/bot/v2/hook/`），非法时只警告、保留原值。详见 [webhook.md](webhook.md)。
 - 加载容错：文件缺失用默认值；JSON 损坏、相对路径、未来版本只产生警告（标题栏/侧栏显示），其余字段照常使用，绝不阻塞启动。
 - 路径优先级：`ACP_GUI_*` 环境变量 > `settings.json` 的 `paths` > 登录 shell 解析。显式覆盖无效时保留 shell 结果并警告，不会把可用的路径清空。
 - `codexProvider` 只对新建的 Codex 子进程生效，不写 `~/.codex/config.toml`；`apiKey` 存在 0600 的 settings.json 中，只通过 `ACP_GUI_CODEX_PROVIDER_API_KEY` 传给孩子进程。provider 开启且模型非空时，`settings.json` 之外的 `<data>/codex-models.json` 由 `internal/codexprovider` 原子生成，路径写入子进程的 `CODEX_CONFIG.model_catalog_json`；关闭 provider 或清空模型时删除该文件。可选的 `contextWindow`/`autoCompactPercent` 会写入 `CODEX_CONFIG.model_context_window`/`model_auto_compact_token_limit`，catalog 使用同一上下文和换算后的 token 阈值；provider 关闭时这两个限制仍可单独覆盖。`reasoningEfforts` 缺省为单一的 `medium`，保存时至少勾选一项。非法 Base URL、模型 id、上下文或压缩比例在加载时警告并禁用该条，保存时拒绝。详见 [codex-provider.md](codex-provider.md)。
@@ -234,6 +236,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - agent 继承用户环境；不在日志里主动打印 API key。stderr 可能含敏感信息：主界面不展开，日志文件 0600。
 - 不声明 `fs/*`、`terminal/*` 能力；未知 agent→client 请求一律拒绝。
 - 本地存档含 cwd 和 session id，只写用户数据目录（0600），不上传、不跨设备同步。
+- 唯一的出站通知是用户自己填的飞书 Webhook（`settings.json` 的 `webhook`）：地址含 token、签名密钥也是凭据，都存 0600 文件、不进日志；卡片只发事件标题 + 截断正文 + agent/workspace 末级目录，不发完整 transcript、绝对路径或模型凭据，不内置地址、不做发现。
 - 不管登录与模型可用性：不检测凭据/配额，不代跑登录命令，不在应用内打开终端。
 - 不管理 Node 运行时（不捆绑、不安装、不升级），只定位用户已有的 Node。
 - 任务 runner 成功时只执行 `git add -A` + commit，不 push、不 force；失败时用任务开始前的 work tree 快照回滚本次改动（不 reset 到 HEAD），不 commit。任务提交会把当时工作区的全部改动一起提交。
@@ -249,6 +252,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - [OpenCode 集成](opencode.md)
 - [Codex 集成](codex.md)
 - [会话能力与 UI](features.md)
+- [飞书 Webhook 通知](webhook.md)
 - [UI 组件库](components.md)
 - [右侧 Git 面板](git.md)
 - [右侧 Files 文件面板](files.md)

@@ -23,6 +23,7 @@ import (
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/codexprovider"
+	"github.com/reed/acp-gui/internal/feishu"
 	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/logs"
 	"github.com/reed/acp-gui/internal/modelconfig"
@@ -428,6 +429,16 @@ type App struct {
 	NotificationsEnabled bool
 	// NotificationTestNotice is the result of the test button, shown under it.
 	NotificationTestNotice string
+	// Webhook posts the notification events to a Feishu (Lark) group through
+	// a custom bot, so a phone hears about a finished turn while the app is
+	// elsewhere. It is independent of the desktop switches above and is
+	// persisted in settings.json.
+	Webhook settings.Webhook
+	// WebhookNotice is the result of the webhook test button, shown under it.
+	WebhookNotice string
+	// webhookSend posts one message; nil uses the Feishu client (see
+	// notify.go). Tests replace it to record what the app would send.
+	webhookSend func(address, secret string, message feishu.Message) error
 	// DockBadgeEnabled gates the Dock icon badge. It defaults to on and is
 	// persisted in settings.json.
 	DockBadgeEnabled bool
@@ -756,6 +767,7 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.RightPanelWidth = normalizeRightPanelWidth(file.RightPanelWidth)
 	a.NotificationsEnabled = file.Notifications
 	a.DockBadgeEnabled = file.DockBadge
+	a.Webhook = file.Webhook.Normalize()
 	a.OneOff = file.OneOff.Normalize()
 	for _, workspace := range file.Workspaces {
 		a.ensureWorkspace(workspace)

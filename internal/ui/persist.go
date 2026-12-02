@@ -27,6 +27,7 @@ func (a *App) persistSettings() {
 		RightPanelWidth: normalizeRightPanelWidth(a.RightPanelWidth),
 		Notifications:   a.NotificationsEnabled,
 		DockBadge:       a.DockBadgeEnabled,
+		Webhook:         a.Webhook.Normalize(),
 		OneOff:          a.OneOff.Normalize(),
 		CodexProvider:   a.CodexProvider.Normalize(),
 	}

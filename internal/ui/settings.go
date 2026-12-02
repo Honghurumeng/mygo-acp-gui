@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	mui "github.com/egoist/mygo/ui"
+
+	"github.com/reed/acp-gui/internal/feishu"
 )
 
 const (
@@ -20,6 +22,7 @@ func (a *App) openSettings() {
 		a.SettingsSection = settingsSectionNotifications
 	}
 	a.NotificationTestNotice = ""
+	a.WebhookNotice = ""
 	a.loadCodexProviderDraft()
 	a.SettingsOpen = true
 }
@@ -90,6 +93,7 @@ func (a *App) settingsCategory(c *mui.Context, id, label string) {
 	if item.Clicked() && a.SettingsSection != id {
 		a.SettingsSection = id
 		a.NotificationTestNotice = ""
+		a.WebhookNotice = ""
 	}
 }
 
@@ -262,5 +266,91 @@ func (a *App) notificationSettings(c *mui.Context) {
 		if notice := strings.TrimSpace(a.NotificationTestNotice); notice != "" {
 			mutedText(c, notice, 10).Selectable()
 		}
+		a.webhookSettings(c)
 	})
+}
+
+// webhookSettings posts the notification events into a Feishu (Lark) group
+// through a custom bot. It is a second channel next to the desktop
+// notification: the message reaches another device, so it is sent even while
+// the window is in front, and a delivery failure is a notice here instead of
+// an error in the conversation.
+func (a *App) webhookSettings(c *mui.Context) {
+	t := c.Theme()
+	mui.Text(c, T("Feishu webhook")).FontSize(15).Bold()
+	mutedText(c, T("Post notifications to a Feishu group through a custom bot. The message reaches another device, so it is sent even while the window is in front."), 11)
+
+	mui.Row(c).Gap(16).AlignItems(mui.Center).Padding(10, 12).Radius(8).
+		Background(t.Surface).Children(func() {
+		mui.Column(c).Gap(3).Grow(1).Children(func() {
+			mui.Text(c, T("Post to Feishu")).FontSize(12)
+			mutedText(c, T("Add a custom bot to the group, then paste the webhook address its settings show."), 10)
+		})
+		sw := mui.Switch(c, &a.Webhook.Enabled).Label(T("Toggle Feishu webhook"))
+		if sw.Changed() {
+			a.WebhookNotice = ""
+			a.persistSettings()
+		}
+	})
+
+	settingsHeading(c, T("Webhook address"), T("The incoming webhook a Feishu custom bot shows: group settings → Group bots → Add bot, then copy the address. Only the https address of a Feishu custom bot is accepted."))
+	input := mui.TextInput(c, &a.Webhook.FeishuURL).
+		Label(T("Webhook address")).
+		Placeholder("https://open.feishu.cn/open-apis/bot/v2/hook/…")
+	if input.Changed() {
+		a.Webhook.FeishuURL = strings.TrimSpace(a.Webhook.FeishuURL)
+		a.WebhookNotice = ""
+		a.persistSettings()
+	}
+	if address := strings.TrimSpace(a.Webhook.FeishuURL); address != "" {
+		if err := feishu.ValidateWebhook(address); err != nil {
+			mui.Text(c, "⚠ "+T("That is not the webhook address of a Feishu custom bot.")).
+				FontSize(10).TextColor(t.Danger).Selectable()
+		}
+	}
+
+	settingsHeading(c, T("Signature secret"), T("Only needed when the bot turns on 签名校验. Every post is signed with the timestamp and the secret; the secret is stored in settings.json (mode 0600) like the address."))
+	secret := mui.TextInput(c, &a.Webhook.Secret).
+		Label(T("Signature secret")).
+		Placeholder(T("Optional, only with 签名校验")).
+		Password()
+	if secret.Changed() {
+		a.Webhook.Secret = strings.TrimSpace(a.Webhook.Secret)
+		a.WebhookNotice = ""
+		a.persistSettings()
+	}
+
+	mui.Row(c).Gap(14).AlignItems(mui.Center).Children(func() {
+		mui.Text(c, T("Events")).FontSize(11).Bold()
+		permission := !a.Webhook.SkipPermission
+		if mui.Checkbox(c, &permission, T("Permission requests")).Changed() {
+			a.Webhook.SkipPermission = !permission
+			a.WebhookNotice = ""
+			a.persistSettings()
+		}
+		finished := !a.Webhook.SkipFinished
+		if mui.Checkbox(c, &finished, T("Finished turns")).Changed() {
+			a.Webhook.SkipFinished = !finished
+			a.WebhookNotice = ""
+			a.persistSettings()
+		}
+	})
+
+	mui.Row(c).Gap(10).AlignItems(mui.Center).Children(func() {
+		test := quietButton(c, T("Send test message")).FontSize(11).Border(1, t.Border)
+		test.Disabled(!a.Webhook.Enabled)
+		if test.Clicked() {
+			a.sendTestWebhook()
+		}
+		if !a.Webhook.Enabled {
+			caption(c, T("Turn on the Feishu webhook to test."))
+		}
+	})
+	if notice := strings.TrimSpace(a.WebhookNotice); notice != "" {
+		if strings.HasPrefix(notice, "⚠") {
+			mui.Text(c, notice).FontSize(10).TextColor(t.Danger).Selectable()
+		} else {
+			mutedText(c, notice, 10).Selectable()
+		}
+	}
 }

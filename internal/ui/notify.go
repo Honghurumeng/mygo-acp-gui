@@ -1,26 +1,50 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/feishu"
 )
 
-// desktopNotification is one system notification. Keeping it apart from
+// desktopNotification is one notification event. Keeping it apart from
 // mygo.NotificationOptions lets tests capture what the app would show
-// without starting the desktop backend.
+// without starting the desktop backend; the Feishu webhook reuses it, so the
+// two channels always describe the same event.
 type desktopNotification struct {
 	ID       string
 	Title    string
 	Subtitle string
 	Body     string
 	Group    string
+	// Kind is what happened. The webhook uses it to color the card and to
+	// apply the permission/finished switches.
+	Kind notificationKind
+	// Detail is the one-line context under the webhook card: agent and
+	// workspace. announce fills it in from the chat.
+	Detail string
 }
+
+// notificationKind is the event behind one notification.
+type notificationKind int
+
+const (
+	// notificationTurn is a finished turn or a whole finished task.
+	notificationTurn notificationKind = iota
+	// notificationPermission is a request the agent is waiting on.
+	notificationPermission
+	// notificationFailure is a turn or task that failed.
+	notificationFailure
+	// notificationTest is the settings panel's test message.
+	notificationTest
+)
 
 // canNotify reports whether an event in chat deserves a system notification:
 // only when the user cannot already see it in the app, either because the
@@ -35,6 +59,39 @@ func (a *App) canNotify(chat *Chat) bool {
 	}
 	win := a.window()
 	return win == nil || !win.IsFocused()
+}
+
+// announce delivers n to every channel that wants it. The desktop
+// notification follows canNotify, so it stays quiet while the user is looking
+// at the conversation; the Feishu webhook posts regardless of focus, because
+// the message is meant for a phone or another machine.
+func (a *App) announce(chat *Chat, n desktopNotification) {
+	if n.Detail == "" {
+		n.Detail = notificationDetail(chat)
+	}
+	if a.canNotify(chat) {
+		a.notifyDesktop(n)
+	}
+	a.postWebhook(n)
+}
+
+// notificationDetail names the agent and workspace of a conversation for the
+// webhook card's footer. The path is cut to its last element: the message
+// reaches another device, which has no use for the full local path.
+func notificationDetail(chat *Chat) string {
+	if chat == nil {
+		return ""
+	}
+	var parts []string
+	if name := strings.TrimSpace(chat.Agent.Name); name != "" {
+		parts = append(parts, name)
+	}
+	if workspace := strings.TrimRight(strings.TrimSpace(chat.Workspace), "/"); workspace != "" {
+		if base := filepath.Base(workspace); base != "." && base != "/" {
+			parts = append(parts, base)
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 // notifyDesktop shows n on the desktop. A nil notify func uses MyGo, which
@@ -87,11 +144,153 @@ func (a *App) sendTestNotification() {
 	})
 }
 
-// notifyPermission asks for attention when a permission request arrives for
-// a chat the user is not looking at. Reusing the chat's ID replaces an older
-// permission notification from the same chat instead of stacking them.
+// webhookAddress is the address to post n to and whether the webhook wants it
+// at all: a webhook that is off, an event the user switched off, and an
+// address that does not validate all mean no.
+func (a *App) webhookAddress(n desktopNotification) (string, bool) {
+	if a == nil || !a.Webhook.Enabled {
+		return "", false
+	}
+	if n.Kind == notificationPermission && a.Webhook.SkipPermission {
+		return "", false
+	}
+	if n.Kind != notificationPermission && a.Webhook.SkipFinished {
+		return "", false
+	}
+	address := strings.TrimSpace(a.Webhook.FeishuURL)
+	if err := feishu.ValidateWebhook(address); err != nil {
+		return "", false
+	}
+	return address, true
+}
+
+// postWebhook posts n as one Feishu card. Delivery runs off the UI thread and
+// never blocks a turn; a failure lands in the settings panel's notice instead
+// of interrupting the conversation.
+func (a *App) postWebhook(n desktopNotification) {
+	address, ok := a.webhookAddress(n)
+	if !ok {
+		return
+	}
+	a.deliverWebhook(address, n, nil)
+}
+
+// deliverWebhook posts n to address. An injected transport (tests) runs
+// inline so a test sees the result without polling; the real one runs in a
+// goroutine bounded by PostTimeout and reports through done on the UI thread.
+// A nil done leaves the outcome to the panel's notice.
+func (a *App) deliverWebhook(address string, n desktopNotification, done func(error)) {
+	secret := strings.TrimSpace(a.Webhook.Secret)
+	message := webhookMessage(n)
+	send := func() error {
+		if a.webhookSend != nil {
+			return a.webhookSend(address, secret, message)
+		}
+		ctx, cancel := context.WithTimeout(a.lifeCtx, feishu.PostTimeout)
+		defer cancel()
+		return feishu.Send(ctx, nil, address, secret, message)
+	}
+	report := func(err error) {
+		a.Post(func() {
+			if done != nil {
+				done(err)
+				return
+			}
+			if err != nil {
+				a.WebhookNotice = webhookFailure(err)
+			}
+		})
+	}
+	if a.webhookSend != nil {
+		report(send())
+		return
+	}
+	go func() {
+		if a.closed.Load() {
+			return
+		}
+		report(send())
+	}()
+}
+
+// sendTestWebhook posts a test message, so the user can check the bot without
+// waiting for a real event. The outcome shows under the panel's button.
+func (a *App) sendTestWebhook() {
+	if !a.Webhook.Enabled {
+		a.WebhookNotice = T("Turn on the Feishu webhook first.")
+		return
+	}
+	address := strings.TrimSpace(a.Webhook.FeishuURL)
+	if err := feishu.ValidateWebhook(address); err != nil {
+		a.WebhookNotice = "⚠ " + T("Paste the https webhook address of a Feishu custom bot first.")
+		return
+	}
+	a.WebhookNotice = T("Sending test message…")
+	a.deliverWebhook(address, desktopNotification{
+		Title:    "ACP GUI",
+		Subtitle: T("Test notification"),
+		Body:     T("The Feishu webhook is working."),
+		Kind:     notificationTest,
+	}, func(err error) {
+		if err != nil {
+			a.WebhookNotice = webhookFailure(err)
+			return
+		}
+		a.WebhookNotice = T("Test message sent. Check the group the bot posts in.")
+	})
+}
+
+// webhookFailure is the notice under the panel's webhook controls.
+func webhookFailure(err error) string {
+	return "⚠ " + Tf("Feishu webhook failed: %s", singleLine(err.Error()))
+}
+
+// webhookMessage renders one notification as a Feishu card: the event in a
+// colored header, the conversation below it, the body, and a footer with the
+// agent, workspace and time.
+func webhookMessage(n desktopNotification) feishu.Message {
+	card := feishu.NoticeCard(
+		singleLine(n.Title),
+		singleLine(n.Subtitle),
+		singleLine(n.Body),
+		webhookFooter(n),
+		webhookTemplate(n.Kind),
+	)
+	return feishu.Message{Card: &card}
+}
+
+// webhookTemplate is the header color of one card: green for a turn that
+// finished, red for a failure, orange for a permission request and blue for
+// the panel's test message.
+func webhookTemplate(kind notificationKind) string {
+	switch kind {
+	case notificationPermission:
+		return "orange"
+	case notificationFailure:
+		return "red"
+	case notificationTest:
+		return "blue"
+	default:
+		return "green"
+	}
+}
+
+// webhookFooter is the grey line under the body: who and where the event
+// belongs to, and when it was sent.
+func webhookFooter(n desktopNotification) string {
+	parts := make([]string, 0, 2)
+	if detail := singleLine(n.Detail); detail != "" {
+		parts = append(parts, detail)
+	}
+	return strings.Join(append(parts, time.Now().Format("15:04")), " · ")
+}
+
+// notifyPermission asks for attention when a permission request arrives: the
+// desktop notification only while the user cannot see the chat, the Feishu
+// webhook whenever it is on. Reusing the chat's ID replaces an older desktop
+// notification from the same chat instead of stacking them.
 func (a *App) notifyPermission(p *permissionPrompt) {
-	if p == nil || !a.canNotify(p.Chat) {
+	if p == nil {
 		return
 	}
 	body := toolDescription(p.Request.ToolCall.RawInput)
@@ -102,12 +301,13 @@ func (a *App) notifyPermission(p *permissionPrompt) {
 		body = T("The agent wants to use a tool.")
 	}
 	key := notificationChatKey(p.Chat)
-	a.notifyDesktop(desktopNotification{
+	a.announce(p.Chat, desktopNotification{
 		ID:       "acp-gui:permission:" + key,
 		Title:    T("Permission needed"),
 		Subtitle: p.Chat.name(),
 		Body:     body,
 		Group:    "acp-gui:" + key,
+		Kind:     notificationPermission,
 	})
 }
 
@@ -119,14 +319,16 @@ func (a *App) notifyTurnFinished(chat *Chat, elapsed time.Duration, stopReason s
 		// one notification when the whole task completes.
 		return
 	}
-	if stopReason == "cancelled" || errors.Is(err, acp.ErrClosed) || !a.canNotify(chat) {
+	if stopReason == "cancelled" || errors.Is(err, acp.ErrClosed) {
 		return
 	}
 	title := T("Task complete")
+	kind := notificationTurn
 	body := notificationSummary(chat)
 	switch {
 	case err != nil:
 		title = T("Task failed")
+		kind = notificationFailure
 		body = singleLine(err.Error())
 	case body == "" && elapsed > 0:
 		body = Tf("Finished in %s", formatElapsed(elapsed))
@@ -135,12 +337,13 @@ func (a *App) notifyTurnFinished(chat *Chat, elapsed time.Duration, stopReason s
 	}
 	body = truncate(body, 240)
 	key := notificationChatKey(chat)
-	a.notifyDesktop(desktopNotification{
+	a.announce(chat, desktopNotification{
 		ID:       "acp-gui:turn:" + key,
 		Title:    title,
 		Subtitle: chat.name(),
 		Body:     body,
 		Group:    "acp-gui:" + key,
+		Kind:     kind,
 	})
 }
 

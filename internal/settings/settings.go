@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/reed/acp-gui/internal/codexprovider"
+	"github.com/reed/acp-gui/internal/feishu"
 )
 
 // CurrentVersion is the schema version this build writes.
@@ -96,6 +97,40 @@ func (o OneOff) Normalize() OneOff {
 	}
 }
 
+// Webhook posts notifications into a Feishu (Lark) group through a custom
+// bot, so a phone hears about a finished turn while the app is elsewhere. The
+// zero value is off, which keeps a file without the object quiet.
+//
+// The two Skip flags turn one event off; they read as "skip" so a file that
+// predates them keeps both events on. Neither flag implies the other: a
+// webhook can carry finished turns only, or permission requests only.
+type Webhook struct {
+	// Enabled posts the selected events. It does not depend on the desktop
+	// notification switch: the message reaches another device.
+	Enabled bool `json:"enabled,omitempty"`
+	// FeishuURL is the incoming webhook of a custom bot, the address its
+	// settings show: https://open.feishu.cn/open-apis/bot/v2/hook/…
+	FeishuURL string `json:"feishuURL,omitempty"`
+	// Secret is the bot's signature secret, from the 签名校验 security
+	// setting. Empty posts unsigned, which a bot without 签名校验 accepts.
+	Secret string `json:"secret,omitempty"`
+	// SkipPermission and SkipFinished turn off one event.
+	SkipPermission bool `json:"skipPermission,omitempty"`
+	SkipFinished   bool `json:"skipFinished,omitempty"`
+}
+
+// Normalize trims the address and secret. Validation stays with the caller so
+// a broken address keeps its place in the file and can be fixed in the panel.
+func (w Webhook) Normalize() Webhook {
+	return Webhook{
+		Enabled:        w.Enabled,
+		FeishuURL:      strings.TrimSpace(w.FeishuURL),
+		Secret:         strings.TrimSpace(w.Secret),
+		SkipPermission: w.SkipPermission,
+		SkipFinished:   w.SkipFinished,
+	}
+}
+
 // Selection is the last model-panel choice for one agent: the current value
 // of every select config option (model, thinking, ...) plus the session mode.
 // A new draft starts from these values, and Connect skips any the agent no
@@ -160,6 +195,9 @@ type File struct {
 	// OneOff is the model one-off tasks use, such as summarizing a thinking
 	// block. An empty object uses pi's default model.
 	OneOff OneOff `json:"oneOff,omitzero"`
+	// Webhook, when enabled, posts notification events to a Feishu custom bot.
+	// It is independent of the desktop switches above.
+	Webhook Webhook `json:"webhook,omitzero"`
 }
 
 // Store reads and writes one settings file. A nil Store or an empty path is
@@ -226,6 +264,7 @@ func (s *Store) Save(file File) error {
 	file.LastSelections = sanitizeSelections(file.LastSelections)
 	file.CodexProvider = file.CodexProvider.Normalize()
 	file.OneOff = file.OneOff.Normalize()
+	file.Webhook = file.Webhook.Normalize()
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("settings: encode: %w", err)
@@ -300,6 +339,7 @@ type rawFile struct {
 	// CodexProvider is a pointer so a missing object keeps the zero value.
 	CodexProvider *codexprovider.Config `json:"codexProvider"`
 	OneOff        *OneOff               `json:"oneOff"`
+	Webhook       *Webhook              `json:"webhook"`
 }
 
 func decode(data []byte) (File, error) {
@@ -355,6 +395,16 @@ func decode(data []byte) (File, error) {
 			provider.Enabled = false
 		}
 		file.CodexProvider = provider
+	}
+	if raw.Webhook != nil {
+		// A broken address is reported but kept as saved, so the panel shows
+		// what the user wrote; delivery skips a webhook that does not
+		// validate.
+		webhook := raw.Webhook.Normalize()
+		if err := feishu.ValidateWebhook(webhook.FeishuURL); webhook.Enabled && err != nil {
+			problems = append(problems, fmt.Errorf("settings: feishu webhook: %w", err))
+		}
+		file.Webhook = webhook
 	}
 	return file, errors.Join(problems...)
 }
