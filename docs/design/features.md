@@ -108,7 +108,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `showName`：用户重命名后的显示名，优先于 agent 返回的 `title`。
 - `userTurns`：用户每条消息的本地发送时间和该轮运行时间，形如 `[{number, sentAt, durationMs}]`；`number` 是会话中从 1 开始的用户轮次。pi 的 fork 在回放里自带每条消息的时间，Command Code 没有；没有 agent 时间时 Jump 弹窗用这里的 `sentAt`，会话流用 `durationMs` 在重放后重现 `Took …`。
 - `usage`：最近一次 `usage_update` 的上下文报告 `{used, size, cost:{amount, currency}}`。agent 在 `session/load` 时通常不重放 usage，重启或打开存档后先用这份本地快照显示 composer 的上下文环；新的 `usage_update` 到达后覆盖。读取时负值归零，`used`/`size` 都为 0 且没有费用的报告直接丢弃。
-- `tokens`：会话 token 总量 `{total, input, output, thought, cachedRead, cachedWrite}`。pi 在 `usage_update._meta.piAcp.sessionTokens` 里报告权威总量时整体覆盖（包含应用外继续的轮次）；agent 不报告时退回把每轮 `PromptResponse.usage` 相加。`session/load` 不重放这些报告，所以重启后先用它恢复 composer 的 `session … in · … out`。读取时负值归零，全零报告丢弃。
+- `tokens`：会话 token 总量 `{total, input, output, thought, cachedRead, cachedWrite}`。pi 在 `usage_update._meta.piAcp.sessionTokens` 里报告权威总量时整体覆盖（包含应用外继续的轮次）；agent 不报告时退回把每轮 `PromptResponse.usage` 相加。`session/load` 不重放这些报告，所以重启后先用它恢复 composer 的 `session …` 用量。读取时负值归零，全零报告丢弃。
 
 记录结构：`{agentId, sessionId, cwd, title, showName, createdAt, updatedAt, userTurns, usage, tokens, show}`；`userTurns` 条目为 `{number, sentAt, durationMs}`；`(agentId, sessionId)` 唯一，这样不同 agent 的相同 session ID 不会互相覆盖。
 
@@ -232,7 +232,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - Agents 条目额外显示 `pi-acp` 放在 `_meta.piAcp.subagent` 的预览：成功显示 `Result`，失败显示 `Error` 并用危险色；`durationMs` 追加到主行。ACP `PlanEntryStatus` 没有 `failed`，pi-acp 把失败压成 `completed` 并在 content 后加 `(failed)`/`(errored)`/`(aborted)`/`(stopped)`，UI 同时用 error 预览和该后缀识别失败。`internal/session.PlanEntry` 保留原始 `_meta`，解析出的 section/preview 只用于展示。
 - `session_info_update.title` → 标题显示在顶部会话栏和侧栏会话项。收到后立即写 `sessions.json`；pi-acp fork 在首次 prompt 用用户正文合成一条兜底标题，command-code 在首轮后生成标题，用户手动 rename 写入 `showName` 并始终优先。
 - `usage_update` → composer 中的环形进度 + 百分比（有用量但四舍五入为 0 时显示 `<1%`）；hover 显示 used/size、百分比和费用。pi-acp 在每个 `turn_end`、prompt 结束或压缩后发报告，每次报告同步写入 `sessions.json`；重启或 `session/load` 后先恢复上次的值。agent 不发时没有上下文数字；ACP 没有主动查询的方法。
-- 会话 token 用量优先使用 agent 自己在 `usage_update._meta.piAcp.sessionTokens` 里报告的权威 session 总量（pi-acp 从 pi `get_session_stats().tokens` 取得）：每个 `turn_end` / prompt 结束时**整体替换** `Chat.Tokens`，同时写入 `sessions.json` 的 `tokens`，composer 显示 `session 4.2k in · 200 out`。agent 不报告 session 总量时（Command Code/OpenCode/旧 bundle）退回累计：prompt 结果的 `usage` 解析为 `acp.PromptUsage`，每轮相加成 `acp.SessionUsage` 并落盘；两条路径不会重复相加。`in` 统一按完整 prompt 体积（`inputTokens + cachedReadTokens + cachedWriteTokens`）展示，与 pi `/session` 的 `Input` 同一口径；hover 显示 total 和缓存量。`session/load` 不重放 token 报告，重启后用 `tokens` 存档恢复。`_meta` 的其它内容保留在 `acp.PromptResult`，不展示明细。
+- 会话 token 用量优先使用 agent 自己在 `usage_update._meta.piAcp.sessionTokens` 里报告的权威 session 总量（pi-acp 从 pi `get_session_stats().tokens` 取得）：每个 `turn_end` / prompt 结束时**整体替换** `Chat.Tokens`，同时写入 `sessions.json` 的 `tokens`，composer 显示 `session 2.4k in · 1.8k cache read · 200 out`。agent 不报告 session 总量时（Command Code/OpenCode/旧 bundle）退回累计：prompt 结果的 `usage` 解析为 `acp.PromptUsage`，每轮相加成 `acp.SessionUsage` 并落盘；两条路径不会重复相加。`in` 是未缓存输入，`cache read` / `cache write` 单列；三者相加即 pi `/session` 的 `Input`（`input + cacheRead + cacheWrite`），hover 只显示会话 total。`session/load` 不重放 token 报告，重启后用 `tokens` 存档恢复。`_meta` 的其它内容保留在 `acp.PromptResult`，不展示明细。
 - 当前 command-code 和 vendored pi-acp fork（0.4.0 + usage 补丁）都会发 `usage_update` 并返回 prompt `usage`；上游 npm `@geohar/pi-acp@0.4.0` 没有这两处映射（见 [pi.md](pi.md#用量)）。
 
 ## 事件顺序与生命周期

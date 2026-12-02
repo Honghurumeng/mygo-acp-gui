@@ -28,7 +28,7 @@ func TestSessionUsageAccumulates(t *testing.T) {
 		usage.ThoughtTokens != 40 || usage.CachedReadTokens != 900 {
 		t.Errorf("session usage = %+v", usage)
 	}
-	if !tt.HasText("session 2.1k in · 100 out · 40 thought") {
+	if !tt.HasText("session 1.2k in · 900 cache read · 100 out · 40 thought") {
 		t.Errorf("session usage not rendered; texts: %q", tt.Texts())
 	}
 
@@ -46,7 +46,7 @@ func TestSessionUsageAccumulates(t *testing.T) {
 		usage.CachedReadTokens != 1800 {
 		t.Errorf("accumulated usage = %+v", usage)
 	}
-	if !tt.HasText("session 4.2k in · 200 out · 80 thought") {
+	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out · 80 thought") {
 		t.Errorf("accumulated usage not rendered; texts: %q", tt.Texts())
 	}
 
@@ -62,7 +62,7 @@ func TestSessionUsageAccumulates(t *testing.T) {
 	if usage := current(app).Tokens; usage == nil || usage.TotalTokens != 4400 {
 		t.Errorf("total changed by a turn without usage: %+v", usage)
 	}
-	if !tt.HasText("session 4.2k in · 200 out · 80 thought") {
+	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out · 80 thought") {
 		t.Errorf("caption lost after a turn without usage; texts: %q", tt.Texts())
 	}
 
@@ -114,7 +114,7 @@ func TestSavedSessionRestoresSessionTokens(t *testing.T) {
 	if usage := chat.Tokens; usage == nil || usage.TotalTokens != 4400 || usage.PromptTokens() != 4200 {
 		t.Fatalf("restored tokens = %+v, want 4400 total / 4200 prompt", usage)
 	}
-	if !tt.HasText("session 4.2k in · 200 out · 80 thought") {
+	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out · 80 thought") {
 		t.Errorf("restored caption not rendered; texts: %q", tt.Texts())
 	}
 }
@@ -219,7 +219,7 @@ func TestAuthoritativeSessionTokensReplaceLocalSum(t *testing.T) {
 		usage.TotalTokens != 4400 || usage.ThoughtTokens != 0 {
 		t.Fatalf("authoritative usage = %+v", usage)
 	}
-	if !tt.HasText("session 4.2k in · 200 out") {
+	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out") {
 		t.Errorf("authoritative caption not rendered; texts: %q", tt.Texts())
 	}
 	index := app.archiveIndex("fake", chat.Info.SessionID)
@@ -241,7 +241,7 @@ func TestAuthoritativeSessionTokensReplaceLocalSum(t *testing.T) {
 	if usage.InputTokens != 5000 || usage.OutputTokens != 400 || usage.CachedReadTokens != 2400 {
 		t.Fatalf("replaced usage = %+v", usage)
 	}
-	if !tt.HasText("session 7.4k in · 400 out") {
+	if !tt.HasText("session 5k in · 2.4k cache read · 400 out") {
 		t.Errorf("replaced caption not rendered; texts: %q", tt.Texts())
 	}
 	if archived := app.Archived[app.archiveIndex("fake", chat.Info.SessionID)].Tokens; archived == nil || archived.Total != 8000 {
