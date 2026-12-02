@@ -116,11 +116,42 @@ func TestFinishedTurnPostsToFeishuWebhook(t *testing.T) {
 	if card.Header.Subtitle.Content != current(app).name() {
 		t.Errorf("subtitle = %q, want %q", card.Header.Subtitle.Content, current(app).name())
 	}
-	if body := cardBody(card); !strings.Contains(body, "收到：hello") {
-		t.Errorf("body = %q, missing the answer", body)
+	if body := cardBody(card); body != "hello" {
+		t.Errorf("body = %q, want the user's message", body)
 	}
 	if footer := cardFooter(card); !strings.Contains(footer, "fake-agent") {
 		t.Errorf("footer = %q, missing the agent", footer)
+	}
+}
+
+// The card quotes the prompt on one line, while the desktop banner still
+// previews the answer: on a phone the useful line is what was asked, on the
+// desktop the answer is the part the user has not seen yet.
+func TestWebhookCardQuotesThePrompt(t *testing.T) {
+	app, tt := newFakeApp(t)
+	rec := recordWebhooks(app)
+	notes := recordNotifications(app)
+	enableWebhook(app)
+	connect(t, app, tt)
+
+	current(app).Input = "fix\nthe failing test"
+	tt.Frame()
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool {
+		return !current(app).Streaming && lastAssistantHas(app, "收到：fix")
+	})
+
+	_, card := rec.last(t)
+	if body := cardBody(card); body != "fix the failing test" {
+		t.Errorf("body = %q, want the prompt on one line", body)
+	}
+	if len(*notes) != 1 {
+		t.Fatalf("desktop notifications = %+v, want one finished turn", *notes)
+	}
+	if body := (*notes)[0].Body; !strings.Contains(body, "收到：fix") {
+		t.Errorf("desktop body = %q, want the answer preview", body)
 	}
 }
 

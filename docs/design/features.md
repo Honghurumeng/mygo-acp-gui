@@ -66,7 +66,7 @@ pi-acp 的启动信息（pi 版本、Extensions、Skills 等）、重试、自�
 - 测试通过 `App.notify` 注入记录器，不启动桌面后端。
 - 设置面板的开关持久化为 `notifications`，默认开启；关闭后 `canNotify` 直接返回 false，权限和完成通知都不再发送。
 
-飞书 Webhook（`internal/feishu`，设置面板 `Notifications` 分类里的 `Feishu webhook`）是同一批事件的第二个通道：用户填飞书自定义机器人的 Webhook 地址（开启 `签名校验` 时再填密钥），勾选 `Permission requests` / `Finished turns`，事件到达时 POST 一张飞书卡片到群里，手机也能收到。卡片是 1.0 结构：标题按事件配色（完成绿、失败红、权限橙、测试蓝），副标题是会话名，正文是回答/工具描述，note 页脚是 `agent · workspace · HH:MM`。Webhook 不受窗口焦点限制（窗口在前台也发），也不受 `notifications` 开关影响；发送在后台 goroutine，失败只写设置面板的 notice，不打断对话。持久化为 `webhook:{enabled,feishuURL,secret,skipPermission,skipFinished}`，默认关闭。详见 [webhook.md](webhook.md)。
+飞书 Webhook（`internal/feishu`，设置面板 `Notifications` 分类里的 `Feishu webhook`）是同一批事件的第二个通道：用户填飞书自定义机器人的 Webhook 地址（开启 `签名校验` 时再填密钥），勾选 `Permission requests` / `Finished turns`，事件到达时 POST 一张飞书卡片到群里，手机也能收到。卡片是 1.0 结构：标题按事件配色（完成绿、失败红、权限橙、测试蓝），副标题是会话名，正文是这一轮的用户消息（失败时是错误原因）/工具描述，note 页脚是 `agent · workspace · HH:MM`。Webhook 不受窗口焦点限制（窗口在前台也发），也不受 `notifications` 开关影响；发送在后台 goroutine，失败只写设置面板的 notice，不打断对话。持久化为 `webhook:{enabled,feishuURL,secret,skipPermission,skipFinished}`，默认关闭。详见 [webhook.md](webhook.md)。
 
 Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待用户的会话数：权限待回答（`Attention`），或回合已结束且未读（`Unread && !Streaming`），每个会话最多算一个。流式中的后台会话先不计数，回合结束后才加入；选中会话、回答权限、关闭会话或删除标签都会减少，归零即清除。
 

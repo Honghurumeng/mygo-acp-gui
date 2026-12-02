@@ -15,16 +15,16 @@
 复用桌面通知的同一份 `desktopNotification`（`internal/ui/notify.go`），所以两个通道永远描述同一件事：
 
 - 权限：标题 `Permission needed`、副标题会话名、正文是工具描述（`rawInput.description`，退回 `title`）。
-- 回合完成：标题 `Task complete` / `Task failed`、副标题会话名、正文是最后一条 assistant 回答压成一行并截断 240 字符。
+- 回合完成：标题 `Task complete` / `Task failed`、副标题会话名、正文是**这一轮的用户消息**（压成一行、截断 240 字符；纯图片的消息显示 `N images`）。这一点和桌面通知不同：桌面通知的正文仍是最后一条 assistant 回答，飞书卡片发的是提问，因为手机上看的是「刚才让它做了什么」，而不是被截断的回答。失败时正文仍是错误原因。
 - 任务：整个任务结束（pass / failure）时发一次，副标题是任务标题；executor 的中间回合不发。
 - 用户自己 Stop 的 `cancelled` 回合、`acp.ErrClosed` 不发。
 
-区别只在门槛：桌面通知受 `canNotify` 限制（窗口聚焦且正在看这个会话时不发），Webhook 只受自己的开关和事件选择限制。`NotificationsEnabled`（系统通知开关）和 `DockBadge` 都不影响 Webhook。
+区别在门槛和正文：桌面通知受 `canNotify` 限制（窗口聚焦且正在看这个会话时不发），Webhook 只受自己的开关和事件选择限制；卡片正文优先用 `desktopNotification.Prompt`（本轮用户消息），没有时退回 `Body`（权限的工具描述、任务总结、错误原因、测试文案）。`NotificationsEnabled`（系统通知开关）和 `DockBadge` 都不影响 Webhook。
 
 ## 发送
 
 - 消息是**飞书卡片**（`msg_type: "interactive"`），用 1.0 的卡片 JSON 结构：1.0 所有客户端都能渲染，2.0 需要飞书 7.20+，低版本只显示标题。
-- 卡片结构：彩色标题（事件）+ 副标题（会话名）+ 正文（回答/工具描述，`plain_text`）+ 灰色 note（`agent · workspace · HH:MM`）。颜色按事件：完成 `green`、失败 `red`、权限 `orange`、测试 `blue`。正文用 `plain_text` 而不是 `lark_md`：正文是 agent 回答截断后的一行，按 Markdown 渲染可能把截断的标记显示成乱码。
+- 卡片结构：彩色标题（事件）+ 副标题（会话名）+ 正文（本轮提问/工具描述，`plain_text`）+ 灰色 note（`agent · workspace · HH:MM`）。颜色按事件：完成 `green`、失败 `red`、权限 `orange`、测试 `blue`。正文用 `plain_text` 而不是 `lark_md`：正文是压成一行的提问或工具描述，按 Markdown 渲染可能把截断的标记显示成乱码。
 - `internal/feishu.Send(ctx, client, address, secret, Message{Card: &card})`；`NoticeCard(...)` 负责拼卡片。Feishu 的响应 envelope 里 `code` / `StatusCode` 必须都是 0，否则把 `msg` 和 code 变成 error。5 秒超时，响应最多读 8 KiB。
 - 签名（`签名校验`）：`sign = base64(HMAC-SHA256(key = timestamp + "\n" + secret, message = ""))`，`timestamp` 是秒级、一小时内有效，作为字符串和 `sign` 一起放进请求体。没有密钥时不带这两个字段。
 - 限制：请求体 ≤ 20 KB（超出在本地就报错，不等飞书 9499）；单机器人 100 次/分钟、5 次/秒，超了飞书返回 11232。我们的通知是每回合最多一条，暂不做本地限流/重试。

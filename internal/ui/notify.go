@@ -23,7 +23,12 @@ type desktopNotification struct {
 	Title    string
 	Subtitle string
 	Body     string
-	Group    string
+	// Prompt is the user message that started this turn. The webhook card
+	// shows the request instead of the answer preview: on a phone, the one
+	// line worth reading is what was asked. An empty Prompt keeps Body, which
+	// is also what the desktop banner previews.
+	Prompt string
+	Group  string
 	// Kind is what happened. The webhook uses it to color the card and to
 	// apply the permission/finished switches.
 	Kind notificationKind
@@ -249,10 +254,14 @@ func webhookFailure(err error) string {
 // colored header, the conversation below it, the body, and a footer with the
 // agent, workspace and time.
 func webhookMessage(n desktopNotification) feishu.Message {
+	body := n.Body
+	if prompt := singleLine(n.Prompt); prompt != "" {
+		body = prompt
+	}
 	card := feishu.NoticeCard(
 		singleLine(n.Title),
 		singleLine(n.Subtitle),
-		singleLine(n.Body),
+		singleLine(body),
 		webhookFooter(n),
 		webhookTemplate(n.Kind),
 	)
@@ -336,12 +345,19 @@ func (a *App) notifyTurnFinished(chat *Chat, elapsed time.Duration, stopReason s
 		body = T("The agent finished the turn.")
 	}
 	body = truncate(body, 240)
+	// The webhook card quotes the request rather than the answer. A failed
+	// turn keeps the error as its body: that is the reason for the red card.
+	prompt := ""
+	if err == nil {
+		prompt = truncate(notificationPrompt(chat), 240)
+	}
 	key := notificationChatKey(chat)
 	a.announce(chat, desktopNotification{
 		ID:       "acp-gui:turn:" + key,
 		Title:    title,
 		Subtitle: chat.name(),
 		Body:     body,
+		Prompt:   prompt,
 		Group:    "acp-gui:" + key,
 		Kind:     kind,
 	})
@@ -363,6 +379,20 @@ func notificationSummary(chat *Chat) string {
 		}
 	}
 	return ""
+}
+
+// notificationPrompt is the user message that started this turn, flattened to
+// one line: the webhook card says what was asked instead of repeating the tail
+// of the answer. A prompt that carried images says how many.
+func notificationPrompt(chat *Chat) string {
+	if chat == nil {
+		return ""
+	}
+	history := chat.userHistory()
+	if len(history) == 0 {
+		return ""
+	}
+	return jumpEntryText(history[len(history)-1].msg)
 }
 
 // notificationChatKey identifies a conversation for grouping and replacing
