@@ -3,6 +3,8 @@ package ui
 import (
 	"encoding/base64"
 	"errors"
+	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,4 +178,62 @@ func TestChooseImagesReportsPickerError(t *testing.T) {
 	chat := app.activeChat()
 	app.chooseImages()
 	waitFor(t, app, tt, func() bool { return chatHasError(chat, "dialog unavailable") })
+}
+
+// A transcript picture takes the picture's shape: a fixed 4:3 box used to
+// leave blank bands around a wide screenshot or a portrait photo.
+func TestMessageImageKeepsAspectRatio(t *testing.T) {
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{},
+	})
+	tt := mui.NewTester(app.View, 1200, 760)
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	bitmap := mui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1200, 400)))
+	chat := app.activeChat()
+	chat.Messages = append(chat.Messages, &Message{
+		ID: app.nextID(), Role: RoleUser, Text: "wide", Done: true,
+		Attachments: []Attachment{{Name: "wide.png", Bitmap: bitmap}},
+	})
+	tt.Frame()
+	rect, ok := tt.Find("View message image")
+	if !ok {
+		t.Fatal("the message image is missing")
+	}
+	if rect.W != messageImageMaxWidth {
+		t.Errorf("image width = %v, want %v", rect.W, messageImageMaxWidth)
+	}
+	if want := messageImageMaxWidth * 400 / 1200; math.Abs(float64(rect.H-want)) > 0.5 {
+		t.Errorf("image height = %v, want %v (message column is no taller than the picture)", rect.H, want)
+	}
+	if rect.H >= 120 {
+		t.Errorf("image height = %v, still a fixed box", rect.H)
+	}
+}
+
+func TestThumbnailSize(t *testing.T) {
+	cases := []struct {
+		name         string
+		w, h         int
+		wantW, wantH float32
+	}{
+		{"wide", 1200, 400, 240, 80},
+		{"tall", 400, 1200, 60, 180},
+		{"small", 100, 50, 100, 50},
+		{"tiny square", 10, 10, 40, 40},
+		{"tiny strip", 1, 39, 1, 39},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bitmap := mui.NewBitmap(image.NewRGBA(image.Rect(0, 0, tc.w, tc.h)))
+			w, h := thumbnailSize(bitmap, 240, 180, 40)
+			if math.Abs(float64(w-tc.wantW)) > 0.01 || math.Abs(float64(h-tc.wantH)) > 0.01 {
+				t.Fatalf("thumbnailSize(%dx%d) = %vx%v, want %vx%v", tc.w, tc.h, w, h, tc.wantW, tc.wantH)
+			}
+		})
+	}
 }

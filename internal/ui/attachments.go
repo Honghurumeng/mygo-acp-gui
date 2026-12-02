@@ -278,9 +278,13 @@ func (a *App) messageAttachments(c *mui.Context, attachments []Attachment) {
 	}
 	mui.Row(c).Gap(6).Wrap().Children(func() {
 		for _, attachment := range attachments {
-			if attachment.Bitmap != nil {
-				a.clickableImage(c, attachment, 160, 120, mui.Contain, 6, T("View message image"))
+			if attachment.Bitmap == nil {
+				continue
 			}
+			// The element takes the picture's shape: a fixed box would leave
+			// blank bands around a wide screenshot or a portrait photo.
+			w, h := thumbnailSize(attachment.Bitmap, messageImageMaxWidth, messageImageMaxHeight, messageImageMinSide)
+			a.clickableImage(c, attachment, w, h, mui.Contain, 6, T("View message image"))
 		}
 	})
 }

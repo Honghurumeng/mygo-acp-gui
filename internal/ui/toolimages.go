@@ -26,6 +26,12 @@ const (
 	toolImageMaxWidth  float32 = 260
 	toolImageMaxHeight float32 = 200
 	toolImageMinSide   float32 = 48
+
+	// messageImage* size a picture in the transcript: big enough to read a
+	// screenshot, small enough that four of them still wrap in a user row.
+	messageImageMaxWidth  float32 = 240
+	messageImageMaxHeight float32 = 180
+	messageImageMinSide   float32 = 40
 )
 
 var (
@@ -212,26 +218,33 @@ func imageIsSVG(name, mimeType string) bool {
 		strings.EqualFold(strings.TrimSpace(mimeType), "image/svg+xml")
 }
 
-// toolImageThumbSize fits a picture into the card's thumbnail box. A tiny
-// picture still gets a clickable box; it is drawn contained in it.
+// toolImageThumbSize fits a picture into the card's thumbnail box.
 func toolImageThumbSize(src mui.ImageSource) (float32, float32) {
+	return thumbnailSize(src, toolImageMaxWidth, toolImageMaxHeight, toolImageMinSide)
+}
+
+// thumbnailSize fits a picture into a maxW×maxH box while keeping its aspect
+// ratio, so the element takes the picture's shape instead of reserving blank
+// bands around it. A picture smaller than the box keeps its own size, and one
+// smaller than minSide both ways is grown to minSide so it stays a usable
+// click target. A source without a size gets a 4:3 box.
+func thumbnailSize(src mui.ImageSource, maxW, maxH, minSide float32) (float32, float32) {
 	width, height := mui.ImageSize(src)
 	if width <= 0 || height <= 0 {
-		return 160, 120
+		return maxW, min(maxH, maxW*3/4)
 	}
-	scale := min(toolImageMaxWidth/width, toolImageMaxHeight/height)
+	scale := min(maxW/width, maxH/height)
 	if scale > 1 {
 		scale = 1
 	}
-	width *= scale
-	height *= scale
-	if width < toolImageMinSide {
-		width = toolImageMinSide
+	// Only a picture that is tiny both ways is enlarged: stretching a thin
+	// banner to the minimum height would bring back the blank bands.
+	if width*scale < minSide && height*scale < minSide {
+		if grow := minSide / min(width, height); width*grow <= maxW && height*grow <= maxH {
+			scale = grow
+		}
 	}
-	if height < toolImageMinSide {
-		height = toolImageMinSide
-	}
-	return width, height
+	return width * scale, height * scale
 }
 
 func toolImageErrorText(err error) string {
