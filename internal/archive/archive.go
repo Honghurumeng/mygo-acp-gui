@@ -38,6 +38,10 @@ type Session struct {
 	// session. Agents do not necessarily replay usage_update on session/load,
 	// so the ring would otherwise be empty after a restart.
 	Usage *Usage `json:"usage,omitempty"`
+	// Tokens is the session token volume. It holds the agent's own session
+	// totals when it reports them (pi's usage_update._meta) and otherwise the
+	// sum of the prompt usage the app has seen.
+	Tokens *Tokens `json:"tokens,omitempty"`
 	// Show is false after the user deletes the session. The record is kept
 	// so a later agent session/list cannot make it reappear.
 	Show bool `json:"show"`
@@ -68,6 +72,18 @@ type Usage struct {
 type Cost struct {
 	Amount   float64 `json:"amount"`
 	Currency string  `json:"currency"`
+}
+
+// Tokens is the accumulated prompt volume of one session. Input excludes the
+// cache counters, matching ACP's per-turn Usage fields; Total is their sum
+// plus thought tokens where the agent counted them.
+type Tokens struct {
+	Total       int `json:"total,omitempty"`
+	Input       int `json:"input,omitempty"`
+	Output      int `json:"output,omitempty"`
+	Thought     int `json:"thought,omitempty"`
+	CachedRead  int `json:"cachedRead,omitempty"`
+	CachedWrite int `json:"cachedWrite,omitempty"`
 }
 
 // File is the on-disk archive document.
@@ -187,6 +203,7 @@ type rawSession struct {
 	UpdatedAt string     `json:"updatedAt"`
 	UserTurns []UserTurn `json:"userTurns"`
 	Usage     *Usage     `json:"usage"`
+	Tokens    *Tokens    `json:"tokens"`
 	// Missing show on an older record means visible.
 	Show *bool `json:"show"`
 }
@@ -231,6 +248,7 @@ func decode(data []byte) (File, error) {
 			UpdatedAt: strings.TrimSpace(item.UpdatedAt),
 			UserTurns: cleanUserTurns(item.UserTurns),
 			Usage:     cleanUsage(item.Usage),
+			Tokens:    cleanTokens(item.Tokens),
 			Show:      show,
 		}
 		file.Sessions = append(file.Sessions, record)
@@ -287,6 +305,27 @@ func cleanUsage(usage *Usage) *Usage {
 		out.Cost = &Cost{Amount: cost.Amount, Currency: currency}
 	}
 	if out.Used == 0 && out.Size == 0 && out.Cost == nil {
+		return nil
+	}
+	return out
+}
+
+// cleanTokens clamps negative counters and drops a report whose counters are
+// all zero. An all-zero sum is omitted rather than stored as a real answer.
+func cleanTokens(tokens *Tokens) *Tokens {
+	if tokens == nil {
+		return nil
+	}
+	out := &Tokens{
+		Total:       max(tokens.Total, 0),
+		Input:       max(tokens.Input, 0),
+		Output:      max(tokens.Output, 0),
+		Thought:     max(tokens.Thought, 0),
+		CachedRead:  max(tokens.CachedRead, 0),
+		CachedWrite: max(tokens.CachedWrite, 0),
+	}
+	if out.Total == 0 && out.Input == 0 && out.Output == 0 && out.Thought == 0 &&
+		out.CachedRead == 0 && out.CachedWrite == 0 {
 		return nil
 	}
 	return out

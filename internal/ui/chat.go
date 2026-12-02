@@ -76,7 +76,11 @@ type Chat struct {
 	PlanOpen   bool
 	AgentsOpen bool
 	Usage      *acp.Usage
-	TurnUsage  *acp.PromptUsage
+	// Tokens is the session's token volume. Agents that report their own
+	// session totals in usage_update replace it; otherwise every finished
+	// prompt adds its usage block. The archive persists it so the composer
+	// caption survives a restart or session/load.
+	Tokens     *acp.SessionUsage
 	Title      string
 	ConfigBusy string
 
@@ -413,7 +417,7 @@ type conversationState struct {
 	planOpen    bool
 	agentsOpen  bool
 	usage       *acp.Usage
-	turnUsage   *acp.PromptUsage
+	tokens      *acp.SessionUsage
 	attachments []Attachment
 	files       []FileRef
 	lastStop    string
@@ -431,7 +435,7 @@ func (c *Chat) snapshot() conversationState {
 		planOpen:    c.PlanOpen,
 		agentsOpen:  c.AgentsOpen,
 		usage:       c.Usage,
-		turnUsage:   c.TurnUsage,
+		tokens:      c.Tokens,
 		attachments: c.Attachments,
 		files:       c.FileRefs,
 		lastStop:    c.LastStop,
@@ -449,7 +453,7 @@ func (c *Chat) restore(state conversationState) {
 	c.PlanOpen = state.planOpen
 	c.AgentsOpen = state.agentsOpen
 	c.Usage = state.usage
-	c.TurnUsage = state.turnUsage
+	c.Tokens = state.tokens
 	c.Attachments = state.attachments
 	c.FileRefs = state.files
 	c.LastStop = state.lastStop

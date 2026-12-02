@@ -6,7 +6,7 @@ pi-acp 已按「单文件 bundle」方式 vendor 到仓库，构建一次后固�
 
 ```
 resources/agents/pi-acp/
-  pi-acp.bundle.mjs      唯一运行时入口（~469 KiB）
+  pi-acp.bundle.mjs      唯一运行时入口（~470 KiB）
   package.json           生成的元数据，仅供 agentInfo 读取（不要删）
   VERSION                0.4.0
   LICENSE                pi-acp 的 MIT 协议
@@ -27,7 +27,7 @@ resources/agents/pi-acp/
 | esbuild（仅构建期） | `0.28.2` | — |
 
 `pi-acp.bundle.mjs` 的 sha256：
-`897e496c9596bceba40f2083c7444c3db26c71fdfdf4b77c89b085941b8efb23`
+`eb2e36a50a26e930ce1bd8ba64f67d9b9841adf792138bf8843302f9adc072ef`
 
 当前 bundle 来自本地 fork（`pi-acp-main`，上游 0.4.0 + usage/推理强度/thinking/图片/失败轮次与消息时间回放/会话标题/工具标题/私有会话控制补丁），不是 npm 上的原版 0.4.0；差异和重打步骤见 [pi-fork.md](pi-fork.md)。
 
@@ -45,7 +45,7 @@ cmd := exec.Command(nodePath, bundle)
 
 - 只拷 `dist/index.js` 不够：它仍 `import "@agentclientprotocol/sdk"`，而 SDK 依赖 `zod`；完整依赖树约 7.1 MB。
 - 不走 npx：npx 需要联网、版本漂移、启动慢，且从 Finder 启动时 PATH 不可靠。
-- 单文件 bundle：离线可用、启动确定、体积小（469 KiB）；代价只是升级时要跑一次脚本，已自动化。
+- 单文件 bundle：离线可用、启动确定、体积小（470 KiB）；代价只是升级时要跑一次脚本，已自动化。
 
 ## 构建 / 升级
 
@@ -140,10 +140,10 @@ GUI 以 `thought_level` config option 为唯一 thinking 来源：`session/set_c
 
 vendored pi-acp fork 在 prompt 运行期间持续刷新上下文用量：
 
-- 每个 pi `turn_end`（一个 assistant 响应 + 工具结果）调 `get_session_stats`，把 `contextUsage.tokens/contextWindow` 发成权威 ACP `usage_update`（有 `cost` 时按 USD 附带累计费用）。工具循环因此每步更新 composer 右侧的上下文环，而不是等整个 prompt 结束。
-- `message_update` 只用于本轮的 prompt `usage`，不额外发上下文近似值。
+- 每个 pi `turn_end`（一个 assistant 响应 + 工具结果）调 `get_session_stats`，把 `contextUsage.tokens/contextWindow` 发成权威 ACP `usage_update`（有 `cost` 时按 USD 附带累计费用；`stats.tokens` 放进 `_meta.piAcp.sessionTokens`）。工具循环因此每步更新 composer 右侧的上下文环，而不是等整个 prompt 结束。GUI 收到 `sessionTokens` 时直接覆盖会话累计并落盘，不再本地相加。
+- `message_update.usage` 只作为最后一个 assistant response 的兜底；prompt 合计主要来自每个 `turn_end.message.usage`，两者都不额外发上下文近似值。
 - prompt 结束和 `auto_compaction_end` / 手动 `/compact` 后仍会立即发一次权威报告。相同 used/size/cost 去重，查询串行化；`contextUsage.tokens` 为 `null`、字段缺失或查询失败时跳过，不影响对话。
-- 从 pi `message_update.usage` 读取本轮 input/output/cache/reasoning/totalTokens，映射为 `PromptResponse.usage`（ACP v1 draft 字段，见 [acp-conformance.md](acp-conformance.md)），UI 显示 `turn 1.2k in · 100 out · 40 thought`。
+- 从 pi `message_update.usage` 和每个 `turn_end.message.usage` 读取 assistant response 的 input/output/cache/reasoning/totalTokens，按整个 ACP prompt 相加后映射为 `PromptResponse.usage`（ACP v1 draft 字段，见 [acp-conformance.md](acp-conformance.md)）：工具循环的每个 assistant response 都计入，不再只剩最后一个。这是客户端不支持 `sessionTokens` 时的累计兜底；本 GUI 优先用 `usage_update._meta.piAcp.sessionTokens` 的权威 session 总量，显示 `session … in · … out` 并写入 `sessions.json`。`in` 统一为 `inputTokens + cachedReadTokens + cachedWriteTokens`，与 pi `/session` 的 `Input` 同一口径。权威总量包含应用外继续的轮次；只有兜底累计路径不包含（见 [pi-fork.md](pi-fork.md)）。
 
 上游 npm `@geohar/pi-acp@0.4.0` 没有这些映射，因此必须使用本仓库 fork 打出的 bundle；客户端不需要改。
 

@@ -107,6 +107,33 @@ type Usage struct {
 	Used int   `json:"used"`
 	Size int   `json:"size"`
 	Cost *Cost `json:"cost,omitempty"`
+	// Meta keeps private extension payloads. pi-acp puts the agent's own
+	// session-wide token totals here; agents that do not report them leave it
+	// empty and the client accumulates prompt usage instead.
+	Meta json.RawMessage `json:"_meta,omitempty"`
+}
+
+// SessionTokens decodes the private piAcp session totals from usage_update.
+// ok is false when the agent did not report them, so the caller falls back to
+// summing prompt usage.
+func (u Usage) SessionTokens() (*SessionUsage, bool) {
+	if len(u.Meta) == 0 {
+		return nil, false
+	}
+	var meta struct {
+		PiAcp struct {
+			SessionTokens *SessionUsage `json:"sessionTokens"`
+		} `json:"piAcp"`
+	}
+	if err := json.Unmarshal(u.Meta, &meta); err != nil || meta.PiAcp.SessionTokens == nil {
+		return nil, false
+	}
+	tokens := *meta.PiAcp.SessionTokens
+	if tokens.TotalTokens == 0 && tokens.InputTokens == 0 && tokens.OutputTokens == 0 &&
+		tokens.CachedReadTokens == 0 && tokens.CachedWriteTokens == 0 {
+		return nil, false
+	}
+	return &tokens, true
 }
 
 // SessionState is the state returned by session/new and session/load.

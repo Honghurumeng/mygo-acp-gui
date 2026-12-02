@@ -389,8 +389,10 @@ func (a *App) mergeArchivedSessions(agentID string, sessions []acp.SessionSummar
 
 // setArchivedUsage mirrors the latest usage_update into the archive. Agents do
 // not replay usage on session/load, so this local copy is what keeps the
-// context ring meaningful after a restart. It only updates an existing record;
-// usage never creates a sidebar row on its own.
+// context ring meaningful after a restart. When the update also carried the
+// agent's session token totals, those replace the archived tokens in the same
+// write. It only updates an existing record; usage never creates a sidebar row
+// on its own.
 func (a *App) setArchivedUsage(chat *Chat) {
 	if chat == nil || chat.Usage == nil {
 		return
@@ -399,7 +401,11 @@ func (a *App) setArchivedUsage(chat *Chat) {
 	if index < 0 {
 		return
 	}
-	a.Archived[index].Usage = usageToArchive(chat.Usage)
+	record := &a.Archived[index]
+	record.Usage = usageToArchive(chat.Usage)
+	if chat.Tokens != nil {
+		record.Tokens = tokensToArchive(chat.Tokens)
+	}
 	a.saveArchive()
 }
 
@@ -433,6 +439,79 @@ func usageFromArchive(usage *archive.Usage) *acp.Usage {
 		out.Cost = &acp.Cost{Amount: usage.Cost.Amount, Currency: usage.Cost.Currency}
 	}
 	return out
+}
+
+// addArchivedTokens folds one finished turn into the session's archived
+// total. ACP reports tokens per prompt only, so this local sum is what keeps
+// the composer caption meaningful after a restart or session/load. The
+// prompt path has already touched the record; a missing row is ignored.
+func (a *App) addArchivedTokens(chat *Chat, turn acp.PromptUsage) {
+	if chat == nil {
+		return
+	}
+	index := a.archiveIndex(strings.TrimSpace(chat.Agent.ID), strings.TrimSpace(chat.Info.SessionID))
+	if index < 0 {
+		return
+	}
+	record := &a.Archived[index]
+	if record.Tokens == nil {
+		record.Tokens = &archive.Tokens{}
+	}
+	addTurnTokens(record.Tokens, turn)
+	a.saveArchive()
+}
+
+func addTurnTokens(tokens *archive.Tokens, turn acp.PromptUsage) {
+	if tokens == nil {
+		return
+	}
+	tokens.Total += turn.TotalTokens
+	tokens.Input += turn.InputTokens
+	tokens.Output += turn.OutputTokens
+	tokens.Thought += turn.ThoughtTokens
+	tokens.CachedRead += turn.CachedReadTokens
+	tokens.CachedWrite += turn.CachedWriteTokens
+	if turn.TotalTokens == 0 {
+		tokens.Total += turn.InputTokens + turn.OutputTokens + turn.CachedReadTokens + turn.CachedWriteTokens
+	}
+}
+
+// archivedTokens is the token volume stored for a session, or nil when the
+// app never saw a finished turn with usage.
+func (a *App) archivedTokens(agentID, sessionID string) *acp.SessionUsage {
+	index := a.archiveIndex(strings.TrimSpace(agentID), strings.TrimSpace(sessionID))
+	if index < 0 {
+		return nil
+	}
+	return sessionUsageFromArchive(a.Archived[index].Tokens)
+}
+
+func tokensToArchive(tokens *acp.SessionUsage) *archive.Tokens {
+	if tokens == nil {
+		return nil
+	}
+	return &archive.Tokens{
+		Total:       tokens.TotalTokens,
+		Input:       tokens.InputTokens,
+		Output:      tokens.OutputTokens,
+		Thought:     tokens.ThoughtTokens,
+		CachedRead:  tokens.CachedReadTokens,
+		CachedWrite: tokens.CachedWriteTokens,
+	}
+}
+
+func sessionUsageFromArchive(tokens *archive.Tokens) *acp.SessionUsage {
+	if tokens == nil {
+		return nil
+	}
+	return &acp.SessionUsage{
+		TotalTokens:       tokens.Total,
+		InputTokens:       tokens.Input,
+		OutputTokens:      tokens.Output,
+		ThoughtTokens:     tokens.Thought,
+		CachedReadTokens:  tokens.CachedRead,
+		CachedWriteTokens: tokens.CachedWrite,
+	}
 }
 
 // touchArchivedSession moves a session to the top of its workspace list after

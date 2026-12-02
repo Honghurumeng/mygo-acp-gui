@@ -1,11 +1,11 @@
 # pi-acp fork 修改清单
 
-目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、单轮用量，正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
+目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
 状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`897e496c9596bceba40f2083c7444c3db26c71fdfdf4b77c89b085941b8efb23`
-- 体积：469 KiB
+- bundle sha256：`eb2e36a50a26e930ce1bd8ba64f67d9b9841adf792138bf8843302f9adc072ef`
+- 体积：470 KiB
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -57,9 +57,9 @@ fork 改动（`src/acp/translate/pi-tools.ts`、`src/acp/session.ts`）：
 `src/acp/session.ts`（`PiAcpSession`）：
 
 - 新增 `toAcpUsage()`：把 pi 的 `input` / `output` / `cacheRead` / `cacheWrite` / `reasoning` / `totalTokens` 映射成 ACP `Usage`。
-- 新增 `emitContextUsage()`：调 pi RPC `get_session_stats`，把 `contextUsage.tokens/contextWindow` 发成 `usage_update`；`stats.cost > 0` 时附带 `{ amount, currency: 'USD' }`。`tokens` 为 `null`、字段缺失或查询失败时静默跳过。相同报告只发一次；查询串行化，突发调用合并成一次尾随查询，避免旧响应覆盖新值。
-- `handlePiEvent` 的 `message_update` 读取顶层 `ev.usage`，只保存当前 turn 的最新非空 usage，不在这里发上下文用量。
-- `turn_end` 时立即触发一次权威 `emitContextUsage()`。pi 的 `turn_end` 是「一个 assistant 响应 + 它的工具结果」的边界，所以工具循环里每一步都会刷新环，而不是等整个 prompt 结束。
+- 新增 `emitContextUsage()`：调 pi RPC `get_session_stats`，把 `contextUsage.tokens/contextWindow` 发成 `usage_update`；`stats.cost > 0` 时附带 `{ amount, currency: 'USD' }`；`stats.tokens` 可用时在 `_meta.piAcp.sessionTokens` 里附带权威的会话总量 `{totalTokens,inputTokens,outputTokens,cachedReadTokens?,cachedWriteTokens?}`。`tokens` 为 `null`、字段缺失或查询失败时静默跳过。相同报告只发一次（去重键包含 token 总量）；查询串行化，突发调用合并成一次尾随查询，避免旧响应覆盖新值。客户端用这个私有字段覆盖本地累计；没有它的 agent 继续按 prompt 累加。
+- `handlePiEvent` 的 `message_update` 读取顶层 `ev.usage`，只保存当前 assistant response 的最新非空 usage 作为兜底，不在这里发上下文用量。
+- `turn_end` 时把该 assistant response 的 `message.usage` 累加进当前 prompt 的 `promptUsage`，并立即触发一次权威 `emitContextUsage()`。pi 的 `turn_end` 是「一个 assistant 响应 + 它的工具结果」的边界，所以工具循环里每一步都会进入 prompt 合计，也会刷新环，而不是等整个 prompt 结束。
 - `auto_compaction_end` 也立即刷新；手动 `/compact` 仍由 `agent.ts` 在命令结束后调用。
 - `startTurn()` 清空当前 usage；turn 结算时把 usage 快照推进 `settledTurnUsage` 队列。
 - 新增 `consumeTurnUsage()`，按 prompt 结算顺序取出一份 usage。用队列而不是单个字段，避免排队 prompt 在下一轮 `startTurn()` 清空后丢上一轮结果。
@@ -78,11 +78,15 @@ return { stopReason, ...(usage ? { usage } : {}) }
 
 每个 `turn_end` 和 prompt 结束都会发权威上下文用量（重复报告去重）；`message_update` 期间不查 stats，也不发近似上下文值，避免把 RPC 和频繁写入拖进 token 流。`/compact` 结束后也调用一次 `emitContextUsage()`，压缩后立即刷新环。
 
-### 单轮 usage
+### prompt usage
 
-- `message_update.usage` 是 pi 当前 assistant response 的累计 usage；持续覆盖当前 turn 的 `turnUsage`，provider 在完成前可能一直报 0，因此只在非空时覆盖。
-- ACP 映射：`input -> inputTokens`、`output -> outputTokens`、`reasoning -> thoughtTokens`、`cacheRead -> cachedReadTokens`、`cacheWrite -> cachedWriteTokens`、`totalTokens` 原样保留（缺失时按各项相加）。
-- turn 结果没有有效 usage 时，`PromptResponse` 不带 `usage`，UI 不会显示 `turn …`。
+- `message_update.usage` 是 pi 当前 assistant response 的累计 usage；持续覆盖当前 response 的 `turnUsage`，provider 在完成前可能一直报 0，因此只在非空时覆盖。
+- 每个 `turn_end` 把 `message.usage` 累加进 `promptUsage`；工具循环的多个 assistant response 都会进入合计。结算时 `takePromptUsage()` 优先返回 `promptUsage`，没有 `turn_end` usage 时才退回最后一个 `turnUsage`（测试和旧事件路径）。这样 `PromptResponse.usage` 覆盖整个 ACP prompt，作为客户端不支持 `sessionTokens` 时的累计兜底。
+- GUI 优先使用 `usage_update._meta.piAcp.sessionTokens`（agent 权威的 session 总量），只在没有该字段时才把 `PromptResponse.usage` 加进本地 `tokens`；两者不会重复相加。
+- ACP 映射：`input -> inputTokens`、`output -> outputTokens`、`reasoning -> thoughtTokens`、`cacheRead -> cachedReadTokens`、`cacheWrite -> cachedWriteTokens`、`totalTokens` 原样保留（缺失时按各项相加）；多个 response 的对应字段相加，可选的 thought/cache 字段为 0 时省略。
+- 结算（`agent_settled`、prompt RPC 失败、进程退出）都会清空 `promptUsage`/`turnUsage`；`startTurn()` 与 `adoptSessionId()` 也会重置，避免排队 prompt 或会话切换串用。
+- turn 结果没有有效 usage 时，`PromptResponse` 不带 `usage`，本轮不会加入会话累计；已有累计和 caption 保持不变。
+- 测试：`test/component/session-events.test.ts` 新增「一个 prompt 内多个 assistant response 相加」用例；原有单 response / 排队 prompt 用例继续通过。
 
 ### 推理强度
 
@@ -212,13 +216,14 @@ ACP_REAL_PI=1 go test ./internal/session -run TestRealPi -v -count=1
 go test ./... -race
 ```
 
-`TestRealPi` 会断言两件事：收到可用的 `usage_update`（`used > 0`、`size > 0`），且 `PromptResponse.usage.totalTokens > 0`。本机 pi 1.5.2 实测：
+`TestRealPi` 会断言三件事：收到可用的 `usage_update`（`used > 0`、`size > 0`）、`_meta.piAcp.sessionTokens.totalTokens > 0`，且 `PromptResponse.usage.totalTokens > 0`。本机 pi 1.7.0 实测：
 
 ```text
-context=1609/1000000 turn={TotalTokens:1609 InputTokens:1350 OutputTokens:3 CachedReadTokens:256}
+session tokens=&{TotalTokens:1609 InputTokens:1350 OutputTokens:3 ThoughtTokens:0 CachedReadTokens:256 CachedWriteTokens:0}
+context=1609/1000000 turn={TotalTokens:1609 InputTokens:1350 OutputTokens:3 ThoughtTokens:0 CachedReadTokens:256 CachedWriteTokens:0}
 ```
 
-真实会话中确认会话栏出现 `context x / y` 和 `turn … in · … out`，并检查 `logs/pi.log` 里没有协议错误。
+真实会话中确认会话栏出现 `context x / y` 和累计的 `session … in · … out`，跑一轮带工具循环的 prompt，确认 composer 的会话累计接近 pi `/session` 的 `Total`，并检查 `logs/pi.log` 里没有协议错误。
 
 ## 4. 注意事项
 

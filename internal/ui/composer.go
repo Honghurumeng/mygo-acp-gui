@@ -144,8 +144,11 @@ func (a *App) composer(c *mui.Context) {
 					a.gitBranchChip(c, chat)
 
 					a.modeChip(c, chat)
-					if text := formatTurnUsage(chat.TurnUsage); text != "" {
-						a.composerCaption(c, text)
+					if text := formatSessionUsage(chat.Tokens); text != "" {
+						caption := a.composerCaption(c, text)
+						if tip := sessionUsageTooltip(chat.Tokens); tip != "" {
+							caption.Tooltip(tip)
+						}
 					}
 				})
 				mui.Spacer(c)

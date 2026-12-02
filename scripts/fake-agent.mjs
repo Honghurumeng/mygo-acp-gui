@@ -11,6 +11,7 @@
  *   /image        回复收到的图片内容块数量
  *   /file         回复收到的 resource_link / resource 内容块数量
  *   /turnusage    不发 usage_update，只在 prompt 结果里返回 usage
+ *   /sessionusage 发带 piAcp.sessionTokens 的权威 session usage，同时返回 prompt usage
  *   /tinyusage    发一个小于 1% 的 usage_update
  *   /notice       先发 startup / auto_retry 状态块，再正常回复
  *   /subagent     声明并流式输出一个子代理子会话
@@ -594,13 +595,32 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
   const permissionExit = text.includes('/permission-exit');
   const thought = text.includes('/thought');
   const plan = text.includes('/plan');
-  const turnUsage = text.includes('/turnusage');
+  const sessionUsage = text.includes('/sessionusage');
+  const turnUsage = text.includes('/turnusage') || sessionUsage;
 
   sendUpdate({
     sessionId: turn.sessionId,
     update: { sessionUpdate: 'session_info_update', title: 'Fake session title' },
   });
-  if (!turnUsage) {
+  if (sessionUsage) {
+    const again = text.includes('again');
+    sendUpdate({
+      sessionId: turn.sessionId,
+      update: {
+        sessionUpdate: 'usage_update',
+        used: 3000,
+        size: 10000,
+        cost: { amount: 0.003, currency: 'USD' },
+        _meta: {
+          piAcp: {
+            sessionTokens: again
+              ? { totalTokens: 8000, inputTokens: 5000, outputTokens: 400, cachedReadTokens: 2400 }
+              : { totalTokens: 4400, inputTokens: 2400, outputTokens: 200, cachedReadTokens: 1800 },
+          },
+        },
+      },
+    });
+  } else if (!turnUsage) {
     const tiny = text.includes('/tinyusage');
     sendUpdate({
       sessionId: turn.sessionId,
@@ -738,7 +758,7 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
     }
     if (offset >= chars.length) {
       finishTurn(turn, 'end_turn', turnUsage ? {
-        totalTokens: 1300,
+        totalTokens: 2200,
         inputTokens: 1200,
         outputTokens: 100,
         thoughtTokens: 40,

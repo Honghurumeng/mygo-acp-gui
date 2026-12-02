@@ -25,8 +25,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 					{Number: 1, SentAt: "2026-01-01T09:41:00Z", DurationMs: 83000},
 					{Number: 2, SentAt: "2026-01-02T10:15:00Z"},
 				},
-				Usage: &Usage{Used: 1200, Size: 10000, Cost: &Cost{Amount: 0.0012, Currency: "USD"}},
-				Show:  true,
+				Usage:  &Usage{Used: 1200, Size: 10000, Cost: &Cost{Amount: 0.0012, Currency: "USD"}},
+				Tokens: &Tokens{Total: 4400, Input: 2400, Output: 200, Thought: 80, CachedRead: 1800},
+				Show:   true,
 			},
 			{AgentID: "command-code", SessionID: "s2", Cwd: "/work/b", Show: false},
 		},
@@ -61,7 +62,11 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		got.Cost == nil || got.Cost.Amount != 0.0012 || got.Cost.Currency != "USD" {
 		t.Fatalf("usage = %+v", got)
 	}
-	if got := loaded.Sessions[1]; got.Show || got.AgentID != "command-code" || got.Usage != nil {
+	if got := loaded.Sessions[0].Tokens; got == nil || got.Total != 4400 || got.Input != 2400 ||
+		got.Output != 200 || got.Thought != 80 || got.CachedRead != 1800 {
+		t.Fatalf("tokens = %+v", got)
+	}
+	if got := loaded.Sessions[1]; got.Show || got.AgentID != "command-code" || got.Usage != nil || got.Tokens != nil {
 		t.Fatalf("second session = %+v", got)
 	}
 }
@@ -135,6 +140,35 @@ func TestLoadCleansUsage(t *testing.T) {
 	}
 	if usage := file.Sessions[3].Usage; usage == nil || usage.Cost != nil {
 		t.Errorf("negative cost = %+v", usage)
+	}
+}
+
+func TestLoadCleansTokens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	data := `{"version":1,"sessions":[
+		{"agentId":"pi","sessionId":"negative","tokens":{"total":-5,"input":-1}},
+		{"agentId":"pi","sessionId":"empty","tokens":{"total":0,"input":0}},
+		{"agentId":"pi","sessionId":"kept","tokens":{"total":4400,"input":2400,"output":-3,"cachedRead":1800}}
+	]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Sessions) != 3 {
+		t.Fatalf("sessions = %+v", file.Sessions)
+	}
+	if tokens := file.Sessions[0].Tokens; tokens != nil {
+		t.Errorf("negative tokens were kept: %+v", tokens)
+	}
+	if tokens := file.Sessions[1].Tokens; tokens != nil {
+		t.Errorf("empty tokens were kept: %+v", tokens)
+	}
+	if tokens := file.Sessions[2].Tokens; tokens == nil || tokens.Total != 4400 || tokens.Input != 2400 ||
+		tokens.Output != 0 || tokens.CachedRead != 1800 {
+		t.Errorf("tokens = %+v", tokens)
 	}
 }
 

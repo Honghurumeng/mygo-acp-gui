@@ -245,6 +245,10 @@ type turnState struct {
 	// endNotified keeps a task runner from receiving the same turn's end
 	// twice when both the prompt result and the process exit arrive.
 	endNotified bool
+	// tokensAuthoritative is set when a usage_update inside this turn carried
+	// the agent's own session token totals. The prompt result's usage is then
+	// already included and must not be added again.
+	tokensAuthoritative bool
 }
 
 // Subagent is one child session announced by the agent. Its output shares the

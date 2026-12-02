@@ -627,8 +627,10 @@ func (a *App) connectChat(chat *Chat) {
 			chat.replaying = action == "load"
 			if chat.replaying {
 				// Show the last reported context while the agent replays history;
-				// a fresh usage_update overrides it.
+				// a fresh usage_update overrides it. The token total has no replay
+				// either, so it comes from the archive as well.
 				chat.Usage = a.archivedUsage(chat.Agent.ID, chat.Info.SessionID)
+				chat.Tokens = a.archivedTokens(chat.Agent.ID, chat.Info.SessionID)
 			}
 			if title != "" {
 				chat.Title = title
@@ -836,7 +838,7 @@ func (a *App) resetConversation(chat *Chat) {
 	chat.PlanOpen = false
 	chat.AgentsOpen = false
 	chat.Usage = nil
-	chat.TurnUsage = nil
+	chat.Tokens = nil
 	chat.Title = ""
 	chat.Unread = false
 	chat.replaying = false
@@ -907,7 +909,6 @@ func (a *App) sendChat(chat *Chat) bool {
 	chat.FileRefs = nil
 	chat.MentionOpen = false
 	chat.ConnectError = ""
-	chat.TurnUsage = nil
 	// A deferred Took row belongs above the new prompt, not in the middle of
 	// the next turn.
 	a.flushDeferredTurn(chat)
@@ -1170,6 +1171,7 @@ func (a *App) loadHistory(sessionID, title, cwd string) {
 	a.resetConversation(chat)
 	chat.Info.SessionID = sessionID
 	chat.Usage = a.archivedUsage(chat.Agent.ID, sessionID)
+	chat.Tokens = a.archivedTokens(chat.Agent.ID, sessionID)
 	if title != "" {
 		chat.Title = title
 	}
@@ -1399,6 +1401,14 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		return
 	case session.UpdateUsage:
 		chat.Usage = ev.Usage
+		if tokens, ok := ev.Usage.SessionTokens(); ok {
+			// The agent reported the whole session, not this turn. Replace the
+			// local sum and mark the turn so its prompt usage is not added too.
+			chat.Tokens = tokens
+			if chat.turn != nil {
+				chat.turn.tokensAuthoritative = true
+			}
+		}
 		a.setArchivedUsage(chat)
 		return
 	case session.UpdatePlan:
@@ -2322,10 +2332,20 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 	if res.StopReason != "" {
 		chat.LastStop = res.StopReason
 	}
-	if usage, ok := res.Tokens(); ok {
-		chat.TurnUsage = &usage
+	// Agents that report session totals in usage_update already include this
+	// turn; only sum the prompt report when none arrived during the turn.
+	usage, hasUsage := res.Tokens()
+	addUsage := hasUsage && !turn.tokensAuthoritative
+	if addUsage {
+		if chat.Tokens == nil {
+			chat.Tokens = &acp.SessionUsage{}
+		}
+		chat.Tokens.Add(usage)
 	}
 	a.touchArchivedSession(chat)
+	if addUsage {
+		a.addArchivedTokens(chat, usage)
+	}
 	if err != nil && !errors.Is(err, acp.ErrClosed) {
 		a.addError(chat, err)
 	}

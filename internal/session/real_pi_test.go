@@ -54,6 +54,11 @@ func TestRealPi(t *testing.T) {
 	if usage == nil || usage.Used <= 0 || usage.Size <= 0 {
 		t.Fatalf("pi did not emit a usable usage_update: %+v", usage)
 	}
+	if tokens, ok := usage.SessionTokens(); !ok || tokens.TotalTokens <= 0 {
+		t.Fatalf("pi did not report authoritative session tokens: %+v", usage)
+	} else {
+		t.Logf("session tokens=%+v", tokens)
+	}
 	if turnUsage, ok := res.Tokens(); !ok || turnUsage.TotalTokens <= 0 {
 		t.Fatalf("pi did not return per-turn usage: %+v (ok=%v)", turnUsage, ok)
 	} else {

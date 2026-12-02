@@ -61,6 +61,45 @@ type PromptUsage struct {
 	CachedWriteTokens int `json:"cachedWriteTokens,omitempty"`
 }
 
+// SessionUsage is a session's token volume. ACP has no standard session-wide
+// counter: agents that expose their own totals (pi-acp reports them in
+// usage_update._meta) fill it directly; otherwise the client adds up the
+// PromptUsage reports the session returned while the app watched it.
+type SessionUsage struct {
+	TotalTokens       int `json:"totalTokens,omitempty"`
+	InputTokens       int `json:"inputTokens,omitempty"`
+	OutputTokens      int `json:"outputTokens,omitempty"`
+	ThoughtTokens     int `json:"thoughtTokens,omitempty"`
+	CachedReadTokens  int `json:"cachedReadTokens,omitempty"`
+	CachedWriteTokens int `json:"cachedWriteTokens,omitempty"`
+}
+
+// Add folds one finished turn into the session total. Agents that omit
+// totalTokens get their parts added instead, matching ACP's definition of the
+// total as the sum of all token types.
+func (u *SessionUsage) Add(turn PromptUsage) {
+	if u == nil {
+		return
+	}
+	u.TotalTokens += turn.TotalTokens
+	u.InputTokens += turn.InputTokens
+	u.OutputTokens += turn.OutputTokens
+	u.ThoughtTokens += turn.ThoughtTokens
+	u.CachedReadTokens += turn.CachedReadTokens
+	u.CachedWriteTokens += turn.CachedWriteTokens
+	if turn.TotalTokens == 0 {
+		u.TotalTokens += turn.InputTokens + turn.OutputTokens + turn.CachedReadTokens + turn.CachedWriteTokens
+	}
+}
+
+// PromptTokens is the full prompt volume: input plus cache reads and writes.
+// Agents report inputTokens without the cache counters (ACP treats them as
+// separate parts of the prompt), so the sum is what pi's /session calls
+// Input and what belongs next to the output count.
+func (u SessionUsage) PromptTokens() int {
+	return u.InputTokens + u.CachedReadTokens + u.CachedWriteTokens
+}
+
 // Tokens decodes the optional usage block. ok is false when it is absent,
 // malformed, or reports no tokens at all.
 func (r PromptResult) Tokens() (PromptUsage, bool) {
@@ -71,7 +110,8 @@ func (r PromptResult) Tokens() (PromptUsage, bool) {
 	if err := json.Unmarshal(r.Usage, &usage); err != nil {
 		return PromptUsage{}, false
 	}
-	if usage.TotalTokens == 0 && usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.ThoughtTokens == 0 {
+	if usage.TotalTokens == 0 && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
+		usage.ThoughtTokens == 0 && usage.CachedReadTokens == 0 && usage.CachedWriteTokens == 0 {
 		return PromptUsage{}, false
 	}
 	return usage, true

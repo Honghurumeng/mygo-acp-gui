@@ -80,7 +80,10 @@ mode chip；`mode` 作为普通 select 出现在模型面板里，不需要特�
   message 的 `modelID`/`providerID` 分别是 `hy4/opencode-go` 和 `big-pickle/opencode`），
   `session/load` 后 A 仍保留自己的三组选择。
 - `session/prompt` 返回 `stopReason` 和 `usage`（`inputTokens`/`outputTokens`/
-  `thoughtTokens`/`cachedReadTokens`），上下文环和用量显示走通用 `usage_update` 路径。
+  `thoughtTokens`/`cachedReadTokens`）：上下文环仍走 `usage_update`，prompt `usage`
+  通过通用 `acp.PromptUsage` 路径累加进会话 `acp.SessionUsage`，显示为
+  `session … in · … out` 并写入 `sessions.json`（OpenCode 不报告权威 session
+  总量，因此走累计兜底；pi 有 `_meta.piAcp.sessionTokens` 时直接覆盖）。
 - 单进程多会话：一个 `opencode acp` 可以同时持有多个会话、并发 prompt，且允许不同 cwd；
   `session/cancel`（通知）和 `session/close` 都按 `sessionId` 只影响目标会话。实测细节和
   两个坑（cancel 必须发通知、close 空会话后 load 会 not found）见

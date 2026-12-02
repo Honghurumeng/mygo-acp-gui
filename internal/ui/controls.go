@@ -47,21 +47,41 @@ func formatElapsed(d time.Duration) string {
 	}
 }
 
-func formatTurnUsage(usage *acp.PromptUsage) string {
+// formatSessionUsage is the composer caption for the session's token volume,
+// whether the agent reported it or the app summed prompt usage. "in" is the
+// full prompt volume: agents report inputTokens without cache reads and
+// writes, so those are added back. That is the Input total pi's /session
+// shows, unlike the uncached input counter.
+func formatSessionUsage(usage *acp.SessionUsage) string {
 	if usage == nil {
 		return ""
 	}
-	if usage.InputTokens == 0 && usage.OutputTokens == 0 {
+	in := usage.PromptTokens()
+	if in == 0 && usage.OutputTokens == 0 {
 		if usage.TotalTokens > 0 {
-			return "turn " + formatCount(usage.TotalTokens) + " tokens"
+			return Tf("session %s tokens", formatCount(usage.TotalTokens))
 		}
 		return ""
 	}
-	text := "turn " + formatCount(usage.InputTokens) + " in · " + formatCount(usage.OutputTokens) + " out"
+	text := Tf("session %s in · %s out", formatCount(in), formatCount(usage.OutputTokens))
 	if usage.ThoughtTokens > 0 {
-		text += " · " + formatCount(usage.ThoughtTokens) + " thought"
+		text += " · " + Tf("%s thought", formatCount(usage.ThoughtTokens))
 	}
 	return text
+}
+
+// sessionUsageTooltip shows the full session total and its cache share. pi
+// reports it from the agent's own session stats; other agents only have the
+// app's local sum, so the tooltip does not claim a source.
+func sessionUsageTooltip(usage *acp.SessionUsage) string {
+	if usage == nil || usage.TotalTokens <= 0 {
+		return ""
+	}
+	cached := usage.CachedReadTokens + usage.CachedWriteTokens
+	if cached > 0 {
+		return Tf("Session total %s tokens · %s cached", formatCount(usage.TotalTokens), formatCount(cached))
+	}
+	return Tf("Session total %s tokens", formatCount(usage.TotalTokens))
 }
 
 func formatMoney(cost *acp.Cost) string {
