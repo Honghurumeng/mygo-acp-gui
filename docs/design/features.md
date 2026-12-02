@@ -158,6 +158,15 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 发送时只把 `@相对路径 ` 文本放进 `session/prompt` 的 text 块，不发送 `resource` / `resource_link`，也不内嵌文件正文：agent 以自己的 cwd 为 workspace，会按路径自行读取；不需要也不声明 `fs`/`terminal` 客户端能力。
 - 用户消息下方仍显示文件 chip 作为可读提示（只保留文本里仍有对应 `@token` 的文件）；点选记录只在当前草稿/会话内存里，不写入 settings.json 或 sessions.json，历史重放以 agent 返回的 user/assistant 内容块为准（当前渲染文本和用户图片）。
 
+## 用户消息复制
+
+- 每条用户消息下方有一个小的复制图标（`internal/ui/usermessage.go`，只有图标不写文字，`Copy message` 只是无障碍名和 tooltip）：鼠标进入这条消息（气泡、@ 文件 chip、图片缩略图或动作所在的那一带都算）时出现，移出后隐藏。复制的是 `Message.Text`，即发给 agent 的正文原文（@ 路径已在文本里），不改写、不裁剪，也不带回合时间等本地信息。
+- 动作在整块消息之下：先气泡，再 @ 文件 chip，再图片缩略图，最后才是复制行；有附件时不会把按钮插在文字和图片之间。
+- 有附件时只复制文字，图片字节不会进入剪贴板（clipboard 只接收文本），tooltip 会说明「图片不会复制」。只有图片、没有文字的消息没有可复制内容，因此不画复制行，也不为它保留空位。
+- 这一行始终参与布局，隐藏时只是 `Opacity(0)` + `IgnoreInput` + `AccessHidden`：鼠标靠近不会让消息或下面的对话跳动；隐藏状态下它不接受点击（`Tester.Click` 报 `not the input target`），也不会读给辅助技术。
+- 反馈复用 code block 复制按钮的做法：点击后图标换成 check，2 秒后恢复；`copied/until` 用 `mui.Local` 存在按钮元素上，不写设置或存档。
+- 测试：`internal/ui/usermessage_test.go` 覆盖悬停后才能点击、只画图标不画文字、复制正文、带附件时按钮位于图片之下且只复制文字、纯图片消息没有复制行。
+
 ## MCP servers（未实现）
 
 - 当前没有配置 UI，也不持久化服务器列表；`session/new` / `session/load` 只按 ACP 要求发送空 `mcpServers` 数组。
@@ -247,7 +256,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 ```bash
 go test ./... -race
-go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestDeleteSaved|TestDeleteOpen|TestCloseChat|TestSendImage|TestPasteImage|TestPasteText|TestImagePreview|Test.*Mention|TestPromptUsageFallback|TestMultipleChats|TestBackgroundChat|TestPermissionFrom|TestCloseTab|TestFirstMessage|TestWorkspaceConversation|TestRename|TestGit|TestGitPanel|TestComposerHeight|TestRemoveWorkspace|TestRemovedWorkspace|TestAgentIcon|TestAgentBadges|TestDockBadge|TestBackgroundTurn|TestActiveChatIsUnread' -v
+go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestDeleteSaved|TestDeleteOpen|TestCloseChat|TestSendImage|TestPasteImage|TestPasteText|TestImagePreview|Test.*Mention|TestPromptUsageFallback|TestMultipleChats|TestBackgroundChat|TestPermissionFrom|TestCloseTab|TestFirstMessage|TestWorkspaceConversation|TestRename|TestGit|TestGitPanel|TestComposerHeight|TestRemoveWorkspace|TestRemovedWorkspace|TestAgentIcon|TestAgentBadges|TestDockBadge|TestBackgroundTurn|TestActiveChatIsUnread|TestUserMessage' -v
 go test ./internal/archive -v
 go test ./internal/git -v
 go test ./internal/settings -v

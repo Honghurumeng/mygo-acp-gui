@@ -1539,21 +1539,7 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 	t := c.Theme()
 	switch m.Role {
 	case RoleUser:
-		mui.Row(c).Children(func() {
-			mui.Spacer(c)
-			mui.Column(c).Gap(6).MaxWidth(520).Children(func() {
-				if m.Text != "" {
-					mui.Text(c, m.Text).
-						FontSize(a.chatBodyFont(c)).
-						Selectable().
-						Padding(8, 12).
-						Radius(14).
-						Background(t.Surface)
-				}
-				a.messageFiles(c, m.FileRefs)
-				a.messageAttachments(c, m.Attachments)
-			})
-		})
+		a.userMessage(c, m)
 	case RoleAssistant:
 		mui.Column(c).MaxWidth(chatMaxWidth).Children(func() {
 			if m.Thought != "" && !m.hideThought {
