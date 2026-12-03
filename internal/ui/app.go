@@ -998,6 +998,7 @@ func (a *App) View(c *mui.Context) {
 	a.gitBranchCreateDialog(c)
 	if chat != nil {
 		a.jumpDialog(c, chat)
+		a.subagentDetailDialog(c, chat)
 	}
 	a.permissionDialog(c)
 	a.settingsDialog(c)
@@ -1232,12 +1233,44 @@ func emptyStateCopy(chat *Chat, agents int) (glyph *mui.SVG, title, text string)
 func (a *App) planPanel(c *mui.Context, chat *Chat) {
 	plan, agents := splitPlan(chat.Plan)
 	if len(plan) > 0 {
-		a.planSection(c, T("Plan"), &chat.PlanOpen, plan)
+		a.planSection(c, chat, T("Plan"), &chat.PlanOpen, plan)
 	}
 	if len(agents) > 0 {
-		a.planSection(c, T("Agents"), &chat.AgentsOpen, agents)
+		a.agentSection(c, chat, agents)
 	}
 }
+
+// agentSection draws the Agents list as a tray attached to the composer.
+// It is inset from the input card's edges, rounded on top and square where it
+// meets the card, and it keeps the composer's surface and border so the list
+// reads as part of the input rather than as another conversation row.
+func (a *App) agentSection(c *mui.Context, chat *Chat, entries []session.PlanEntry) {
+	t := c.Theme()
+	_, windowHeight := c.Size()
+	tray := mui.Column(c).Shrink(0).MarginX(t.Space(3)).
+		Padding(t.Space(1), t.Space(2), t.Space(1), t.Space(2)).
+		Background(t.Surface).BorderWidth(1, 1, 0, 1).BorderColor(t.Border).
+		Radius(12, 12, 0, 0).
+		Role(mui.RoleGroup).Label(T("Subagent list"))
+	tray.Children(func() {
+		mui.Collapsible(c, T("Agents"), &chat.AgentsOpen, func() {
+			a.planEntries(c, chat, entries, &chat.agentsScroll, agentListMaxHeight(windowHeight))
+		})
+	})
+}
+
+// agentListMaxHeight bounds the Agents tray. The tray hangs off the composer
+// and Shrink(0) takes whatever the rows need, so without a cap a small fleet
+// of finished workers squeezes the conversation instead of scrolling. Two
+// rows stay visible at the floor and the cap keeps the list from eating more
+// than a quarter of a tall window.
+func agentListMaxHeight(windowHeight float32) float32 {
+	return min(float32(agentListHeightCap), max(float32(72), windowHeight*0.28))
+}
+
+// agentListHeightCap is the tallest the Agents tray may grow before the rows
+// scroll. Six rows fit; past that the list stops taking conversation space.
+const agentListHeightCap float32 = 240
 
 // splitPlan separates pi-acp's combined plan update into the cribsheet plan
 // and the pi-subagents fleet. Entries without a known section stay in the
@@ -1253,20 +1286,38 @@ func splitPlan(entries []session.PlanEntry) (plan, agents []session.PlanEntry) {
 	return plan, agents
 }
 
-func (a *App) planSection(c *mui.Context, title string, open *bool, entries []session.PlanEntry) {
+func (a *App) planSection(c *mui.Context, chat *Chat, title string, open *bool, entries []session.PlanEntry) {
 	mui.Collapsible(c, title, open, func() {
-		mui.Column(c).Gap(3).Children(func() {
-			for _, entry := range entries {
-				a.planRow(c, entry)
-			}
-		})
+		a.planEntries(c, chat, entries, nil, 0)
 	})
 }
 
-// planRow draws one plan entry. A subagent entry adds the result or failure
-// preview pi-acp carries in _meta; the main line stays the same so both
-// sections read alike.
-func (a *App) planRow(c *mui.Context, entry session.PlanEntry) {
+// planEntries draws the section's rows, inside a height-capped scroller when
+// the caller passes one. The plan stays uncapped — a to-do list is short and
+// reads better whole — while the Agents tray scrolls so a long fleet cannot
+// push the conversation out of the window.
+func (a *App) planEntries(c *mui.Context, chat *Chat, entries []session.PlanEntry, scroll *mui.ScrollState, maxHeight float32) {
+	rows := func() {
+		for _, entry := range entries {
+			a.planRow(c, chat, entry)
+		}
+	}
+	if scroll == nil || maxHeight <= 0 {
+		mui.Column(c).Gap(3).Children(rows)
+		return
+	}
+	mui.Scroll(c).TrackScroll(scroll).MaxHeight(maxHeight).Gap(3).Children(rows)
+}
+
+// planRow draws one plan entry. Agent rows stay a single status line; the
+// result and task live in a dialog opened by clicking the row. The old inline
+// result preview made every finished worker add a second, truncated line to
+// the panel and was hard to read at conversation width.
+func (a *App) planRow(c *mui.Context, chat *Chat, entry session.PlanEntry) {
+	if entry.IsAgent() {
+		a.planAgentRow(c, chat, entry)
+		return
+	}
 	t := c.Theme()
 	color := t.TextMuted
 	switch entry.Status {
@@ -1277,48 +1328,213 @@ func (a *App) planRow(c *mui.Context, entry session.PlanEntry) {
 	case "pending":
 		color = t.TextMuted
 	}
-	if planEntryFailed(entry) {
-		color = t.Danger
-	}
 
 	text := "• " + entry.Content
 	if entry.Status != "" {
 		text += " · " + entry.Status
 	}
-	if entry.Agent != nil && entry.Agent.DurationMS > 0 {
-		text += " · " + formatElapsed(time.Duration(entry.Agent.DurationMS)*time.Millisecond)
-	}
-
-	mui.Column(c).Gap(1).Children(func() {
-		mui.Text(c, text).FontSize(a.chatFont(11)).TextColor(color)
-		if entry.Agent == nil {
-			return
-		}
-		switch {
-		case entry.Agent.Error != "":
-			mui.Text(c, T("Error")+": "+truncate(singleLine(entry.Agent.Error), planAgentPreviewMax)).
-				FontSize(a.chatFont(10)).TextColor(t.Danger).PaddingStart(12)
-		case entry.Agent.Result != "":
-			mui.Text(c, T("Result")+": "+truncate(singleLine(entry.Agent.Result), planAgentPreviewMax)).
-				FontSize(a.chatFont(10)).TextColor(t.TextMuted).PaddingStart(12)
-		}
-	})
+	mui.Text(c, text).FontSize(a.chatFont(11)).TextColor(color)
 }
 
-const planAgentPreviewMax = 240
-
-// planEntryFailed covers both the explicit error preview and pi-acp's
-// fallback of mapping failed subagents to a completed entry with a suffix.
-func planEntryFailed(entry session.PlanEntry) bool {
-	if entry.Agent != nil && entry.Agent.Error != "" {
-		return true
+// planAgentRow is the Agents section's one-line worker row. Its label names
+// the click action for assistive technology and the row lifts to SurfaceHover,
+// so the panel reads as a list of buttons rather than text. The row has no
+// tooltip: the tray already sits inside the composer area and a hover bubble
+// covering the neighbouring workers was more noise than help.
+func (a *App) planAgentRow(c *mui.Context, chat *Chat, entry session.PlanEntry) {
+	t := c.Theme()
+	status := planAgentStatusLabel(entry)
+	color := planAgentStatusColor(t, entry)
+	title := planAgentTitle(entry)
+	elapsed, live := planAgentElapsed(c.Now(), planAgentStarted(chat, entry), entry)
+	row := mui.ButtonBase(c).FillWidth().Gap(6).Padding(1, 6).Radius(6).
+		AlignItems(mui.Center).Label(Tf("Open the task and result for %s", title))
+	if row.Hovered() {
+		row.Background(t.SurfaceHover)
 	}
-	for _, suffix := range []string{"(failed)", "(errored)", "(aborted)", "(stopped)"} {
-		if strings.HasSuffix(entry.Content, suffix) {
-			return true
+	row.Children(func() {
+		mui.Text(c, "•").FontSize(a.chatFont(11)).TextColor(color).Shrink(0)
+		mui.Text(c, title).FontSize(a.chatFont(11)).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine()
+		if status != "" {
+			mui.Text(c, "· "+status).FontSize(a.chatFont(10)).TextColor(color).Shrink(0)
+		}
+		if meta := planAgentMeta(elapsed, entry); meta != "" {
+			mutedText(c, "· "+meta, a.chatFont(10)).Shrink(1).MinWidth(0).SingleLine()
+		}
+	})
+	if live {
+		// Nothing else redraws the row while the worker runs, so the clock
+		// asks for the next frame itself.
+		c.After(agentElapsedTick(elapsed))
+	}
+	if row.Clicked() && chat != nil {
+		chat.AgentDetailKey = planAgentKey(entry)
+		chat.AgentDetailOpen = true
+	}
+}
+
+// agentElapsedTick is how often a running row repaints so its clock counts.
+// Times under ten seconds keep one decimal, so the first seconds tick at
+// 100 ms like the turn pill; past that a whole second is enough.
+func agentElapsedTick(elapsed time.Duration) time.Duration {
+	if elapsed < 10*time.Second {
+		return 100 * time.Millisecond
+	}
+	return time.Second
+}
+
+// planAgentWorking reports whether the worker is running right now. A pending
+// row is queued: its clock has not started, even though the row is live.
+func planAgentWorking(entry session.PlanEntry) bool {
+	return planAgentState(entry) == "in_progress"
+}
+
+// trackAgentStarts stamps the rows that just started running and forgets the
+// ones outside the fleet or already finished, so the tray can count up a live
+// worker and stop the redraws once it settles.
+func trackAgentStarts(chat *Chat, now time.Time) {
+	if chat == nil {
+		return
+	}
+	starts := make(map[string]time.Time, len(chat.agentStarts)+1)
+	for _, entry := range chat.Plan {
+		if !entry.IsAgent() || !planAgentWorking(entry) {
+			continue
+		}
+		key := planAgentKey(entry)
+		started, ok := chat.agentStarts[key]
+		if !ok || started.IsZero() {
+			started = now
+		}
+		starts[key] = started
+	}
+	chat.agentStarts = starts
+}
+
+// planAgentStarted is when the row began running, or the zero time when it
+// was never seen live (a restored conversation, a queued worker).
+func planAgentStarted(chat *Chat, entry session.PlanEntry) time.Time {
+	if chat == nil || !planAgentWorking(entry) {
+		return time.Time{}
+	}
+	return chat.agentStarts[planAgentKey(entry)]
+}
+
+// planAgentElapsed is the runtime the row shows: the producer's final duration
+// once the worker is done, and the live clock while it runs. live tells the row
+// to keep repainting — it stays true for a row that was just stamped, because
+// the first frame can land a few milliseconds before the stamp and a clock that
+// stops before its first tick would never start.
+func planAgentElapsed(now, started time.Time, entry session.PlanEntry) (elapsed time.Duration, live bool) {
+	if entry.Agent != nil && entry.Agent.DurationMS > 0 {
+		return time.Duration(entry.Agent.DurationMS) * time.Millisecond, false
+	}
+	if started.IsZero() {
+		return 0, false
+	}
+	elapsed = now.Sub(started)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return elapsed, true
+}
+
+// planAgentMeta is the muted tail of an Agents row: the runtime and, when the
+// producer reported them, the child's reasoning effort and provider/model.
+// The model comes last because it is the longest, so a narrow tray truncates
+// it before the runtime or the effort.
+func planAgentMeta(elapsed time.Duration, entry session.PlanEntry) string {
+	parts := make([]string, 0, 3)
+	// A row that was just stamped would otherwise open with a rounded-down
+	// "0s"; the first tenth of a second is not worth a label.
+	if elapsed >= 100*time.Millisecond {
+		parts = append(parts, formatElapsed(elapsed))
+	}
+	if entry.Agent != nil {
+		if thinking := strings.TrimSpace(entry.Agent.Thinking); thinking != "" {
+			parts = append(parts, T("Thinking")+" "+thinking)
+		}
+		if model := planAgentModelLabel(*entry.Agent); model != "" {
+			parts = append(parts, model)
 		}
 	}
-	return false
+	return strings.Join(parts, " · ")
+}
+
+// planAgentModelLabel is the worker's provider and model as one label, the way
+// pi names a model. Producers that only record a bare model keep it as is.
+func planAgentModelLabel(agent session.PlanAgent) string {
+	provider := strings.TrimSpace(agent.Provider)
+	model := strings.TrimSpace(agent.Model)
+	switch {
+	case model == "":
+		return provider
+	case provider == "", strings.HasPrefix(model, provider+"/"):
+		return model
+	default:
+		return provider + "/" + model
+	}
+}
+
+// planAgentState folds pi-acp's terminal suffixes and its explicit error
+// preview back into one state, so the row and dialog agree on the outcome.
+func planAgentState(entry session.PlanEntry) string {
+	// The content suffix keeps aborted/stopped distinct even though those
+	// records also carry an error preview; only a suffix-less error is a
+	// plain failure.
+	content := strings.TrimSpace(entry.Content)
+	for _, suffix := range []string{"failed", "errored", "aborted", "stopped"} {
+		if strings.HasSuffix(content, "("+suffix+")") {
+			return suffix
+		}
+	}
+	if entry.Agent != nil && entry.Agent.Error != "" {
+		return "failed"
+	}
+	return strings.ToLower(strings.TrimSpace(entry.Status))
+}
+
+// planAgentTitle removes the terminal annotation and the generic type tag
+// from the label the row shows. The status beside the title already carries
+// the outcome, and the tag pi-acp prepends to a plain subagent only repeats
+// the panel's own name. pi-subagents' [Explore] and [Plan] types still say
+// which kind of worker ran, so they stay.
+func planAgentTitle(entry session.PlanEntry) string {
+	title := strings.TrimSpace(entry.Content)
+	for _, suffix := range []string{"failed", "errored", "aborted", "stopped"} {
+		title = strings.TrimSpace(strings.TrimSuffix(title, "("+suffix+")"))
+	}
+	return strings.TrimSpace(strings.TrimPrefix(title, "["+genericSubagentType+"]"))
+}
+
+// genericSubagentType is the type the built-in delegate extension reports. The
+// tray is the subagent list already, so its rows drop the tag.
+const genericSubagentType = "subagent"
+
+func planAgentStatusLabel(entry session.PlanEntry) string {
+	switch planAgentState(entry) {
+	case "failed", "errored":
+		return T("Failed")
+	case "aborted":
+		return T("Cancelled")
+	case "stopped":
+		return T("Stopped")
+	default:
+		return subagentStatusLabel(entry.Status)
+	}
+}
+
+func planAgentStatusColor(t *mui.Theme, entry session.PlanEntry) mui.Color {
+	switch planAgentState(entry) {
+	case "failed", "errored":
+		return t.Danger
+	case "aborted", "stopped", "pending", "in_progress":
+		return t.Warning
+	case "completed":
+		return t.Success
+	default:
+		return t.TextMuted
+	}
 }
 
 // chatMaxWidth is the measure of a conversation row: replies (including the

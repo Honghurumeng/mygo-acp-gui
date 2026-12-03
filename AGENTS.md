@@ -11,10 +11,11 @@
 ## 设计文档
 - `docs/design/architecture.md`：整体架构、Go 包划分、ACP 客户端、MyGo UI、数据与安全。
 - `docs/design/acp-conformance.md`：ACP v1 稳定/草稿边界、私有扩展、能力协商缺口与合规待办。
-- `docs/design/discovery.md`：内置 agent 表（pi、command-code、codex）、launch spec、路径解析、initialize 探测、状态机、npm 新版本提示、手动测试。
+- `docs/design/discovery.md`：内置 agent 表（pi、command-code、codex、opencode）、launch spec、路径解析、initialize 探测、状态机、npm 新版本提示、手动测试。
 - `docs/design/pi.md`：pi-acp vendor、SDK/zod 依赖、Node/pi 版本、PATH、认证、更新。
 - `docs/design/pi-fork.md`：fork pi-acp 的最小改动、vendor 接入与验证。
 - `docs/design/pi-chat.md`：不用 ACP 的简单对话（print / json / rpc），参数、取结果、退出与 Go 接入。
+- `docs/design/pi-subagent.md`：内置 pi 子代理扩展（写入扩展目录、PI_ACP 门禁、Agents 面板 custom entry、子进程约束）。
 - `docs/design/one-off.md`：设置里的一次性任务模型、pi 单次调用、思考块总结与不持久化。
 - `docs/design/command-code.md`：Command Code 启动、已验证 ACP 流程、权限/取消、测试。
 - `docs/design/codex.md`：codex-acp 本地补丁 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。

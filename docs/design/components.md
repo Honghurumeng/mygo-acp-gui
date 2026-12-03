@@ -85,6 +85,9 @@
 - 项目里不再直接调用 `mui.Button` / `mui.PrimaryButton`；新增按钮一律走上面几个变体，需要更宽的点击区或
   字号时在返回值上叠加 `.Padding` / `.FontSize`。ButtonBase 的列表行（会话、存档、workspace 标题、git 文件行）
   不是按钮外观，保留各自的选中/hover 背景。加号、减号按钮用 `signButton`，不要再写字形 `＋` / `−`。
+- 列表行的 hover 底色要和它所在的容器区分开：容器是 `t.Surface`（例如输入框下方的 Agents 托盘）时用
+  `t.SurfaceHover`，用 `t.Surface` 画等于没有 hover。行内已有文字说清楚动作时不再加 `Tooltip()`（悬浮气泡会盖住相邻行），
+  但 `Label()` 仍保留给无障碍和 `Tester`。
 - 只有图标的按钮（右侧 `rightRailButton`）同样从 `buttonBase` 起手，用 `Label()` 保留完整句子（同时作 tooltip），
   例如 `Hide Git panel`；激活态用 `t.Accent.Alpha(0.14)` 底 + Accent 图标，不用文字。
 

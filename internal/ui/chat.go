@@ -75,7 +75,11 @@ type Chat struct {
 	Plan       []session.PlanEntry
 	PlanOpen   bool
 	AgentsOpen bool
-	Usage      *acp.Usage
+	// agentStarts is when each Agents row was first seen running, keyed by
+	// planAgentKey. A running row counts up from it until the producer reports
+	// the final duration, because a plan update alone carries no start time.
+	agentStarts map[string]time.Time
+	Usage       *acp.Usage
 	// Tokens is the session's token volume. Agents that report their own
 	// session totals in usage_update replace it; otherwise every finished
 	// prompt adds its usage block. The archive persists it so the composer
@@ -105,12 +109,16 @@ type Chat struct {
 	ComposerHeight float32
 	// ModelOpen, ModeOpen and MenuOpen are the popovers of the composer and
 	// the sidebar; JumpOpen is the jump-to-message modal. The view closes
-	// them when the chat is left.
-	ModelOpen     bool
-	ModelProvider string
-	ModeOpen      bool
-	MenuOpen      bool
-	JumpOpen      bool
+	// them when the chat is left. AgentDetailOpen shows the selected subagent
+	// row's task and result; AgentDetailKey keeps the dialog on the same plan
+	// entry while the agent updates its status.
+	ModelOpen       bool
+	ModelProvider   string
+	ModeOpen        bool
+	MenuOpen        bool
+	JumpOpen        bool
+	AgentDetailOpen bool
+	AgentDetailKey  string
 
 	// PendingConfig holds config choices made while this chat is still a
 	// draft: the composer shows the discovery cache, and Connect applies the
@@ -176,6 +184,10 @@ type Chat struct {
 	// jumpScroll keeps the place of the jump-to-message list. It opens at
 	// its end so the newest prompt shows first.
 	jumpScroll mui.ScrollState
+	// agentsScroll keeps the place of the Agents tray while a long fleet
+	// overflows its height cap. The list does not follow new workers, so the
+	// row a user is reading stays put when the parent delegates another child.
+	agentsScroll mui.ScrollState
 
 	connectMu     sync.Mutex
 	connectGen    int
@@ -445,6 +457,8 @@ func (c *Chat) snapshot() conversationState {
 func (c *Chat) restore(state conversationState) {
 	c.Messages = state.messages
 	c.Subagents = state.subagents
+	c.AgentDetailOpen = false
+	c.AgentDetailKey = ""
 	c.turn = state.turn
 	c.Info = state.info
 	c.Title = state.title
@@ -584,6 +598,7 @@ func (a *App) selectChat(chat *Chat) {
 		previous.ModeOpen = false
 		previous.MenuOpen = false
 		previous.JumpOpen = false
+		previous.AgentDetailOpen = false
 		previous.MentionOpen = false
 		previous.BranchPicker.close()
 	}
@@ -594,6 +609,7 @@ func (a *App) selectChat(chat *Chat) {
 	chat.ModeOpen = false
 	chat.MenuOpen = false
 	chat.JumpOpen = false
+	chat.AgentDetailOpen = false
 	chat.MentionOpen = false
 	chat.BranchPicker.close()
 	a.AgentIndex = a.agentIndex(chat.Agent.ID)

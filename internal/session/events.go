@@ -170,11 +170,22 @@ type PlanEntry struct {
 	Agent   *PlanAgent `json:"-"`
 }
 
-// PlanAgent is the preview pi-acp carries for one pi-subagents task.
+// PlanAgent is the detail pi-acp carries for one pi-subagents task. Task is
+// the prompt sent to the child, when the producer records it; older entries
+// and pi-subagents' own records may only have Description.
 type PlanAgent struct {
-	Result     string `json:"result,omitempty"`
-	Error      string `json:"error,omitempty"`
-	DurationMS int64  `json:"durationMs,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Description string `json:"description,omitempty"`
+	Task        string `json:"task,omitempty"`
+	Result      string `json:"result,omitempty"`
+	Error       string `json:"error,omitempty"`
+	DurationMS  int64  `json:"durationMs,omitempty"`
+	// Provider, Model and Thinking are which model the child ran with and at
+	// what reasoning effort. The built-in delegate extension records them; pi
+	// subagents and older producers leave them empty.
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Thinking string `json:"thinking,omitempty"`
 }
 
 // IsAgent reports whether the entry belongs to the subagent fleet section.

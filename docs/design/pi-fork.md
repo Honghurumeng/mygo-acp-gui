@@ -1,11 +1,11 @@
 # pi-acp fork 修改清单
 
-目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
+目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
 状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`eb2e36a50a26e930ce1bd8ba64f67d9b9841adf792138bf8843302f9adc072ef`
-- 体积：470 KiB
+- bundle sha256：`bc98cdcc10ae98b17f23ada09241d198dc4348b039c429e549e5cc4b5aaa8cd7`
+- 体积：471 KiB
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -51,6 +51,19 @@ fork 改动（`src/acp/translate/pi-tools.ts`、`src/acp/session.ts`）：
 - 测试：`test/unit/tool-call-titles.test.ts`（纯函数映射 + 流式参数补齐 title 的会话级验证）、`test/component/session-load-toolresult.test.ts`（历史回放 title/rawInput）。
 
 真实 pi 实测：实时 `read` 标题为 `read /Users/.../AGENTS.md`，`session/load` 回放的历史 `read` 也是同一标题且带 `rawInput`；bash 实时和回放都直接显示命令。
+
+### 子代理任务与结果透传
+
+GUI 的 Agents 行只在单行里显示状态、耗时、推理强度和模型，详情弹窗需要发送给子代理的任务和它返回的结果。上游 `subagent-plan.ts` 只把 `result`/`error`/`durationMs` 放进 `_meta.piAcp.subagent`，没有任务、稳定 id 和子代理实际用的模型；`result`/`error` 的预览上限是 8000 字符。
+
+fork 改动（`src/acp/subagent-plan.ts`）：
+
+- `BridgeSubagent` 新增可选 `task`、`provider`、`model`、`thinking`；`parseSubagentEntry` / `parseSubagentRecord` 读取这些字符串字段，`mergeSubagent` 在后续记录省略它们时保留前值（与 `type`/`description` 相同）。pi-subagents 自己的记录没有模型字段，合并后仍保留生命周期记录带来的值（若有）。
+- `toPlanEntry` 的 `_meta.piAcp.subagent` 现在总是带 `id` 和可用的 `description`，并带 `task`（上限 8000 字符）、`result`/`error`（上限 8000）、`durationMs`、`provider`/`model`/`thinking`。`id` 让 GUI 在 plan 更新时稳定跟踪同一行；`description` 给没有 `task` 的旧 producer（如 pi-subagents 自己的 `subagents:record`）做回退；模型三个字段只在 producer 真的记录时才出现。
+- 不改变 ACP 协议字段：仍是私有 `_meta`，不认识它的客户端只看到原来的 plan content。
+- 测试：`test/unit/subagent-plan.test.ts` 覆盖 task/模型字段解析、合并保留、id/description/task/result/error/模型透传与 8000 字符截断。
+
+GUI 侧 `internal/session/events.go` 解析这些字段，`internal/ui/app.go` 的 Agents 行保持单行：状态之后依次是实时耗时（运行中按 `c.After` 自绘递增，结束后换 producer 报的 `durationMs`）、`Thinking <level>`、`provider/model`；模型字段缺失（pi-subagents、旧 producer）时只是不显示。`internal/ui/subagentdetail.go` 的弹窗按 id 查当前 entry，展示 task 与 result/error，并随 plan 更新刷新。
 
 ### 上下文用量
 

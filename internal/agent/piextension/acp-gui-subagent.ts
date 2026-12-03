@@ -1,0 +1,564 @@
+/**
+ * ACP GUI subagent extension — managed by ACP GUI; do not edit.
+ *
+ * ACP GUI writes this file into pi's user extensions directory
+ * (`<agent-dir>/extensions/acp-gui-subagent.ts`) before probing agents, so every
+ * `pi --mode rpc` process the vendored pi-acp starts gets the `acp_gui_delegate`
+ * tool without patching the adapter or its spawn arguments.
+ *
+ * The tool runs a child `pi` in an isolated context (fresh session, no
+ * extensions, a tool subset), streams its progress into the parent tool call,
+ * and returns the child's final text plus a short run summary. Lifecycle
+ * records go through `pi.appendEntry` as `acp:subagents` and `subagents:record`
+ * custom entries: pi-acp already decodes those into ACP plan entries, so the
+ * GUI's Agents panel works even when the pi-acp bridge extension is not
+ * installed.
+ *
+ * The extension is inert outside ACP: pi-acp exports `PI_ACP=1` to the pi
+ * process it drives, and a terminal `pi` never sets it.
+ */
+
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+const TOOL_NAME = "acp_gui_delegate";
+const AGENT_ID_PREFIX = "gui-";
+const AGENT_TYPE = "subagent";
+const MAX_RESULT_CHARS = 40_000;
+const MAX_STREAMED_CHARS = 2_000;
+const MAX_TASK_CHARS = 8_000;
+const MAX_PANEL_RESULT_CHARS = 8_000;
+const KILL_GRACE_MS = 5_000;
+
+/** Built-in tools a child gets when the parent does not ask for a subset. */
+const DEFAULT_TOOLS = ["read", "grep", "find", "ls", "bash"];
+const ALLOWED_TOOLS = new Set([...DEFAULT_TOOLS, "edit", "write"]);
+
+type ChildUsage = {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	turns: number;
+	tokens: number;
+};
+
+/**
+ * The provider, model and reasoning effort a child runs with, when they are
+ * known. The panel shows them beside the worker's name, so they travel with
+ * the lifecycle entries instead of only inside the tool result.
+ */
+type ChildModel = { provider?: string; model?: string; thinking?: string };
+
+type ChildMessagePart = { type?: unknown; text?: unknown; name?: unknown; arguments?: unknown };
+type ChildMessage = {
+	role?: unknown;
+	content?: unknown;
+	usage?: Record<string, unknown>;
+	model?: unknown;
+	stopReason?: unknown;
+	errorMessage?: unknown;
+};
+
+type SubagentParams = {
+	task: string;
+	title?: string;
+	model?: string;
+	tools?: string;
+};
+
+/** Node/Bun invocation of the pi currently running this extension. */
+function getPiInvocation(args: string[]): { command: string; args: string[] } {
+	const currentScript = process.argv[1];
+	if (currentScript && !currentScript.startsWith("/$bunfs/root/") && !/^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/.test(currentScript)) {
+		try {
+			if (existsSync(currentScript)) {
+				return { command: process.execPath, args: [currentScript, ...args] };
+			}
+		} catch {
+			// Fall through to the executable checks below.
+		}
+	}
+	const execName = basename(process.execPath).toLowerCase();
+	if (!/^(node|bun)(\.exe)?$/.test(execName)) {
+		// A compiled pi binary: spawn it again with the flags only.
+		return { command: process.execPath, args };
+	}
+	return { command: "pi", args };
+}
+
+/**
+ * Live descendant pids of `pid`, read from the OS. Only the cancel path needs
+ * this: the child shares the agent's process group (see the spawn call), so a
+ * group signal would hit the ACP agent too, and `proc.kill` stops at the child
+ * while its bash tool descendants survive.
+ *
+ * Best effort and bounded: `ps` runs synchronously for a few milliseconds, and
+ * a pid that is recycled inside the kill grace window could be signalled for
+ * nothing. Both are acceptable for an explicit user cancel.
+ */
+function collectDescendants(pid: number): number[] {
+	try {
+		const out = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf-8", timeout: 2_000 });
+		const children = new Map<number, number[]>();
+		for (const line of out.split("\n")) {
+			const [child, parent] = line.trim().split(/\s+/).map(Number);
+			if (!child || !parent || child === pid) continue;
+			const siblings = children.get(parent);
+			if (siblings) siblings.push(child);
+			else children.set(parent, [child]);
+		}
+		const found = new Set<number>();
+		const queue = [pid];
+		while (queue.length > 0) {
+			for (const child of children.get(queue.pop() as number) ?? []) {
+				if (found.has(child)) continue;
+				found.add(child);
+				queue.push(child);
+			}
+		}
+		return [...found];
+	} catch {
+		return [];
+	}
+}
+
+function firstLine(text: string, max = 80): string {
+	const line = text.split(/\r?\n/, 1)[0].trim();
+	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function truncate(text: string, max: number): string {
+	if (text.length <= max) return text;
+	return `${text.slice(0, max)}\n\n[Output truncated: ${text.length - max} characters omitted.]`;
+}
+
+/** Bound the task copied into the panel entries; the tool call keeps the full text. */
+function taskForPanel(task: string): string {
+	return task.length <= MAX_TASK_CHARS ? task : `${task.slice(0, MAX_TASK_CHARS)}…`;
+}
+
+/**
+ * Split pi's `provider/model` label. The parent's active model and the child's
+ * reported `message.model` both use that shape; a bare model id or a custom
+ * `--model` pattern keeps the whole string as the model.
+ */
+function splitModel(label: string): ChildModel {
+	const trimmed = label.trim();
+	if (!trimmed) return {};
+	const slash = trimmed.indexOf("/");
+	if (slash <= 0 || slash === trimmed.length - 1) return { model: trimmed };
+	return { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) };
+}
+
+/** Keep the entry payload free of empty strings. */
+function modelFields(model: ChildModel): ChildModel {
+	const out: ChildModel = {};
+	if (model.provider) out.provider = model.provider;
+	if (model.model) out.model = model.model;
+	if (model.thinking) out.thinking = model.thinking;
+	return out;
+}
+
+function numberField(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function textFromParts(content: unknown): { text: string; toolCalls: number; paths: string[] } {
+	let text = "";
+	let toolCalls = 0;
+	const paths: string[] = [];
+	if (!Array.isArray(content)) return { text, toolCalls, paths };
+	for (const raw of content as ChildMessagePart[]) {
+		if (raw?.type === "text" && typeof raw.text === "string") {
+			text += raw.text;
+			continue;
+		}
+		if (raw?.type === "toolCall") {
+			toolCalls += 1;
+			const args = raw.arguments as Record<string, unknown> | undefined;
+			const path = args?.path ?? args?.file_path;
+			if (typeof path === "string" && path) paths.push(path);
+		}
+	}
+	return { text, toolCalls, paths };
+}
+
+function normalizeTools(value: string | undefined): string[] {
+	if (!value) return [...DEFAULT_TOOLS];
+	const requested = value
+		.split(",")
+		.map((name) => name.trim())
+		.filter((name) => ALLOWED_TOOLS.has(name));
+	return requested.length > 0 ? requested : [...DEFAULT_TOOLS];
+}
+
+export default function (pi: ExtensionAPI): void {
+	// Outside the adapter there is nothing to delegate to and the pi-acp plan
+	// bridge would not forward our entries anyway. Stay inert in a terminal pi.
+	if (process.env.PI_ACP !== "1") return;
+
+	/** Append a custom entry, tolerating an older pi or a session-less context. */
+	const append = (customType: string, data: unknown): void => {
+		try {
+			pi.appendEntry(customType, data);
+		} catch {
+			// Best effort: the tool result is still useful without panel state.
+		}
+	};
+
+	// `task` is not part of pi-subagents' own record shape. pi-acp passes it through in
+	// `_meta.piAcp.subagent`, so the GUI can show the exact prompt in its detail dialog
+	// while the panel row keeps the short title.
+	const announce = (id: string, description: string, task: string, status: string, model: ChildModel): void => {
+		append("acp:subagents", {
+			id,
+			type: AGENT_TYPE,
+			description,
+			status,
+			task: taskForPanel(task),
+			...modelFields(model),
+		});
+	};
+	const record = (
+		id: string,
+		description: string,
+		task: string,
+		status: string,
+		details: { result?: string; error?: string; startedAt: number; completedAt: number },
+		model: ChildModel,
+	): void => {
+		append("subagents:record", {
+			id,
+			type: AGENT_TYPE,
+			description,
+			status,
+			task: taskForPanel(task),
+			...details,
+			...modelFields(model),
+		});
+	};
+
+	pi.registerTool({
+		name: TOOL_NAME,
+		label: "Delegate to subagent",
+		description: [
+			"Run a self-contained task in an isolated child pi and return its summary.",
+			"The child starts with a fresh context, its own session (not persisted), no extensions,",
+			`and the tools you pass (default: ${DEFAULT_TOOLS.join(", ")}).`,
+			"Use it for long, independent work that would otherwise fill the parent context,",
+			"or to get a second pass from a fresh context. The child cannot ask questions,",
+			"so the task must contain everything it needs: goal, scope, constraints, done criteria.",
+		].join(" "),
+		promptSnippet:
+			"Delegate a self-contained task to an isolated child pi and receive its summary",
+		promptGuidelines: [
+			`Use ${TOOL_NAME} only for tasks that are large enough to keep out of this context; passing a one-line task to it wastes tokens.`,
+			`${TOOL_NAME} returns the child's final message and a short run summary, not its transcript.`,
+		],
+		parameters: Type.Object({
+			task: Type.String({
+				description: "Complete, self-contained task: goal, scope, constraints, and what done looks like.",
+			}),
+			title: Type.Optional(Type.String({ description: "Short label shown in the subagent list." })),
+			tools: Type.Optional(
+				Type.String({
+					description: `Comma-separated child tool names. Default: ${DEFAULT_TOOLS.join(",")}. Allowed: ${[...ALLOWED_TOOLS].join(",")}.`,
+				}),
+			),
+			model: Type.Optional(
+				Type.String({ description: "Model pattern for the child. Default: the parent's active model." }),
+			),
+		}),
+
+		async execute(_toolCallId, params, signal, onUpdate, ctx: ExtensionContext) {
+			const input = params as SubagentParams;
+			const task = String(input.task ?? "").trim();
+			if (!task) {
+				return { content: [{ type: "text", text: "Task is empty." }], details: {}, isError: true };
+			}
+
+			const title = input.title?.trim() || firstLine(task);
+			const tools = normalizeTools(input.tools);
+			const id = AGENT_ID_PREFIX + randomUUID();
+			const startedAt = Date.now();
+			// The child inherits the parent's thinking level and model unless the
+			// caller asks for another model; report what it actually runs with so
+			// the panel can show the child's provider, model and effort.
+			const thinking = typeof ctx.thinkingLevel === "string" ? ctx.thinkingLevel : "";
+			const requestedModel = input.model?.trim() || (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
+			const childModelInfo = (label: string): ChildModel => ({ thinking, ...splitModel(label) });
+
+			if (signal?.aborted) {
+				announce(id, title, task, "aborted", childModelInfo(requestedModel));
+				record(
+					id,
+					title,
+					task,
+					"aborted",
+					{
+						error: "The subagent was cancelled before it started.",
+						startedAt,
+						completedAt: Date.now(),
+					},
+					childModelInfo(requestedModel),
+				);
+				return { content: [{ type: "text", text: "Cancelled before the subagent started." }], details: {}, isError: true };
+			}
+
+			announce(id, title, task, "started", childModelInfo(requestedModel));
+			onUpdate?.({
+				content: [{ type: "text", text: `Subagent started: ${title}` }],
+				details: { subagentId: id, status: "started" },
+			});
+
+			const args = ["--mode", "json", "-p", "--no-session", "-ne", "--tools", tools.join(",")];
+			if (requestedModel) args.push("--model", requestedModel);
+			if (thinking) args.push("--thinking", thinking);
+			args.push(`Task: ${task}`);
+
+			const usage: ChildUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0, tokens: 0 };
+			const files = new Set<string>();
+			let lastText = "";
+			let toolCalls = 0;
+			let stopReason = "";
+			let errorMessage = "";
+			let childModel = requestedModel;
+			let stderrTail = "";
+			let buffer = "";
+			let aborted = false;
+			let settled = false;
+			let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+			const invocation = getPiInvocation(args);
+			let proc: ReturnType<typeof spawn>;
+			try {
+				proc = spawn(invocation.command, invocation.args, {
+					cwd: ctx.cwd,
+					stdio: ["ignore", "pipe", "pipe"],
+					// Deliberately not detached: the child must stay in the agent's
+					// process group so the GUI's group kill (on quit, on a forced
+					// stop, or when pi dies on its own) reaps it instead of leaving
+					// a pi and its bash tools burning tokens in the background.
+					// A cancel therefore walks the tree itself, see terminate().
+					detached: false,
+				});
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				announce(id, title, task, "failed", childModelInfo(childModel));
+				record(
+					id,
+					title,
+					task,
+					"failed",
+					{
+						error: `Failed to start the child pi: ${message}`,
+						startedAt,
+						completedAt: Date.now(),
+					},
+					childModelInfo(childModel),
+				);
+				return {
+					content: [{ type: "text", text: `Failed to start the subagent: ${message}` }],
+					details: { subagentId: id, status: "failed" },
+					isError: true,
+				};
+			}
+
+			// Descendants are remembered because they are reparented to init once the
+			// child exits, so a second walk before the SIGKILL would miss them.
+			const descendants = new Set<number>();
+			const terminate = (sig: NodeJS.Signals) => {
+				const pid = proc.pid;
+				if (!pid) return;
+				if (process.platform === "win32") {
+					// No signals to forward: /T is the only way to reach the tree.
+					try {
+						spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+							stdio: "ignore",
+							windowsHide: true,
+						}).on("error", () => {
+							try {
+								proc.kill();
+							} catch {
+								// Already gone.
+							}
+						});
+					} catch {
+						// Already gone.
+					}
+					return;
+				}
+				for (const child of collectDescendants(pid)) descendants.add(child);
+				const send = (target: number) => {
+					try {
+						process.kill(target, sig);
+					} catch {
+						// Already gone.
+					}
+				};
+				send(pid);
+				for (const child of descendants) send(child);
+			};
+
+			const onAbort = () => {
+				aborted = true;
+				terminate("SIGTERM");
+				killTimer ??= setTimeout(() => terminate("SIGKILL"), KILL_GRACE_MS);
+			};
+			signal?.addEventListener("abort", onAbort, { once: true });
+
+			const streamUpdate = () => {
+				const text = lastText.trim();
+				onUpdate?.({
+					content: [
+						{
+							type: "text",
+							text: text ? truncate(text, MAX_STREAMED_CHARS) : `Subagent running: ${title}`,
+						},
+					],
+					details: { subagentId: id, status: "started", turns: usage.turns, toolCalls },
+				});
+			};
+
+			const processLine = (line: string) => {
+				if (!line.trim()) return;
+				let event: any;
+				try {
+					event = JSON.parse(line);
+				} catch {
+					return;
+				}
+				if (event?.type !== "message_end") return;
+				const message = event.message as ChildMessage | undefined;
+				if (!message) return;
+
+				if (message.role === "assistant") {
+					const parts = textFromParts(message.content);
+					if (parts.text) lastText = parts.text;
+					toolCalls += parts.toolCalls;
+					for (const path of parts.paths) files.add(path);
+					usage.turns += 1;
+					const rawUsage = (message.usage ?? {}) as Record<string, unknown>;
+					usage.input += numberField(rawUsage.input);
+					usage.output += numberField(rawUsage.output);
+					usage.cacheRead += numberField(rawUsage.cacheRead);
+					usage.cacheWrite += numberField(rawUsage.cacheWrite);
+					const cost = rawUsage.cost as { total?: unknown } | undefined;
+					usage.cost += numberField(cost?.total);
+					usage.tokens = numberField(rawUsage.totalTokens) || usage.input + usage.output;
+					if (typeof message.model === "string" && message.model) childModel = message.model;
+					if (typeof message.stopReason === "string") stopReason = message.stopReason;
+					if (typeof message.errorMessage === "string") errorMessage = message.errorMessage;
+					streamUpdate();
+				}
+			};
+
+			const outcome = await new Promise<{ code: number | null; signal: NodeJS.Signals | null; spawnError?: Error }>(
+				(resolve) => {
+					proc.stdout?.on("data", (chunk: Buffer) => {
+						buffer += chunk.toString("utf-8");
+						let index = buffer.indexOf("\n");
+						while (index >= 0) {
+							processLine(buffer.slice(0, index));
+							buffer = buffer.slice(index + 1);
+							index = buffer.indexOf("\n");
+						}
+					});
+					proc.stderr?.on("data", (chunk: Buffer) => {
+						stderrTail = (stderrTail + chunk.toString("utf-8")).slice(-4_000);
+					});
+					proc.on("error", (error) => {
+						if (!settled) {
+							settled = true;
+							resolve({ code: null, signal: null, spawnError: error });
+						}
+					});
+					proc.on("close", (code, signal) => {
+						if (!settled) {
+							settled = true;
+							resolve({ code, signal });
+						}
+					});
+				},
+			);
+
+			if (killTimer) clearTimeout(killTimer);
+			signal?.removeEventListener("abort", onAbort);
+			// Flush a final line without a trailing newline.
+			if (buffer.trim()) processLine(buffer);
+
+			const durationMs = Date.now() - startedAt;
+			let status: "completed" | "failed" | "aborted" = "completed";
+			let failure = "";
+			if (outcome.spawnError) {
+				status = "failed";
+				failure = `Failed to start the child pi: ${outcome.spawnError.message}`;
+			} else if (aborted || signal?.aborted) {
+				status = "aborted";
+				failure = "The subagent was cancelled.";
+			} else if (outcome.code !== 0) {
+				status = "failed";
+				failure = errorMessage || stderrTail.trim() || `The child pi exited with code ${outcome.code}.`;
+			} else if (stopReason === "error") {
+				status = "failed";
+				failure = errorMessage || "The child pi reported an error.";
+			} else if (stopReason === "aborted") {
+				status = "aborted";
+				failure = "The child pi run was aborted.";
+			}
+
+			const body = lastText.trim() || (status === "completed" ? "(the subagent produced no output)" : "");
+			// The child reports the model it actually ran, which can differ from
+			// the requested one when the parent left the pick to pi.
+			const finalModel = childModelInfo(childModel);
+			announce(id, title, task, status, finalModel);
+			record(
+				id,
+				title,
+				task,
+				status,
+				{
+					...(body ? { result: truncate(body, MAX_PANEL_RESULT_CHARS) } : {}),
+					...(failure ? { error: failure } : {}),
+					startedAt,
+					completedAt: Date.now(),
+				},
+				finalModel,
+			);
+
+			const summary = [
+				`[subagent ${status} · ${(durationMs / 1000).toFixed(1)}s · ${usage.turns} turns · ${toolCalls} tool calls` +
+					(files.size > 0 ? ` · ${files.size} files` : "") +
+					(childModel ? ` · ${childModel}` : "") +
+					"]",
+				failure ? `error: ${failure}` : "",
+			]
+				.filter(Boolean)
+				.join("\n");
+
+			const text = truncate([body, summary].filter(Boolean).join("\n\n"), MAX_RESULT_CHARS);
+			return {
+				content: [{ type: "text", text }],
+				details: {
+					subagentId: id,
+					status,
+					title,
+					model: childModel,
+					exitCode: outcome.code,
+					signal: outcome.signal,
+					durationMs,
+					usage,
+					toolCalls,
+					files: [...files],
+				},
+				isError: status !== "completed",
+			};
+		},
+	});
+}

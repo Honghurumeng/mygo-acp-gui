@@ -272,7 +272,9 @@ func TestParseEventPlanMeta(t *testing.T) {
 		`{"content":"[Explore] find auth","status":"in_progress","priority":"medium",` +
 		`"_meta":{"piAcp":{"section":"plan"}}},` +
 		`{"content":"[Explore] find auth (failed)","status":"completed","priority":"medium",` +
-		`"_meta":{"piAcp":{"section":"agents","subagent":{"result":"found 3 files","error":"boom","durationMs":2300}}}},` +
+		`"_meta":{"piAcp":{"section":"agents","subagent":{"id":"gui-1","description":"find auth",` +
+		`"task":"Inspect the auth flow.","result":"found 3 files","error":"boom","durationMs":2300,` +
+		`"provider":"anthropic","model":"claude-sonnet-4-5","thinking":"high"}}}},` +
 		`{"content":"other","status":"completed","priority":"low","_meta":{"vendor":{}}},` +
 		`{"content":"spaced","status":"completed","priority":"low","_meta":{"piAcp":{"section":" agents "}}}` +
 		`]}`
@@ -294,8 +296,12 @@ func TestParseEventPlanMeta(t *testing.T) {
 	if agentEntry.Agent == nil {
 		t.Fatal("agent preview not parsed")
 	}
-	if agentEntry.Agent.Result != "found 3 files" || agentEntry.Agent.Error != "boom" || agentEntry.Agent.DurationMS != 2300 {
-		t.Errorf("agent preview = %+v", agentEntry.Agent)
+	if agentEntry.Agent.ID != "gui-1" || agentEntry.Agent.Description != "find auth" ||
+		agentEntry.Agent.Task != "Inspect the auth flow." || agentEntry.Agent.Result != "found 3 files" ||
+		agentEntry.Agent.Error != "boom" || agentEntry.Agent.DurationMS != 2300 ||
+		agentEntry.Agent.Provider != "anthropic" || agentEntry.Agent.Model != "claude-sonnet-4-5" ||
+		agentEntry.Agent.Thinking != "high" {
+		t.Errorf("agent detail = %+v", agentEntry.Agent)
 	}
 	if entry := ev.Plan[3]; entry.Section != "" || entry.Agent != nil {
 		t.Errorf("unknown meta = %+v, want no section or agent", entry)

@@ -37,6 +37,24 @@ func (a *App) startDiscovery() {
 	}()
 }
 
+// installPiSubagentExtension writes the bundled pi extension into pi's user
+// extensions directory, so the pi processes the vendored adapter starts expose
+// the delegate tool. The file stays inert outside ACP (it checks PI_ACP), and
+// a failure only costs the feature: discovery still runs every agent.
+func (a *App) installPiSubagentExtension(ctx context.Context, env agent.Environment) {
+	if env.PiPath == "" || ctx.Err() != nil {
+		return
+	}
+	path, changed, err := agent.InstallPiSubagentExtension(env)
+	if err != nil {
+		a.appendAgentLog(agent.PiID, []byte("[subagent] "+err.Error()+"\n"))
+		return
+	}
+	if changed {
+		a.appendAgentLog(agent.PiID, []byte("[subagent] installed "+path+"\n"))
+	}
+}
+
 func (a *App) cancelDiscovery() {
 	a.discoverMu.Lock()
 	cancel := a.discoverCancel
@@ -49,6 +67,7 @@ func (a *App) cancelDiscovery() {
 
 func (a *App) discover(ctx context.Context) {
 	env := agent.ResolveEnvironment(ctx, a.resolveOpts)
+	a.installPiSubagentExtension(ctx, env)
 	results := agent.BuiltinLaunchResults(a.Resources, env, a.codexProvider())
 	statuses := make([]AgentStatus, len(results))
 
@@ -837,6 +856,7 @@ func (a *App) resetConversation(chat *Chat) {
 	chat.Plan = nil
 	chat.PlanOpen = false
 	chat.AgentsOpen = false
+	chat.agentStarts = nil
 	chat.Usage = nil
 	chat.Tokens = nil
 	chat.Title = ""
@@ -1414,6 +1434,9 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 	case session.UpdatePlan:
 		hadPlan, hadAgents := splitPlan(chat.Plan)
 		chat.Plan = append([]session.PlanEntry(nil), ev.Plan...)
+		// Stamp the rows that just started so their clocks can count up; a
+		// plan update carries no start time of its own.
+		trackAgentStarts(chat, time.Now())
 		plan, agents := splitPlan(chat.Plan)
 		if len(plan) == 0 {
 			chat.PlanOpen = false
