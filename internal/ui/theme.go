@@ -104,7 +104,7 @@ var themeFamilies = []themeFamily{
 	{
 		id:   ThemeDefault,
 		name: "Default",
-		note: "MyGo's standard light and dark colors.",
+		note: "Standard light and dark colors.",
 	},
 	{
 		id:   ThemeNord,

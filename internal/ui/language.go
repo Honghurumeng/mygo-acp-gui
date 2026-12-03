@@ -37,7 +37,7 @@ func (a *App) setLanguage(value string) {
 func (a *App) languageSettings(c *mui.Context) {
 	mui.Column(c).Gap(10).Children(func() {
 		mui.Text(c, T("Language")).FontSize(15).Bold()
-		mutedText(c, T("Choose the language of the app's texts and of the messages MyGo draws itself. System follows the desktop."), 10)
+		mutedText(c, T("Choose the display language. System follows the desktop."), 10)
 		mui.Row(c).Gap(6).Children(func() {
 			a.languageChoice(c, i18n.System, T("System"))
 			a.languageChoice(c, i18n.English, "English")
@@ -45,7 +45,6 @@ func (a *App) languageSettings(c *mui.Context) {
 		})
 		effective := Tf("Shown now: %s.", languageName(i18n.Language()))
 		caption(c, effective)
-		mutedText(c, T("Conversations, agent processes and the settings file are untouched; only the texts change."), 10)
 	})
 }
 
