@@ -1,6 +1,10 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 func TestCleanSessionTitleStripsAttachmentPaths(t *testing.T) {
 	cases := []struct {
@@ -20,14 +24,43 @@ func TestCleanSessionTitleStripsAttachmentPaths(t *testing.T) {
 			want: imageSessionTitle,
 		},
 		{raw: "  修复会话名称  ", want: "修复会话名称"},
-		{raw: "https://example.com/docs 看看", want: "https://example.com/docs 看看"},
-		{raw: "/name My Session", want: "/name My Session"},
+		{raw: "https://a.bc x", want: "https://a.bc x"},
+		{raw: "/name My", want: "/name My"},
 		{raw: "", want: ""},
 	}
 	for _, tc := range cases {
 		if got := cleanSessionTitle(tc.raw); got != tc.want {
 			t.Errorf("cleanSessionTitle(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
+	}
+}
+
+func TestCleanSessionTitleLimitsLength(t *testing.T) {
+	long := strings.Repeat("很长的会话标题", 20)
+	got := cleanSessionTitle(long)
+	if !utf8.ValidString(got) {
+		t.Fatalf("title broke UTF-8: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n != maxSessionTitleRunes {
+		t.Errorf("title has %d runes, want %d: %q", n, maxSessionTitleRunes, got)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Errorf("long title has no ellipsis: %q", got)
+	}
+	if again := cleanSessionTitle(got); again != got {
+		t.Errorf("limit is not idempotent: %q -> %q", got, again)
+	}
+	if short := cleanSessionTitle("修复会话名称"); short != "修复会话名称" {
+		t.Errorf("short title = %q", short)
+	}
+}
+
+// A path longer than the title budget must still be stripped before the cut,
+// or the prompt text after it would be lost and the title become [Image].
+func TestCleanSessionTitleStripsLongAttachmentPathFirst(t *testing.T) {
+	path := "/var/folders/" + strings.Repeat("very-long-directory-name/", 10) + "pi-clipboard.png"
+	if got := cleanSessionTitle(path + " 把背景改成蓝色天空"); got != "把背景改成蓝色天空" {
+		t.Errorf("title = %q, want the text after the path", got)
 	}
 }
 

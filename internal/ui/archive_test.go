@@ -199,7 +199,7 @@ func TestSavedSessionUsesRecordedAgent(t *testing.T) {
 		AgentID:   "other",
 		SessionID: "fake-history",
 		Cwd:       workspace,
-		Title:     "Other agent session",
+		Title:     "Other history",
 		UpdatedAt: "2026-01-01T00:00:00Z",
 		Show:      true,
 	})
@@ -212,7 +212,7 @@ func TestSavedSessionUsesRecordedAgent(t *testing.T) {
 	})
 	waitSavedSessions(t, app, tt, 1)
 	tt.Frame()
-	if err := tt.Click("Open saved session: Other agent session"); err != nil {
+	if err := tt.Click("Open saved session: Other history"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, app, tt, func() bool {

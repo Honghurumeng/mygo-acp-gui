@@ -39,15 +39,21 @@ func (a *App) loadArchive() {
 }
 
 // sanitizeArchiveTitles rewrites titles saved by older versions that used the
-// first user message verbatim. Those sessions are often just a clipboard
-// image path, which would otherwise flash in the sidebar before session/list
-// replaces it. It reports whether the archive changed.
+// first user message verbatim or kept more than maxSessionTitleRunes. Those
+// sessions are often just a clipboard image path, which would otherwise flash
+// in the sidebar before session/list replaces it. It reports whether the
+// archive changed.
 func (a *App) sanitizeArchiveTitles() bool {
 	changed := false
 	for i := range a.Archived {
-		cleaned := cleanSessionTitle(a.Archived[i].Title)
-		if cleaned != strings.TrimSpace(a.Archived[i].Title) {
+		title := a.Archived[i].Title
+		if cleaned := cleanSessionTitle(title); cleaned != strings.TrimSpace(title) {
 			a.Archived[i].Title = cleaned
+			changed = true
+		}
+		name := a.Archived[i].ShowName
+		if cleaned := limitSessionTitle(name); cleaned != strings.TrimSpace(name) {
+			a.Archived[i].ShowName = cleaned
 			changed = true
 		}
 	}
@@ -573,7 +579,7 @@ func (a *App) archivedShowName(agentID, sessionID string) string {
 	if index < 0 {
 		return ""
 	}
-	return strings.TrimSpace(a.Archived[index].ShowName)
+	return limitSessionTitle(a.Archived[index].ShowName)
 }
 
 func (a *App) setArchivedShowName(agentID, sessionID, name string) {
@@ -581,7 +587,7 @@ func (a *App) setArchivedShowName(agentID, sessionID, name string) {
 	if index < 0 {
 		return
 	}
-	a.Archived[index].ShowName = strings.TrimSpace(name)
+	a.Archived[index].ShowName = limitSessionTitle(name)
 	a.saveArchive()
 	a.syncArchiveRows()
 }

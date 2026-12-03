@@ -597,6 +597,7 @@
  "Unstage all files in this section": "取消暂存此区段的所有文件",
  "Unstaged: ": "未暂存：",
  "Untracked": "未跟踪",
+ "Up to %d characters": "最多 %d 个字符",
  "Update available: %s": "有新版本：%s",
  "Use New file or New folder above.": "请使用上方的“新建文件”或“新建文件夹”。",
  "Use an OpenAI-compatible provider for Codex instead of the provider in ~/.codex/config.toml. The app passes this configuration to its own Codex child processes and never writes your Codex config. Models, Reasoning levels and Title model also apply when the switch is off, so you can extend your existing Codex provider.": "为 Codex 使用 OpenAI 兼容的供应商，替代 ~/.codex/config.toml 中的供应商。应用只把该配置传给自己的 Codex 子进程，绝不写入你的 Codex 配置。模型、推理等级和标题模型在开关关闭时也生效，因此可以扩展现有的 Codex 供应商。",

@@ -38,13 +38,13 @@ func TestChatWithFakeAgent(t *testing.T) {
 	if !tt.HasText("收到：hello") {
 		t.Errorf("reply not rendered; texts: %q", tt.Texts())
 	}
-	if current(app).Title != "Fake session title" {
+	if current(app).Title != "Fake session" {
 		t.Errorf("session title = %q", current(app).Title)
 	}
 	if current(app).Usage == nil || current(app).Usage.Used != 1200 {
 		t.Errorf("usage = %+v", current(app).Usage)
 	}
-	if !tt.HasText("Fake session title") {
+	if !tt.HasText("Fake session") {
 		t.Errorf("title not rendered; texts: %q", tt.Texts())
 	}
 	if !tt.HasText("12%") {

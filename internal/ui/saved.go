@@ -374,7 +374,7 @@ func (a *App) savedSessionRow(c *mui.Context, item savedSession) {
 }
 
 func savedSessionTitle(item savedSession) string {
-	title := strings.TrimSpace(item.ShowName)
+	title := limitSessionTitle(item.ShowName)
 	if title == "" {
 		title = cleanSessionTitle(item.Title)
 	}

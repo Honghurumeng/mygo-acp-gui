@@ -377,7 +377,9 @@ func (a *App) renameDialog(c *mui.Context) {
 			mui.Text(c, T("Rename conversation")).FontSize(a.workspaceFont(16)).Bold()
 			mui.TextInput(c, &a.RenameText).
 				Label(T("Conversation name")).
-				Placeholder(T("Conversation name"))
+				Placeholder(T("Conversation name")).
+				MaxLength(maxSessionTitleRunes)
+			mutedText(c, Tf("Up to %d characters", maxSessionTitleRunes), a.workspaceFont(9))
 			mui.Row(c).Gap(8).Justify(mui.End).Children(func() {
 				if quietButton(c, T("Cancel")).Clicked() {
 					a.RenameOpen = false
@@ -385,7 +387,7 @@ func (a *App) renameDialog(c *mui.Context) {
 					a.RenameSaved = false
 				}
 				if primaryButton(c, T("Save")).Clicked() {
-					if title := strings.TrimSpace(a.RenameText); title != "" {
+					if title := limitSessionTitle(a.RenameText); title != "" {
 						switch {
 						case a.RenameSaved:
 							a.setArchivedShowName(a.RenameAgentID, a.RenameSessionID, title)

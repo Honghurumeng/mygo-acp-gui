@@ -600,7 +600,7 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
 
   sendUpdate({
     sessionId: turn.sessionId,
-    update: { sessionUpdate: 'session_info_update', title: 'Fake session title' },
+    update: { sessionUpdate: 'session_info_update', title: 'Fake session' },
   });
   if (sessionUsage) {
     const again = text.includes('again');

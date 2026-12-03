@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
@@ -269,16 +271,48 @@ func TestRenameConversation(t *testing.T) {
 	if !tt.HasText("Rename conversation") {
 		t.Fatalf("rename dialog missing; texts: %q", tt.Texts())
 	}
-	app.RenameText = "Renamed conversation"
+	app.RenameText = "Renamed chat"
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
-	if chat.Title != "Renamed conversation" {
+	if chat.Title != "Renamed chat" {
 		t.Errorf("title = %q", chat.Title)
 	}
 	if app.RenameOpen {
 		t.Error("rename dialog stayed open")
+	}
+}
+
+func TestRenameConversationLimitsTitle(t *testing.T) {
+	app, tt := newFakeApp(t)
+	chat := current(app)
+	tt.Frame()
+	if err := tt.Click("Conversation actions for " + chat.name()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Rename"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	app.RenameText = strings.Repeat("长标题", 40)
+	tt.Frame()
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(chat.Title) || !strings.HasSuffix(chat.Title, "…") {
+		t.Fatalf("title = %q, want a rune-safe cut with an ellipsis", chat.Title)
+	}
+	if n := utf8.RuneCountInString(chat.Title); n != maxSessionTitleRunes {
+		t.Errorf("title has %d runes, want %d", n, maxSessionTitleRunes)
+	}
+
+	// The stored local name is bounded too, so reopening the dialog or a
+	// session/list merge can never bring the long name back.
+	app.setArchivedShowName("fake", "fake-history", strings.Repeat("长标题", 40))
+	if got := app.archivedShowName("fake", "fake-history"); got != chat.Title {
+		t.Errorf("stored show name = %q, want %q", got, chat.Title)
 	}
 }
 
