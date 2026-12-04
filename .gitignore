@@ -28,6 +28,7 @@ coverage.out
 docs/*.png
 
 # 注意：resources/agents/pi-acp/ 与 codex-acp/ 是 vendored bundle，必须提交，不要忽略
+# pi-acp-main 是 vendored pi-acp 的 fork 源码，随主仓库提交；node_modules/、dist/ 由它自己的 .gitignore 忽略
 
-pi-acp-main
+# codex-acp-main 仍是本地补丁源码，不随主仓库提交
 codex-acp-main

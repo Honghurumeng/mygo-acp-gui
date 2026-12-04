@@ -2,7 +2,7 @@
 
 目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在实时与历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
-状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
+状态：已实施。源码在仓库根目录的 `pi-acp-main/`（随主仓库提交；`node_modules/`、`dist/` 不提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
 - bundle sha256：`e73b80535fff104c089a9118cd16383ea4461839ebd87cbae204770bf707049e`
 - 体积：475 KiB（486,399 B）

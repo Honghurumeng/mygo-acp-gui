@@ -182,6 +182,6 @@ node <resources>/agents/pi-acp/pi-acp.bundle.mjs --terminal-login
 ## 来源
 
 - 上游 `@geohar/pi-acp@0.4.0`（MIT），npm 包；上游 fork：`https://github.com/georgeharker/pi-acp`，原始项目：`https://github.com/svkozak/pi-acp`。
-- 本仓库 bundle 由本地 fork `pi-acp-main` 打出：上游 0.4.0 + usage 映射补丁（见 [pi-fork.md](pi-fork.md)）。`pi-acp-main` 被 `.gitignore` 忽略，不随主仓库提交。
+- 本仓库 bundle 由仓库内的 fork `pi-acp-main` 打出：上游 0.4.0 + usage 映射补丁（见 [pi-fork.md](pi-fork.md)）。fork 源码随仓库提交，`node_modules/` 与 `dist/` 不提交。
 - 包的 `src/pi-extension.ts` 是给 `pi install npm:pi-acp` 用的 extension，外部 ACP adapter 模式不需要它，未打进 bundle。
 - 本仓库的 bundle 入口即该包的 `dist/index.js`。
