@@ -74,6 +74,13 @@ func (a *App) rememberSelection(chat *Chat) {
 	}
 	if len(selection.ConfigOptions) == 0 && selection.Mode == "" &&
 		selection.SubagentModel == "" && selection.SubagentThinking == "" {
+		// Everything inherited again: forget the old pick instead of keeping
+		// it around for the next restore to apply. Otherwise clearing the
+		// subagent model would come back after a restart.
+		if _, ok := a.lastSelections[chat.Agent.ID]; ok {
+			delete(a.lastSelections, chat.Agent.ID)
+			a.persistSettings()
+		}
 		return
 	}
 	if a.lastSelections == nil {

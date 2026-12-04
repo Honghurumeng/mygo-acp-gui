@@ -425,8 +425,14 @@ func TestLastSelectionsRoundTrip(t *testing.T) {
 	store := Open(path)
 	want := map[string]Selection{
 		"pi": {
-			ConfigOptions: map[string]string{"model": "anthropic/claude", "thought_level": "high"},
-			Mode:          "plan",
+			ConfigOptions:    map[string]string{"model": "anthropic/claude", "thought_level": "high"},
+			Mode:             "plan",
+			SubagentModel:    "demo/large",
+			SubagentThinking: "xhigh",
+		},
+		"codex": {
+			// Only the subagent pick is set, which must survive on its own.
+			SubagentModel: "demo/large",
 		},
 	}
 	if err := store.Save(File{LastSelections: want}); err != nil {
@@ -436,12 +442,18 @@ func TestLastSelectionsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(got.LastSelections) != 1 {
+	if len(got.LastSelections) != 2 {
 		t.Fatalf("lastSelections = %+v", got.LastSelections)
 	}
 	pi := got.LastSelections["pi"]
 	if pi.Mode != "plan" || pi.ConfigOptions["model"] != "anthropic/claude" || pi.ConfigOptions["thought_level"] != "high" {
 		t.Errorf("lastSelections[pi] = %+v", pi)
+	}
+	if pi.SubagentModel != "demo/large" || pi.SubagentThinking != "xhigh" {
+		t.Errorf("lastSelections[pi] lost the subagent pick: %+v", pi)
+	}
+	if codex := got.LastSelections["codex"]; codex.SubagentModel != "demo/large" {
+		t.Errorf("subagent-only selection was dropped: %+v", got.LastSelections)
 	}
 }
 
@@ -450,7 +462,8 @@ func TestLastSelectionsDropEmptyEntries(t *testing.T) {
 	document := `{"version": 1, "lastSelections": {
 		" pi ": {"configOptions": {"model": " demo/large ", "": "x", "thought_level": " "}, "mode": " plan "},
 		"": {"mode": "plan"},
-		"other": {"configOptions": {}}
+		"other": {"configOptions": {}},
+		"pi-agent": {"subagentModel": " demo/large ", "subagentThinking": " "}
 	}}`
 	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
@@ -459,12 +472,17 @@ func TestLastSelectionsDropEmptyEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(file.LastSelections) != 1 {
+	if len(file.LastSelections) != 2 {
 		t.Fatalf("lastSelections = %+v", file.LastSelections)
 	}
 	pi := file.LastSelections["pi"]
 	if pi.Mode != "plan" || len(pi.ConfigOptions) != 1 || pi.ConfigOptions["model"] != "demo/large" {
 		t.Errorf("lastSelections[pi] = %+v", pi)
+	}
+	// A subagent pick alone keeps its entry, and the effort is trimmed away
+	// when it is blank.
+	if sub := file.LastSelections["pi-agent"]; sub.SubagentModel != "demo/large" || sub.SubagentThinking != "" {
+		t.Errorf("lastSelections[pi-agent] = %+v", sub)
 	}
 }
 

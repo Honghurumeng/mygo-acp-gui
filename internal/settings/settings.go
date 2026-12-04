@@ -456,7 +456,11 @@ func sanitizeSelections(selections map[string]Selection) map[string]Selection {
 		if agentID == "" {
 			continue
 		}
-		out := Selection{Mode: strings.TrimSpace(selection.Mode)}
+		out := Selection{
+			Mode:             strings.TrimSpace(selection.Mode),
+			SubagentModel:    strings.TrimSpace(selection.SubagentModel),
+			SubagentThinking: strings.TrimSpace(selection.SubagentThinking),
+		}
 		for id, value := range selection.ConfigOptions {
 			id = strings.TrimSpace(id)
 			value = strings.TrimSpace(value)
@@ -468,7 +472,8 @@ func sanitizeSelections(selections map[string]Selection) map[string]Selection {
 			}
 			out.ConfigOptions[id] = value
 		}
-		if len(out.ConfigOptions) == 0 && out.Mode == "" {
+		if len(out.ConfigOptions) == 0 && out.Mode == "" &&
+			out.SubagentModel == "" && out.SubagentThinking == "" {
 			continue
 		}
 		clean[agentID] = out

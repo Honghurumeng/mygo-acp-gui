@@ -13,6 +13,7 @@ import (
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/modelconfig"
+	"github.com/reed/acp-gui/internal/settings"
 )
 
 // newPiApp starts an app whose only agent is pi. The chip and the state file
@@ -295,4 +296,83 @@ func TestPiSubagentStateIsPerConversation(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("closed conversation left its state file: %v", err)
 	}
+}
+
+// TestSubagentModelPickSurvivesRestart covers the settings round trip the
+// chips rely on: the pick has to reach settings.json, not just the in-memory
+// lastSelections map, or a restart quietly drops it.
+func TestSubagentModelPickSurvivesRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	agents := []agent.LaunchSpec{{ID: agent.PiID, Name: "pi"}}
+	app := New(Options{Version: "test", Workspace: workspace, DataDir: dataDir, Agents: agents})
+	app.AgentConfigs[agent.PiID] = draftConfigOptions("demo/small", []string{"low", "medium", "high"}, "medium")
+	app.AgentModelConfigs[agent.PiID] = map[string]modelconfig.Model{
+		"demo/large": {ConfigOptions: draftConfigOptions("demo/large", []string{"low", "high", "xhigh"}, "high")},
+	}
+	tt := mui.NewTester(app.View, 1060, 760)
+	chat := current(app)
+	tt.Frame()
+
+	if err := tt.Click("Subagent: inherit"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("demo/large"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("high"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if chat.SubagentModel != "demo/large" || chat.SubagentThinking != "high" {
+		t.Fatalf("pick = %q / %q, want demo/large / high", chat.SubagentModel, chat.SubagentThinking)
+	}
+	app.Shutdown()
+	app.Flush()
+
+	// The file itself has to carry the two fields.
+	file, err := settings.Open(filepath.Join(dataDir, "settings.json")).Load()
+	if err != nil {
+		t.Fatalf("load settings: %v", err)
+	}
+	pi := file.LastSelections[agent.PiID]
+	if pi.SubagentModel != "demo/large" || pi.SubagentThinking != "high" {
+		t.Fatalf("settings.json lost the pick: %+v (all: %+v)", pi, file.LastSelections)
+	}
+
+	// A fresh app starts its draft from that file.
+	restarted := New(Options{Version: "test", Workspace: workspace, DataDir: dataDir, Agents: agents})
+	restarted.AgentConfigs[agent.PiID] = app.AgentConfigs[agent.PiID]
+	restarted.AgentModelConfigs[agent.PiID] = app.AgentModelConfigs[agent.PiID]
+	draft := current(restarted)
+	if draft.SubagentModel != "demo/large" || draft.SubagentThinking != "high" {
+		t.Fatalf("restored draft = %q / %q, want demo/large / high", draft.SubagentModel, draft.SubagentThinking)
+	}
+
+	// Inheriting again has to clear the saved pick, or the restart above
+	// would bring it back.
+	rt := mui.NewTester(restarted.View, 1060, 760)
+	rt.Frame()
+	if err := rt.Click("Subagent: demo/large · high"); err != nil {
+		t.Fatal(err)
+	}
+	rt.Frame()
+	if err := rt.Click("Inherit parent"); err != nil {
+		t.Fatal(err)
+	}
+	rt.Frame()
+	if draft.SubagentModel != "" || draft.SubagentThinking != "" {
+		t.Fatalf("after inheriting: %q / %q", draft.SubagentModel, draft.SubagentThinking)
+	}
+	file, err = settings.Open(filepath.Join(dataDir, "settings.json")).Load()
+	if err != nil {
+		t.Fatalf("reload settings: %v", err)
+	}
+	if pi := file.LastSelections[agent.PiID]; pi.SubagentModel != "" || pi.SubagentThinking != "" {
+		t.Fatalf("settings.json kept the cleared pick: %+v", pi)
+	}
+	restarted.Shutdown()
+	restarted.Flush()
 }
