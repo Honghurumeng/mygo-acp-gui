@@ -5,7 +5,7 @@
 状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
 - bundle sha256：`e73b80535fff104c089a9118cd16383ea4461839ebd87cbae204770bf707049e`
-- 体积：474 KiB
+- 体积：475 KiB（486,399 B）
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -26,7 +26,7 @@ pi 没有自动起名：JSONL 里的 `session_info` 只在用户显式命名（`
 
 fork 改动：
 
-- 新增 `src/acp/fallback-title.ts`：去掉开头的附件路径（要求绝对路径、至少两个斜杠，避免误伤 `/name` 和 URL），保留后面的正文；只有路径时返回 `[Image]`；标题按 80 个 Unicode code point 截断。
+- 新增 `src/acp/fallback-title.ts`：去掉开头的附件路径（要求 `/` 或 `~/` 开头、至少两个斜杠，避免误伤 `/name` 和 URL），保留后面的正文；只有路径时返回 `[Image]`；标题按 80 个 Unicode code point 截断。
 - `src/acp/pi-sessions.ts` 的 `pickFallbackTitleFromHead()` 改用 `fallbackTitleFromContent()`，同时识别 content 里的 `image` 块。
 - `src/acp/session.ts` 新增 `announceFallbackTitle()`：仅新建会话（`newSession`）启用；首次 `session/prompt` 前用 `get_state.sessionName` 判断是否已有显式名字，没有就合成一条 `session_info_update`（标题来自 ACP prompt 文本，不含 pi 注入的图片路径）。恢复的会话不合成，避免用「继续」覆盖原有的首条消息标题。`get_state` 失败时下次 prompt 重试；已有显式名字时绝不覆盖。
 - `announceFallbackTitle()` 在 `prompt()` 里 fire-and-forget，不再 `await`：查 `get_state` 会让 `prompt()` 在 `startTurn()` 前让出事件循环，紧跟其后的 cancel / agent 退出会看到空的 `pendingTurn`，turn 永远不结算（组件测试里表现为 cancel、排队、proc-exit 一组用例失败）。标题是元数据，晚一个微任务发不影响 UI。
@@ -74,7 +74,7 @@ fork 改动：
 - `src/pi-rpc/process.ts`：新增 `get_entries` 命令类型和 `getEntries()`，返回 pi 的 `{entries, leafId}`。
 - `src/acp/session.ts`：新增 `hydrateFromHistory()`，按 `leafId` 沿 `parentId` 取当前分支（与 pi 的 `getBranch()` 一致），把分支上的 `acp:subagents` / `subagents:record` / `acp:plan` 依次喂给 `handleSubagentEntry`，最后只发一条 `plan`。`handleSubagentEntry` 增加 `{history, quiet}` 选项：`history` 忽略 `{clear:true}` / `{op:'clear'}`（producer 在 `session_shutdown` 追加的运行时重置，重放会把要恢复的内容清空），`quiet` 跳过逐条 emit。回放后把仍是 `created/started/running/...` 的子代理标成 `aborted`：新进程里不可能还有旧进程的子代理在跑，避免僵尸运行行和错误的实时计时。
 - `src/acp/agent.ts`：`restoreSession` 创建 pi 子进程后 `await session.hydrateFromHistory()`，失败只忽略、不影响会话恢复。`session/load` 和 prompt 的惰性恢复都走这里。
-- `get_entries` 返回整个分支（含消息），是加载期的一次性开销；旧版 pi 没有该 RPC 时静默跳过。
+- `get_entries` 返回全部 entry 和当前 `leafId`（含消息），分支过滤在适配器内完成，是加载期的一次性开销；旧版 pi 没有该 RPC 时静默跳过。
 - 测试：`test/component/session-load-subagents.test.ts`（分支过滤、clear 跳过、中断状态、旧 pi 无 `get_entries`）。
 
 ### 上下文用量
@@ -117,7 +117,7 @@ return { stopReason, ...(usage ? { usage } : {}) }
 
 - `src/pi-rpc/process.ts`：新增 `get_available_thinking_levels` 命令和 `getAvailableThinkingLevels()`；`ThinkingLevel` / `setThinkingLevel()` 补上 pi 1.5 的 `max`。
 - `src/acp/agent.ts`：`getThinkingState()` 从 pi RPC 读取当前模型支持的真实 level 列表，不再写死 `off..xhigh`；当前值仍来自 `get_state.thinkingLevel`。
-- 回退顺序：`get_available_thinking_levels` → `state.model.thinkingLevelMap` 中非 null 的 key → 旧版固定列表。当前值若不在列表中会补进去，避免 UI 显示空值。
+- 回退顺序：`get_available_thinking_levels` → `state.model.thinkingLevelMap` 中值为字符串的档位（`reasoning: false` 时直接只有 `off`）→ 旧版固定列表。当前值若不在列表中会补进去，避免 UI 显示空值。
 - 切模型后 `emitConfigOptionsUpdate()` 会重新调用同一套逻辑，所以 thinking 选项和当前值跟着新模型变。
 - 真实 pi 实测：默认 `deepseek-v4.1-flash` 返回 `low/high/max`、当前 `max`；切到 `opencode-go/hy4` 返回 `off/high`、当前 `high`；切到 `openai/gpt-5` 返回 `minimal/low/medium/high`、当前 `high`。
 

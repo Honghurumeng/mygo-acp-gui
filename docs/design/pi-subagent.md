@@ -103,7 +103,7 @@ vendored pi-acp 在 `restoreSession` 里额外调用 pi 的 `get_entries`（`src
 - 历史里只有 `started`、没有最终 record 的子代理（旧进程被休眠/退出杀掉）恢复成 `aborted`，行显示 `Cancelled` / `(aborted)`，不会变成永远在跑的僵尸行，也不会从重连时刻重新计时。
 - `get_entries` 不可用（旧版 pi）或调用失败时静默跳过，不阻塞会话恢复，只是没有 Agents/Plan 历史。
 
-所以打开存档会话和休眠唤醒都能恢复 Agents 列表与计划；详情弹窗里的 `task` / `result` 也来自这些 entry。`get_entries` 会返回整个分支的 entry（含消息），属于一次性的加载期开销。
+所以打开存档会话和休眠唤醒都能恢复 Agents 列表与计划；详情弹窗里的 `task` / `result` 也来自这些 entry。`get_entries` 会返回全部 entry（含消息）和当前 `leafId`，适配器再按 `parentId` 过滤出当前分支；这属于一次性的加载期开销。
 
 GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Agents 行的标题是 `planAgentRowTitle` 拼的 `[N] 任务名`（回合放行首，尾巴是窄托盘先截断的一段；没有 `parentTurn` 时只画任务名），行里只画状态和一条尾巴，尾巴按 `formatElapsed · M tok · provider/model·thinking` 拼接，hover 用 `t.SurfaceHover`（托盘底是 `t.Surface`）。行上只放 token 总数，`planAgentTokenTooltip` 把 `in / cache read / cache write / out` 拼成 tooltip 挂在同一段尾巴上；只有总数没有计数器（旧 producer）时不加 tooltip，避免一排 0。推理强度跟模型名用 `·` 相连（`deepseek·max`），只有强度没有模型时才退回旧的 `Thinking <level>` 独立标签。点击后 `internal/ui/subagentdetail.go` 按 id（旧条目退化为 content）找到当前 plan entry，弹窗显示 `task` 与 `result`/`error`。
 

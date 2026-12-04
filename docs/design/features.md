@@ -115,7 +115,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 记录结构：`{agentId, sessionId, cwd, title, showName, createdAt, updatedAt, userTurns, usage, tokens, show}`；`userTurns` 条目为 `{number, sentAt, durationMs}`；`(agentId, sessionId)` 唯一，这样不同 agent 的相同 session ID 不会互相覆盖。
 
-- 标题清洗：agent 常拿首条 user 消息当兜底标题；带图片的 prompt 会以图片临时路径开头（例如 `/var/folders/.../pi-clipboard-....png`）。`internal/ui/title.go` 先去掉开头的绝对路径、保留后面的正文，只有路径时显示 `[Image]`，再把标题截到 **15 个 rune**（含 `…`，按 rune 切分保证 UTF-8 合法）；截断是幂等的，`session/list` 再次同步不会继续变短。读存档、合并 `session/list`、接收 `session_info_update`、打开存档和重命名时都会清洗；旧存档里的路径标题和超长 `title`/`showName` 在启动时改写回 `sessions.json`。pi-acp 自己的兜底标题上限是 80 rune，GUI 收到后同样收口到 15。
+- 标题清洗：agent 常拿首条 user 消息当兜底标题；带图片的 prompt 会以图片临时路径开头（例如 `/var/folders/.../pi-clipboard-....png`）。`internal/ui/title.go` 先去掉开头的绝对路径（或 `~/`）、保留后面的正文，只有路径时显示 `[Image]`，再把标题截到 **15 个 rune**（含 `…`，按 rune 切分保证 UTF-8 合法）；截断是幂等的，`session/list` 再次同步不会继续变短。读存档、合并 `session/list`、接收 `session_info_update`、打开存档和重命名时都会清洗；旧存档里的路径标题和超长 `title`/`showName` 在启动时改写回 `sessions.json`。pi-acp 自己的兜底标题上限是 80 rune，GUI 收到后同样收口到 15。
 
 - 启动时先读存档并立即按 `cwd` 分组展示，不等 agent 发现，也不自动调 `session/list`。已打开会话不重复显示。
 - session/new / load 成功、标题更新和一轮结束后，自动把 session ID、agent、cwd、agent title 和 `updatedAt` 写进存档；不覆盖 `show/showName`。

@@ -6,7 +6,7 @@ pi-acp 已按「单文件 bundle」方式 vendor 到仓库，构建一次后固�
 
 ```
 resources/agents/pi-acp/
-  pi-acp.bundle.mjs      唯一运行时入口（~471 KiB）
+  pi-acp.bundle.mjs      唯一运行时入口（~475 KiB）
   package.json           生成的元数据，仅供 agentInfo 读取（不要删）
   VERSION                0.4.0
   LICENSE                pi-acp 的 MIT 协议
@@ -45,7 +45,7 @@ cmd := exec.Command(nodePath, bundle)
 
 - 只拷 `dist/index.js` 不够：它仍 `import "@agentclientprotocol/sdk"`，而 SDK 依赖 `zod`；完整依赖树约 7.1 MB。
 - 不走 npx：npx 需要联网、版本漂移、启动慢，且从 Finder 启动时 PATH 不可靠。
-- 单文件 bundle：离线可用、启动确定、体积小（471 KiB）；代价只是升级时要跑一次脚本，已自动化。
+- 单文件 bundle：离线可用、启动确定、体积小（475 KiB）；代价只是升级时要跑一次脚本，已自动化。
 
 ## 构建 / 升级
 
@@ -102,7 +102,7 @@ UI 中这个 agent 叫 `pi`，侧栏状态和已连接状态栏显示的是 `pi 
 
 - **Node.js 22+**（构建目标 node22；启动前校验 `node --version`）。
 - **pi 已安装并在 PATH 上**：pi-acp 会 spawn `pi --mode rpc`。
-- pi 版本以 pinned pi-acp 的 README 为准（0.4.0 要求 0.81.0+）。
+- pi 版本以 pinned pi-acp 的 README 为准（0.4.0 要求 0.80.4+）。
 - pi 已配置模型凭据（`~/.pi/agent` 或 `PI_CODING_AGENT_DIR`）。
 - Node 与 pi 都由用户自备：应用不捆绑、不下载、不安装、不升级 Node，也不检测或代管模型凭据/配额。
 
@@ -128,9 +128,9 @@ GUI 从 Finder 启动时 PATH 往往不含 `/usr/local/bin`、`~/.npm-global/bin
 
 pi-acp 的 model `configOption` 来自 pi RPC `get_available_models`；`thought_level` 不再写死，而是来自 `get_available_thinking_levels`，因此选项随当前模型变化（pi 1.5+ 可能是 `low/high/max`，也可能带 `off/minimal/medium/xhigh`）。当前值来自 `get_state.thinkingLevel`。
 
-切换模型后，pi-acp 会重读模型、thinking levels 和当前 thinking level，返回新的 `configOptions`；同时用 `current_mode_update` 同步 thinking。旧 pi 没有 `get_available_thinking_levels` 时回退到 `state.model.thinkingLevelMap`，再回退到旧版固定列表。
+切换模型后，pi-acp 会重读模型、thinking levels 和当前 thinking level，返回新的 `configOptions`（并发送 `config_option_update`）；模型切换路径不发 `current_mode_update`。`current_mode_update` 只在 `session/set_mode` 或 `thought_level` 的 `session/set_config_option` 时发出。旧 pi 没有 `get_available_thinking_levels` 时回退到 `state.model.thinkingLevelMap`，再回退到旧版固定列表。
 
-GUI 以 `thought_level` config option 为唯一 thinking 来源：`session/set_config_option` 的响应和 `config_option_update` 都整组替换 options/currentValue。因为 pi 只报告当前模型的档位，配置探测会在同一个临时会话里对模型列表逐个 `set_config_option`，把每个模型返回的 `configOptions` 存进 `<data>/model-config.json`（见 [discovery.md](discovery.md)）；下次启动只扫新模型，草稿因此能直接显示各模型的档位。pi-acp v1 为了兼容旧客户端，还会把同一组 thinking levels 放进 `modes` 并发送 `current_mode_update`；这不是权限/session mode。GUI 在读取 Info 时，如果 `modes` 的每个 id 都是 `thought_level` 的选项值，就丢弃该 `modes` 块和对应的 `currentModeId`，因此不会出现一个模型切换后不刷新、且与 thinking 列表重复的 “Session mode: Thinking: …” 菜单。`session/set_mode` 仍保留给 Command Code 这类有真实模式语义的 agent。
+GUI 以 `thought_level` config option 为唯一 thinking 来源：`session/set_config_option` 的响应和 `config_option_update` 都整组替换 options/currentValue。因为 pi 只报告当前模型的档位，配置探测会在同一个临时会话里对模型列表逐个 `set_config_option`，把每个模型返回的 `configOptions` 存进 `<data>/model-config.json`（见 [discovery.md](discovery.md)）；下次启动只扫新模型，草稿因此能直接显示各模型的档位。pi-acp v1 为了兼容旧客户端，还会把同一组 thinking levels 放进 `modes`，并在设置 thinking 时发送 `current_mode_update`；这不是权限/session mode。GUI 在读取 Info 时，如果 `modes` 的每个 id 都是 `thought_level` 的选项值，就丢弃该 `modes` 块和对应的 `currentModeId`，因此不会出现一个模型切换后不刷新、且与 thinking 列表重复的 “Session mode: Thinking: …” 菜单。`session/set_mode` 仍保留给 Command Code 这类有真实模式语义的 agent。
 
 ## 思考内容
 
@@ -142,7 +142,7 @@ vendored pi-acp fork 在 prompt 运行期间持续刷新上下文用量：
 
 - 每个 pi `turn_end`（一个 assistant 响应 + 工具结果）调 `get_session_stats`，把 `contextUsage.tokens/contextWindow` 发成权威 ACP `usage_update`（有 `cost` 时按 USD 附带累计费用；`stats.tokens` 放进 `_meta.piAcp.sessionTokens`）。工具循环因此每步更新 composer 右侧的上下文环，而不是等整个 prompt 结束。GUI 收到 `sessionTokens` 时直接覆盖会话累计并落盘，不再本地相加。
 - `message_update.usage` 只作为最后一个 assistant response 的兜底；prompt 合计主要来自每个 `turn_end.message.usage`，两者都不额外发上下文近似值。
-- prompt 结束和 `auto_compaction_end` / 手动 `/compact` 后仍会立即发一次权威报告。相同 used/size/cost 去重，查询串行化；`contextUsage.tokens` 为 `null`、字段缺失或查询失败时跳过，不影响对话。
+- prompt 结束和 `auto_compaction_end` / 手动 `/compact` 后仍会立即发一次权威报告。相同 used/size/cost（以及 `_meta.piAcp.sessionTokens` 总量）去重，查询串行化；`contextUsage.tokens` 为 `null`、字段缺失或查询失败时跳过，不影响对话。
 - 从 pi `message_update.usage` 和每个 `turn_end.message.usage` 读取 assistant response 的 input/output/cache/reasoning/totalTokens，按整个 ACP prompt 相加后映射为 `PromptResponse.usage`（ACP v1 draft 字段，见 [acp-conformance.md](acp-conformance.md)）：工具循环的每个 assistant response 都计入，不再只剩最后一个。这是客户端不支持 `sessionTokens` 时的累计兜底；本 GUI 优先用 `usage_update._meta.piAcp.sessionTokens` 的权威 session 总量，显示 `session … in · … cache read · … out` 并写入 `sessions.json`。`in` 是未缓存的 `inputTokens`，`cache read` / `cache write` 单列；三者相加才是 pi `/session` 的 `Input`。权威总量包含应用外继续的轮次；只有兜底累计路径不包含（见 [pi-fork.md](pi-fork.md)）。
 
 上游 npm `@geohar/pi-acp@0.4.0` 没有这些映射，因此必须使用本仓库 fork 打出的 bundle；客户端不需要改。
