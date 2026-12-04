@@ -201,6 +201,40 @@ func startFake(t *testing.T, extraEnv []string, cfg Config) *Session {
 	return s
 }
 
+func TestStartAuthenticatesConfiguredMethod(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "auth.log")
+	launch, workspace := fakeLaunch(t)
+	launch.AuthMethod = "gateway"
+	launch.Env = append(launch.Env, "FAKE_AGENT_AUTH_LOG="+logPath)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	s, err := Start(ctx, Config{Launch: launch, Workspace: workspace})
+	if err != nil {
+		t.Fatalf("start with authenticate: %v", err)
+	}
+	closeSession(t, s)
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("auth log: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != "gateway" {
+		t.Errorf("authenticate method = %q, want gateway", got)
+	}
+}
+
+func TestStartReportsAuthenticateFailure(t *testing.T) {
+	launch, workspace := fakeLaunch(t)
+	launch.AuthMethod = "gateway"
+	launch.Env = append(launch.Env, "FAKE_AGENT_AUTH_FAIL=1")
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if _, err := Start(ctx, Config{Launch: launch, Workspace: workspace}); err == nil {
+		t.Fatal("authenticate failure was ignored")
+	} else if !strings.Contains(err.Error(), "authenticate") || !strings.Contains(err.Error(), "Unsupported auth method") {
+		t.Errorf("start error = %v", err)
+	}
+}
+
 func closeSession(t *testing.T, s *Session) {
 	t.Helper()
 	done := make(chan error, 1)

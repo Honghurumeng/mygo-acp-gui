@@ -10,7 +10,7 @@
 | `command-code` | Command Code | `command-code acp` |
 | `codex` | Codex | vendored `codex-acp` bundle + `CODEX_PATH` 指向系统 `codex`；需要 Node 22+（见 [codex.md](codex.md)） |
 | `opencode` | OpenCode | `opencode acp`；不需要 Node（见 [opencode.md](opencode.md)） |
-| `agy` | Antigravity | `agy acp`；不需要 Node（见 [agy.md](agy.md)） |
+| `agy` | Antigravity | `agy acp`；不需要 Node；供应商开启时注入 gateway 变量并 `authenticate("gateway")`（见 [agy.md](agy.md)） |
 
 - 不联网拉取/刷新 agent 目录，不内置 `registry.json`；只为内置表里已定位到的 CLI 查询版本来源（npm 或 agent 自己的纯文本 manifest），结果仅用于“有新版本”提示（见下文“更新检测”）。
 - 不扫描 npm / pnpm / bun / uv 全局包，不导入 Zed `agent_servers`。
@@ -39,9 +39,9 @@ type BuiltinAgent struct {
 | `command-code` | `command-code` | `acp` | `--version` | 以官方安装文档为准；需要 Node 22+ |
 | `codex` | （vendored，不走 command） | — | `codex --version` / `node --version` | 安装 Node 22+ 和 Codex CLI，然后 `codex login`；见 codex.md |
 | `opencode` | `opencode` | `acp` | `--version` | 以官方安装文档为准；不需要 Node；见 opencode.md |
-| `agy` | `agy` | `acp` | `--version` | 安装 Antigravity CLI，然后 `agy acp --login`；不需要 Node；见 agy.md |
+| `agy` | `agy` | `acp`（可选 `--env-file`） | `--version` | 安装 Antigravity CLI，然后 `agy acp --login`；不需要 Node；供应商走 gateway 模式；见 agy.md |
 
-pi / codex 是特例：命令由解析后的 `node` + 各自的 vendored bundle 拼成，不使用 `Command` 字段；codex 还要把系统 `codex` 的绝对路径写进 `CODEX_PATH`。若设置了 Codex 自定义供应商，`CodexLaunchSpec` 还会追加 `CODEX_CONFIG`/`MODEL_PROVIDER`/`CODEX_ACP_*`，发现阶段的配置探测因此也能看到自定义模型（见 [codex-provider.md](codex-provider.md)）。Node/pi 的定位与版本要求见 [pi.md](pi.md)，Codex 见 [codex.md](codex.md)。
+pi / codex 是特例：命令由解析后的 `node` + 各自的 vendored bundle 拼成，不使用 `Command` 字段；codex 还要把系统 `codex` 的绝对路径写进 `CODEX_PATH`。若设置了 Codex 自定义供应商，`CodexLaunchSpec` 还会追加 `CODEX_CONFIG`/`MODEL_PROVIDER`/`CODEX_ACP_*`，发现阶段的配置探测因此也能看到自定义模型（见 [codex-provider.md](codex-provider.md)）。若设置了 Antigravity 供应商，`AgyLaunchSpec` 会注入 gateway 变量、设置 `AuthMethod: "gateway"`（initialize 后调用 ACP `authenticate`），并在安装的 CLI 帮助列出 `--env-file` 时附上生成的 env 文件；探测顺序不变，仍是先 initialize（见 [agy.md](agy.md)）。Node/pi 的定位与版本要求见 [pi.md](pi.md)，Codex 见 [codex.md](codex.md)。
 
 只有五个 agent，所以表保持手写、可读；不引入 JSON 目录、registry 解析或 catalog 包。
 

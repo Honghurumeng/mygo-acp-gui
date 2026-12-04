@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/codexprovider"
 	"github.com/reed/acp-gui/internal/feishu"
 )
@@ -193,6 +194,10 @@ type File struct {
 	// gives to Codex. It is applied to child processes only; ~/.codex is not
 	// read or written.
 	CodexProvider codexprovider.Config `json:"codexProvider,omitzero"`
+	// AgyProvider is the optional Gemini-compatible gateway the app gives to
+	// Antigravity. Its values are written to the app's own env file and are
+	// applied to agy child processes only.
+	AgyProvider agyprovider.Config `json:"agyProvider,omitzero"`
 	// OneOff is the model one-off tasks use, such as summarizing a thinking
 	// block. An empty object uses pi's default model.
 	OneOff OneOff `json:"oneOff,omitzero"`
@@ -264,6 +269,7 @@ func (s *Store) Save(file File) error {
 	file.Fonts = file.Fonts.withDefaults()
 	file.LastSelections = sanitizeSelections(file.LastSelections)
 	file.CodexProvider = file.CodexProvider.Normalize()
+	file.AgyProvider = file.AgyProvider.Normalize()
 	file.OneOff = file.OneOff.Normalize()
 	file.Webhook = file.Webhook.Normalize()
 	data, err := json.MarshalIndent(file, "", "  ")
@@ -337,8 +343,10 @@ type rawFile struct {
 	RightPanelWidth float32 `json:"rightPanelWidth"`
 	// Raw keeps one malformed selection from discarding the other fields.
 	LastSelections json.RawMessage `json:"lastSelections"`
-	// CodexProvider is a pointer so a missing object keeps the zero value.
+	// CodexProvider and AgyProvider are pointers so a missing object keeps
+	// the zero value.
 	CodexProvider *codexprovider.Config `json:"codexProvider"`
+	AgyProvider   *agyprovider.Config   `json:"agyProvider"`
 	OneOff        *OneOff               `json:"oneOff"`
 	Webhook       *Webhook              `json:"webhook"`
 }
@@ -396,6 +404,14 @@ func decode(data []byte) (File, error) {
 			provider.Enabled = false
 		}
 		file.CodexProvider = provider
+	}
+	if raw.AgyProvider != nil {
+		provider := raw.AgyProvider.Normalize()
+		if err := provider.Validate(); err != nil {
+			problems = append(problems, fmt.Errorf("settings: ignoring agyProvider: %w", err))
+			provider.Enabled = false
+		}
+		file.AgyProvider = provider
 	}
 	if raw.Webhook != nil {
 		// A broken address is reported but kept as saved, so the panel shows

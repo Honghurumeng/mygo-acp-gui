@@ -261,6 +261,18 @@ func (s *Session) handshake(ctx context.Context) error {
 	}
 	s.infoMu.Unlock()
 
+	// Some agents need an explicit credential mode before a session can be
+	// created; agy's custom gateway is one (see docs/design/agy.md). The
+	// method comes from the launch spec, and initialize-only probes run it
+	// too because a following session/new in the same process depends on it.
+	if method := strings.TrimSpace(s.cfg.Launch.AuthMethod); method != "" {
+		authCtx, cancelAuth := context.WithTimeout(ctx, initializeTimeout)
+		defer cancelAuth()
+		if _, err := s.client.Call(authCtx, "authenticate", map[string]string{"methodId": method}); err != nil {
+			return fmt.Errorf("authenticate %s: %w", method, err)
+		}
+	}
+
 	if s.cfg.InitializeOnly {
 		return nil
 	}

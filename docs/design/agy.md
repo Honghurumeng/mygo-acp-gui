@@ -5,15 +5,16 @@
 Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 （`protocolVersion: 1`），本机 2026-12-04 用 `agy 1.5.22` 跑通：`initialize` →
 `session/new` → `session/set_config_option` → `session/set_mode` → `session/list` →
-`session/load`。`session/prompt` 的协议流程也通，但本机账号当前返回
-“You do not have a valid license of this product” 的普通 assistant 文本（见“已知限制”）。
+`session/load`。`session/prompt` 的协议流程也通；不配供应商时本机账号返回
+“You do not have a valid license of this product” 的普通 assistant 文本（见“已知限制”），
+配置网关供应商后不再经过 license 检查。
 
 | 项 | 值 |
 | --- | --- |
 | agent id | `agy` |
 | 显示名 | Antigravity |
-| 启动 | `<agy> acp` |
-| 登录 | `agy acp --login`（只展示，不代登录） |
+| 启动 | `<agy> acp`；供应商开启时用 gateway 模式（`AGY_ACP_ENABLE_GATEWAY_AUTH` + `AGY_LLM_GATEWAY_*`，可选 `--env-file`） |
+| 登录 | `agy acp --login`（只展示，不代登录）；供应商开启时改用 ACP `authenticate("gateway")` |
 | Node | 不需要（自带安装器发布的独立二进制） |
 | 更新检测 | 读官方 auto-updater 的纯文本 manifest（非 npm；失败在侧栏提示，见“版本与更新”） |
 | 进程模型 | 每个会话一个 `agy acp` 进程（不共享） |
@@ -63,12 +64,70 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 ## 登录与认证
 
 `agy` 的凭据由其自己管理（系统 keyring；也可用 `GEMINI_API_KEY` 或 ADC，见
-<https://antigravity.google/docs/install>）。本应用只做两件事：
+<https://antigravity.google/docs/install>）。设置面板里的供应商（见下节）是唯一的例外：
+它只把用户显式填写的变量交给本应用启动的 agy 子进程。除此之外，本应用只做两件事：
 
 - 需要登录时展示 `authMethods` 的名称/描述；
 - 提供可复制的登录命令 `agy acp --login`（CLI 为 ACP 终端认证提供的入口：交互登录后退出）。
 
-不代登录、不内嵌终端、不读取或写入 Antigravity 的凭据文件。
+不代登录、不内嵌终端、不读取或写入 Antigravity 的凭据文件。开启供应商时改用网关认证，
+不经过 OAuth/企业 license（见上节）。
+
+## 供应商设置（Gemini 兼容网关）
+
+设置面板的 **Antigravity provider** 让 `agy` 通过 Gemini 兼容网关运行，而不是使用
+Antigravity 自己的登录。**只设 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` 不够**：本机
+`agy 1.5.24` 仍会按 OAuth/企业 license 解析，`session/prompt` 返回
+`You do not have a valid license of this product ... (#3501)`。另外两条已知路线也不行：
+
+- `settings.json` 的 `modelProvider: "gemini"` 能让命令行用 API key，但 `--settings` 只影响
+  认证，不影响 ACP 的模型目录；写进 agy 自己的 settings.json 才有完整目录，会修改用户配置。
+- `customModelsConfig` / 自定义模型只对 CLI 的 `/model`、`--model` 生效；`agy acp` 的
+  `session/set_config_option` 会以 `Unknown model ID` 拒绝，无法选择自定义模型。
+
+因此本应用使用 agy 内置的 **gateway 模式**（1.5.24 的隐藏能力，来自二进制字符串与实测）：
+
+| 字段 | 环境变量 | 说明 |
+| --- | --- | --- |
+| Base URL（必填） | `AGY_LLM_GATEWAY_URL` | Gemini 兼容 API 根地址，http(s)；CLI 会在末尾没有 `/v1beta` 时自动补上 |
+| API key（可空） | `AGY_LLM_GATEWAY_API_KEY` | 以 `Authorization: Bearer` 发送；由请求头认证的网关可留空 |
+| Extra headers | `AGY_LLM_GATEWAY_HEADERS` | 每行 `Name: Value`，应用生成 JSON 对象后传入 |
+| Extra variables | 任意 `KEY=VALUE` | 额外环境变量；重复网关变量时以网关字段为准 |
+| （固定） | `AGY_ACP_ENABLE_GATEWAY_AUTH=1` | 开启 ACP gateway 认证 |
+
+开启供应商后：
+
+- 启动 `agy acp` 时注入上述变量，并在 initialize 之后调用 ACP
+  `authenticate {methodId: "gateway"}`（`session.Start` 的 `LaunchSpec.AuthMethod`）。
+  未认证时 `session/new` 会返回 `Authentication required`。
+- `session/new` 的模型列表来自网关：
+  `GET <base>/v1beta/models?pageSize=1000`（`Authorization: Bearer`）；对话请求发到
+  `POST <base>/v1beta/models/<model>:streamGenerateContent?alt=sse`。因此模型面板显示的是
+  端点实际提供的模型（`displayName` 作为名字），不是 Antigravity 固定目录。
+- 请求由 agy 自己的 Go HTTP 客户端发出，应用不代理、也不改写它的请求头：实测
+  `User-Agent: antigravity/cli/1.5.24 (aidev_client; os_type=…; arch=…; cl=…;
+  auth_method=gateway; host_path=…)`，另带 `X-Goog-Ext-525006001-Bin`
+  （protobuf/base64 的 `antigravity.cli_gateway.env_prod.tier_paid` 标记）。
+  `Authorization: Bearer` 来自 API key，Extra headers 里同名头会覆盖它；`User-Agent`
+  是保留头，写在 Extra headers 里不生效。
+- 网关没有实现 ListModels、返回空或请求失败时，agy 回退到 3 个内置 gateway 模型
+  （`gemini-3.1-pro-preview`、`gemini-3-flash-preview`、`gemini-3.1-flash-lite-preview`）。
+  `AGY_LLM_GATEWAY_MODELS` / `AGY_LLM_GATEWAY_EXTRA_MODELS` 在 1.5.24 的 ACP 模型列表里
+  实测不生效，不能用来补模型。
+- gateway 模式的 `configOptions` 实测只有 `model` 和 `mode`，没有 `thought_level`：
+  Thinking 面板会隐藏，直到上游网关/版本开始报告思考档位。
+- 值写入 `settings.json` 的 `agyProvider`（0600，不进日志、不进命令行），并在启动和保存时
+  原子生成 `<data>/agy-provider.env`（0600）；关闭供应商时删除。变量始终注入子进程环境；
+  安装的 agy 帮助里列出 `--env-file` 时再按位置附加
+  `agy --env-file <path> acp` 或 `agy acp --env-file <path>`（帮助探测按路径+版本缓存、
+  2 秒超时，超时按不支持处理）。本机 1.5.24 没有该标志，靠环境变量注入。
+- 生效范围：只影响之后启动的 agy 进程（新建会话、休眠唤醒、重连都会用更新后的 spec）；
+  正在运行的会话保持启动时的环境。发现阶段的配置探测也走同一份配置与认证。
+- 应用不读取、不写入 `agy` 自己的登录凭据或 settings.json；关闭供应商后它照旧使用自己的
+  登录。网关的 API key 只出现在 0600 的 settings.json、生成的 env 文件和子进程环境里。
+- 这是隐藏能力：`initialize` 的 `authMethods` 不列出 `gateway`，帮助也不显示
+  `AGY_ACP_ENABLE_GATEWAY_AUTH`。升级 agy 后若 gateway 认证失效，侧栏的探测会报告
+  `authenticate gateway: Unsupported auth method`，需要重新验证本机版本。
 
 ## 会话、模型与模式
 
@@ -93,6 +152,8 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
   （`gemini-4-hydrogen-high` 等），`currentModelId` 也带后缀。本应用以 `configOptions`
   为界面来源，忽略 `models`（和 `session.go` 里“没有 model option 才合成”的兜底一致），
   因此模型和 thinking 是两个独立选择，不会出现四份重复模型。
+- 供应商开启时 `models` / `configOptions.model` 来自网关 `/v1beta/models`，`modelId` 就是
+  端点的模型名；此时通常没有 `thought_level`，模型面板只显示 Model 和 mode。
 - `model` 的 value 是不带 effort 的 id；`thought_level` 是 `low/medium/high/xhigh`，
   `acp.ThinkingOption` 已按 id 命中。
 - **模式重复**：Antigravity 同时返回 `modes` 和 `configOptions` 里的 `mode`。本应用用
@@ -120,6 +181,7 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 - 空闲 15 分钟的会话照常休眠（关闭进程），下一次发送用 `session/load` 唤醒并重放历史。
 - 不向 `agy` 传 `--dangerously-skip-permissions`、`--sandbox`、`--mode` 等会话级参数：
   模式走 ACP `set_mode`，权限走 ACP `session/request_permission`，保持和用户 CLI 设置一致。
+  `--env-file` 是唯一可能附加的参数，且只在供应商开启、env 文件存在、构建支持时才用。
 
 ## 版本与更新
 
@@ -159,12 +221,19 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 
 ## 已知限制
 
-- 账号无有效 license 时，`agy` 不返回 ACP 错误，而是在 `session/prompt` 里回一条
-  assistant 文本（“You do not have a valid license …”）。本应用会把它当普通回复显示，
-  不会进入 `needs-auth`；这是 agent 的选择，客户端无法区分。
+- 不配供应商且账号无有效 license 时，`agy` 不返回 ACP 错误，而是在 `session/prompt` 里
+  回一条 assistant 文本（“You do not have a valid license …”）。本应用会把它当普通回复
+  显示，不会进入 `needs-auth`；这是 agent 的选择，客户端无法区分。设置网关供应商后
+  改走 gateway 认证，可绕开这条 license 检查。
+- gateway 模式是 1.5.24 的隐藏能力：`authMethods` 不列 `gateway`，帮助里也没有
+  `--env-file` / `AGY_ACP_ENABLE_GATEWAY_AUTH`。升级后若认证方式被移除，探测会报
+  `authenticate gateway: Unsupported auth method`。
+- gateway 模式下 ACP 只报告 `model` 和 `mode`，没有 `thought_level`，Thinking 面板隐藏。
+- 网关必须实现 Gemini `generateContent`；没有 `GET /v1beta/models` 时模型列表回退到 3 个
+  内置模型，`AGY_LLM_GATEWAY_MODELS`/`EXTRA_MODELS` 无法扩充 ACP 列表（1.5.24）。
 - `session/list` 的记录在首轮对话后才落盘，第一次列出可能看不到刚建的会话。
-- 本机 `agy 1.5.22` 落后于 auto-updater 的 stable `1.5.24`；侧栏会显示
-  `Update available: v1.5.24`，升级仍需用户自己执行 `agy update`。
+- 侧栏版本来自 `agy --version`；升级由用户执行 `agy update`，本应用只提示、不安装。
+  gateway 模式在 `1.5.24` 上验证；升级后需要重新验证隐藏的 gateway 认证与模型列表。
 
 ## 测试
 
@@ -176,6 +245,20 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyProtocol -v -count=1
 
 覆盖 `initialize`、`session/new`、`model` / `thought_level` 读取、
 `session/set_config_option`、`session/set_mode`、`session/list`、`session/load`。
+
+供应商设置由 `internal/agyprovider`（校验、变量与 env 文件）和 `internal/agent`
+（`--env-file` 位置探测、子进程环境、`AuthMethod`）单测覆盖，不需要真实 `agy`；`internal/ui`
+另测保存后重写 spec 与 env 文件、关闭时删除文件；`internal/session` 用假 agent 验证
+`authenticate` 的调用与失败上报。
+
+真实 `agy` + 本地 Gemini 兼容 mock（不访问 Google、不花额度）：
+
+```bash
+ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGateway -v -count=1
+```
+
+覆盖网关启动变量、`authenticate("gateway")`、端点 `/v1beta/models` 的模型列表和一次流式
+prompt。
 
 手动 ACP 探测：
 

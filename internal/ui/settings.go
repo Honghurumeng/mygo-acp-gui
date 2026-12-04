@@ -24,6 +24,7 @@ func (a *App) openSettings() {
 	a.NotificationTestNotice = ""
 	a.WebhookNotice = ""
 	a.loadCodexProviderDraft()
+	a.loadAgyProviderDraft()
 	a.SettingsOpen = true
 }
 
@@ -47,6 +48,7 @@ func (a *App) settingsDialog(c *mui.Context) {
 						a.settingsCategory(c, settingsSectionNotifications, T("Notifications"))
 						a.settingsCategory(c, settingsSectionOneOff, T("One-off tasks"))
 						a.settingsCategory(c, settingsSectionCodexProvider, T("Codex provider"))
+						a.settingsCategory(c, settingsSectionAgyProvider, T("Antigravity provider"))
 					})
 				mui.Column(c).Grow(1).FillHeight().Children(func() {
 					// The appearance list keeps growing with the theme catalog,
@@ -65,6 +67,8 @@ func (a *App) settingsDialog(c *mui.Context) {
 							a.oneOffSettings(c)
 						case settingsSectionCodexProvider:
 							a.codexProviderSettings(c)
+						case settingsSectionAgyProvider:
+							a.agyProviderSettings(c)
 						}
 					})
 				})

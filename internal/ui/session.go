@@ -68,7 +68,7 @@ func (a *App) cancelDiscovery() {
 func (a *App) discover(ctx context.Context) {
 	env := agent.ResolveEnvironment(ctx, a.resolveOpts)
 	a.installPiSubagentExtension(ctx, env)
-	results := agent.BuiltinLaunchResults(a.Resources, env, a.codexProvider())
+	results := agent.BuiltinLaunchResults(a.Resources, env, a.codexProvider(), a.agyProvider())
 	statuses := make([]AgentStatus, len(results))
 
 	var wg sync.WaitGroup

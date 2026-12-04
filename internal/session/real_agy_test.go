@@ -2,12 +2,17 @@ package session
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/agyprovider"
 )
 
 // TestRealAgyProtocol is an opt-in smoke test against the installed Antigravity
@@ -28,7 +33,7 @@ func TestRealAgyProtocol(t *testing.T) {
 	defer cancel()
 
 	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
-	spec, err := agent.AgyLaunchSpec(env)
+	spec, err := agent.AgyLaunchSpec(env, nil)
 	if err != nil {
 		t.Fatalf("agy launch spec: %v", err)
 	}
@@ -121,5 +126,98 @@ func TestRealAgyProtocol(t *testing.T) {
 	defer closeSession(t, loaded)
 	if got := loaded.Info().SessionID; got != info.SessionID {
 		t.Errorf("loaded session id = %q, want %q", got, info.SessionID)
+	}
+}
+
+// TestRealAgyGateway is an opt-in smoke test of the Antigravity gateway mode
+// against a local Gemini-compatible mock:
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGateway -v -count=1
+//
+// It covers the launch variables, the ACP "gateway" authenticate method, the
+// model list fetched from the endpoint and one streamed prompt. It never
+// reaches Google and spends no quota.
+func TestRealAgyGateway(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	var (
+		requestsMu sync.Mutex
+		requests   []string
+	)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestsMu.Lock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		requestsMu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/models"):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"models":[{"name":"models/gateway-test-model","displayName":"Gateway Test Model","supportedGenerationMethods":["generateContent"]}]}`)
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, ":streamGenerateContent"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"gateway reply"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":5}}`+"\n\n")
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+		Enabled: true,
+		BaseURL: gateway.URL,
+		APIKey:  "test-key",
+	})
+	if err != nil {
+		t.Fatalf("agy gateway launch spec: %v", err)
+	}
+	if spec.AuthMethod != agyprovider.AuthMethod {
+		t.Fatalf("auth method = %q", spec.AuthMethod)
+	}
+	updates := make(chan Event, 256)
+	s, err := Start(ctx, Config{
+		Launch:    spec,
+		Workspace: t.TempDir(),
+		OnUpdate:  func(ev Event) { updates <- ev },
+	})
+	if err != nil {
+		t.Fatalf("start agy gateway: %v", err)
+	}
+	defer closeSession(t, s)
+
+	model := s.Info().ConfigOption("model")
+	if model == nil {
+		t.Fatal("gateway session has no model option")
+	}
+	found := false
+	for _, option := range model.Options {
+		if option.Value == "gateway-test-model" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("model options = %+v, want gateway-test-model", model.Options)
+	}
+
+	if _, err := s.Prompt(ctx, "say hi"); err != nil {
+		t.Fatalf("gateway prompt: %v", err)
+	}
+	var text strings.Builder
+	deadline := time.After(5 * time.Second)
+	for !strings.Contains(text.String(), "gateway reply") {
+		select {
+		case ev := <-updates:
+			if ev.Kind == UpdateMessageChunk {
+				text.WriteString(ev.Text)
+			}
+		case <-deadline:
+			requestsMu.Lock()
+			seen := append([]string(nil), requests...)
+			requestsMu.Unlock()
+			t.Fatalf("gateway reply not streamed; text = %q; requests = %v", text.String(), seen)
+		}
 	}
 }

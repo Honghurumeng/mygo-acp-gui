@@ -29,6 +29,8 @@
  *   FAKE_AGENT_NO_SESSION      让 session/new 返回 -32000，模拟需要登录的 agent。
  *   FAKE_AGENT_SESSION_LOG     把进程、会话和 prompt 开始/结束追加到文件，
  *                              用于验证 executor 复用会话、checker 独立进程和任务串行。
+ *   FAKE_AGENT_AUTH_LOG        把 authenticate 的 methodId 追加到该文件。
+ *   FAKE_AGENT_AUTH_FAIL       让 authenticate 返回 -32602，模拟不支持的认证方式。
  */
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -817,6 +819,22 @@ rl.on('line', (line) => {
         },
       });
       return;
+
+    case 'authenticate': {
+      if (process.env.FAKE_AGENT_AUTH_FAIL) {
+        send({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: `Unsupported auth method: ${params?.methodId}` },
+        });
+        return;
+      }
+      if (process.env.FAKE_AGENT_AUTH_LOG) {
+        appendFileSync(process.env.FAKE_AGENT_AUTH_LOG, `${params?.methodId}\n`);
+      }
+      send({ jsonrpc: '2.0', id, result: {} });
+      return;
+    }
 
     case 'session/new': {
       if (process.env.FAKE_AGENT_NO_SESSION) {

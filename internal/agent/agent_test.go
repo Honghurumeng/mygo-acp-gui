@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/codexprovider"
 )
 
@@ -355,7 +356,7 @@ func TestAgyLaunchSpec(t *testing.T) {
 		AgyVersion: "1.5.22",
 	}
 
-	spec, err := AgyLaunchSpec(env)
+	spec, err := AgyLaunchSpec(env, nil)
 	if err != nil {
 		t.Fatalf("AgyLaunchSpec: %v", err)
 	}
@@ -385,9 +386,117 @@ func TestAgyLaunchSpec(t *testing.T) {
 	}
 
 	env.AgyPath = ""
-	if _, err := AgyLaunchSpec(env); err == nil {
+	if _, err := AgyLaunchSpec(env, nil); err == nil {
 		t.Error("missing agy was accepted")
 	}
+}
+
+func TestAgyLaunchSpecProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake executables use a shebang")
+	}
+	bin := t.TempDir()
+	agy := fakeExecutable(t, bin, "agy")
+	envFile := filepath.Join(t.TempDir(), agyprovider.EnvFileName)
+	if err := os.WriteFile(envFile, []byte("AGY_ACP_ENABLE_GATEWAY_AUTH=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider := &agyprovider.Config{
+		Enabled:     true,
+		BaseURL:     "https://api.example.com/v1beta",
+		APIKey:      "key-123",
+		Headers:     "x-api-key: abc",
+		EnvFilePath: envFile,
+	}
+	env := Environment{
+		Env:        []string{"PATH=/usr/bin:/bin"},
+		AgyPath:    agy,
+		AgyVersion: "1.5.24",
+	}
+
+	// The build behind this fake has no --env-file flag: the variables still
+	// reach the child, and the session authenticates with the gateway method.
+	spec, err := AgyLaunchSpec(env, provider)
+	if err != nil {
+		t.Fatalf("AgyLaunchSpec: %v", err)
+	}
+	if len(spec.Args) != 1 || spec.Args[0] != "acp" {
+		t.Errorf("args = %q, want [acp]", spec.Args)
+	}
+	if spec.AuthMethod != agyprovider.AuthMethod {
+		t.Errorf("auth method = %q, want %q", spec.AuthMethod, agyprovider.AuthMethod)
+	}
+	for key, want := range map[string]string{
+		agyprovider.GatewayAuthEnv:   "1",
+		agyprovider.GatewayURLEnv:    "https://api.example.com/v1beta",
+		agyprovider.GatewayAPIKeyEnv: "key-123",
+	} {
+		if got := envValue(spec.Env, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if got := envValue(spec.Env, agyprovider.GatewayHeadersEnv); !strings.Contains(got, `"x-api-key":"abc"`) {
+		t.Errorf("%s = %q", agyprovider.GatewayHeadersEnv, got)
+	}
+	if strings.Contains(spec.CommandLine(), "key-123") {
+		t.Errorf("API key leaked into the command line: %s", spec.CommandLine())
+	}
+
+	// A build that lists the flag on its own help screen gets it before the
+	// subcommand, the form the CLI documentation shows.
+	global := writeAgyHelpScript(t, "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo \"  --env-file string  Load an .env file\"; else echo usage; fi\n")
+	env.AgyPath = global
+	spec, err = AgyLaunchSpec(env, provider)
+	if err != nil {
+		t.Fatalf("AgyLaunchSpec(global): %v", err)
+	}
+	want := []string{agyprovider.EnvFileFlag, envFile, "acp"}
+	if strings.Join(spec.Args, " ") != strings.Join(want, " ") {
+		t.Errorf("global args = %q, want %q", spec.Args, want)
+	}
+
+	// A build that lists it only on `agy acp --help` gets it after `acp`.
+	subcommand := writeAgyHelpScript(t, "#!/bin/sh\nif [ \"$1\" = \"acp\" ] && [ \"$2\" = \"--help\" ]; then echo \"  --env-file string  Load an .env file\"; else echo usage; fi\n")
+	env.AgyPath = subcommand
+	spec, err = AgyLaunchSpec(env, provider)
+	if err != nil {
+		t.Fatalf("AgyLaunchSpec(subcommand): %v", err)
+	}
+	want = []string{"acp", agyprovider.EnvFileFlag, envFile}
+	if strings.Join(spec.Args, " ") != strings.Join(want, " ") {
+		t.Errorf("subcommand args = %q, want %q", spec.Args, want)
+	}
+
+	// A missing generated file is not passed, even on a supporting build.
+	provider.EnvFilePath = filepath.Join(t.TempDir(), "missing.env")
+	spec, err = AgyLaunchSpec(env, provider)
+	if err != nil {
+		t.Fatalf("AgyLaunchSpec(missing): %v", err)
+	}
+	if len(spec.Args) != 1 || spec.Args[0] != "acp" {
+		t.Errorf("missing env file args = %q, want [acp]", spec.Args)
+	}
+
+	// A disabled provider changes nothing.
+	spec, err = AgyLaunchSpec(env, &agyprovider.Config{Enabled: false, BaseURL: "https://api.example.com"})
+	if err != nil {
+		t.Fatalf("AgyLaunchSpec(disabled): %v", err)
+	}
+	if got := envValue(spec.Env, agyprovider.GatewayAuthEnv); got != "" {
+		t.Errorf("disabled provider exported %s=%q", agyprovider.GatewayAuthEnv, got)
+	}
+	if spec.AuthMethod != "" {
+		t.Errorf("disabled provider set auth method %q", spec.AuthMethod)
+	}
+}
+
+func writeAgyHelpScript(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestAgyVersion(t *testing.T) {
@@ -488,7 +597,7 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 		AgyVersion:         "1.5.22",
 	}
 
-	results := BuiltinLaunchResults(root, env, nil)
+	results := BuiltinLaunchResults(root, env, nil, nil)
 	if len(results) != 5 {
 		t.Fatalf("results = %+v, want pi, command-code, codex, opencode and agy", results)
 	}
@@ -507,7 +616,7 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 	// A broken pi must not hide working Command Code, Codex, OpenCode and
 	// Antigravity installs.
 	env.PiPath = ""
-	results = BuiltinLaunchResults(root, env, nil)
+	results = BuiltinLaunchResults(root, env, nil, nil)
 	if len(results) != 5 {
 		t.Fatalf("results = %+v, want all rows", results)
 	}

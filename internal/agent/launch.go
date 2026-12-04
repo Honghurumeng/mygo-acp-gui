@@ -48,6 +48,11 @@ type LaunchSpec struct {
 	// LoginHint is a copy-paste command for the user's terminal when the
 	// agent reports that authentication is required. The app never runs it.
 	LoginHint string
+
+	// AuthMethod is the ACP authenticate method to call after initialize and
+	// before session/new. It is used by agents whose session needs an explicit
+	// credential mode, such as agy's custom gateway. Empty means no call.
+	AuthMethod string
 }
 
 // Validate checks the fields required to start the process.
@@ -68,6 +73,9 @@ func (s LaunchSpec) Validate() error {
 		if strings.ContainsRune(arg, 0) {
 			return fmt.Errorf("agent %s: argument contains NUL", s.ID)
 		}
+	}
+	if strings.ContainsRune(s.AuthMethod, 0) {
+		return fmt.Errorf("agent %s: auth method contains NUL", s.ID)
 	}
 	return nil
 }

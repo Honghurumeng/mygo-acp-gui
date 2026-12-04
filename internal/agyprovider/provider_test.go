@@ -1,0 +1,166 @@
+package agyprovider
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestNormalizeAndVariables(t *testing.T) {
+	config := Config{
+		Enabled: true,
+		APIKey:  "  key-123  ",
+		BaseURL: " https://api.example.com/v1beta/ ",
+		Headers: " # note\r\n" +
+			"x-api-key: abc\r\n" +
+			"X-Other:  def  \r\n",
+		ExtraEnv: "# note\r\n" +
+			"HTTP_PROXY=\"http://127.0.0.1:7890\"\r\n" +
+			"export AGY_LLM_GATEWAY_URL=ignored\r\n" +
+			"\r\n" +
+			"TOKEN='a b'\r\n",
+	}.Normalize()
+	if config.APIKey != "key-123" || config.BaseURL != "https://api.example.com/v1beta" {
+		t.Fatalf("normalize = %+v", config)
+	}
+	if strings.Contains(config.Headers, "\r") || strings.HasPrefix(config.Headers, " ") {
+		t.Errorf("headers were not normalized: %q", config.Headers)
+	}
+	variables, err := config.Variables()
+	if err != nil {
+		t.Fatalf("Variables: %v", err)
+	}
+	if len(variables) != 6 {
+		t.Fatalf("variables = %+v", variables)
+	}
+	if variables[0] != (Variable{Name: GatewayAuthEnv, Value: "1"}) {
+		t.Errorf("gateway switch = %+v", variables[0])
+	}
+	if variables[1] != (Variable{Name: GatewayURLEnv, Value: "https://api.example.com/v1beta"}) {
+		t.Errorf("gateway URL = %+v", variables[1])
+	}
+	if variables[2] != (Variable{Name: GatewayAPIKeyEnv, Value: "key-123"}) {
+		t.Errorf("gateway key = %+v", variables[2])
+	}
+	if variables[3].Name != GatewayHeadersEnv {
+		t.Fatalf("headers variable = %+v", variables[3])
+	}
+	var headers map[string]string
+	if err := json.Unmarshal([]byte(variables[3].Value), &headers); err != nil {
+		t.Fatalf("headers are not JSON: %v (%q)", err, variables[3].Value)
+	}
+	if headers["x-api-key"] != "abc" || headers["X-Other"] != "def" {
+		t.Errorf("headers = %+v", headers)
+	}
+	if variables[4] != (Variable{Name: "HTTP_PROXY", Value: "http://127.0.0.1:7890"}) {
+		t.Errorf("extra proxy = %+v", variables[4])
+	}
+	if variables[5] != (Variable{Name: "TOKEN", Value: "a b"}) {
+		t.Errorf("extra token = %+v", variables[5])
+	}
+
+	// A disabled provider never exports anything, even with values saved.
+	config.Enabled = false
+	if variables, err := config.Variables(); err != nil || len(variables) != 0 {
+		t.Errorf("disabled variables = %+v, %v", variables, err)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	if err := (Config{}).Validate(); err != nil {
+		t.Errorf("zero config: %v", err)
+	}
+	if err := (Config{Enabled: true, APIKey: "key"}).Validate(); err == nil {
+		t.Error("enabled without a base URL was accepted")
+	}
+	if err := (Config{Enabled: true, BaseURL: "https://example.com/v1beta"}).Validate(); err != nil {
+		t.Errorf("base URL only: %v", err)
+	}
+	if err := (Config{Enabled: true, BaseURL: "ftp://example.com"}).Validate(); err == nil {
+		t.Error("non-http base URL was accepted")
+	}
+	if err := (Config{Enabled: true, BaseURL: "api.example.com"}).Validate(); err == nil {
+		t.Error("base URL without a scheme was accepted")
+	}
+	if err := (Config{Enabled: true, BaseURL: "https://example.com", APIKey: "a\nb"}).Validate(); err == nil {
+		t.Error("API key with a line break was accepted")
+	}
+	if err := (Config{Enabled: true, BaseURL: "https://example.com", Headers: "NO COLON"}).Validate(); err == nil {
+		t.Error("header without a colon was accepted")
+	}
+	if err := (Config{Enabled: true, BaseURL: "https://example.com", Headers: "Bad Header: x"}).Validate(); err == nil {
+		t.Error("invalid header name was accepted")
+	}
+	for _, extra := range []string{"NO EQUALS", "1BAD=x", "GOOD=1\n2BAD=2"} {
+		if err := (Config{Enabled: true, BaseURL: "https://example.com", ExtraEnv: extra}).Validate(); err == nil {
+			t.Errorf("extra env %q was accepted", extra)
+		}
+	}
+	if err := (Config{Enabled: true, BaseURL: "https://example.com", ExtraEnv: "HTTPS_PROXY=http://proxy:8080"}).Validate(); err != nil {
+		t.Errorf("extra env: %v", err)
+	}
+	// A disabled provider keeps the saved text even when it no longer parses:
+	// it is not applied, so loading must not warn.
+	if err := (Config{ExtraEnv: "BROKEN LINE", Headers: "BROKEN"}).Validate(); err != nil {
+		t.Errorf("disabled broken config: %v", err)
+	}
+}
+
+func TestEnvFileAndSave(t *testing.T) {
+	config := Config{
+		Enabled: true,
+		APIKey:  "key-123",
+		BaseURL: "https://api.example.com/v1beta",
+		Headers: "x-api-key: abc",
+		ExtraEnv: "# comment\n" +
+			"HTTP_PROXY=http://127.0.0.1:7890\n" +
+			"QUOTED=a b\n",
+	}.Normalize()
+	data, err := config.EnvFile()
+	if err != nil {
+		t.Fatalf("EnvFile: %v", err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		GatewayAuthEnv + "=1\n",
+		GatewayURLEnv + "=https://api.example.com/v1beta\n",
+		GatewayAPIKeyEnv + "=key-123\n",
+		GatewayHeadersEnv + "=",
+		"HTTP_PROXY=http://127.0.0.1:7890\n",
+		"QUOTED=\"a b\"\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("env file %q does not contain %q", text, want)
+		}
+	}
+	if strings.Contains(text, "# comment") {
+		t.Errorf("extra comment leaked into the generated file: %q", text)
+	}
+
+	path := filepath.Join(t.TempDir(), EnvFileName)
+	if err := config.SaveEnvFile(path); err != nil {
+		t.Fatalf("SaveEnvFile: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("mode = %o, want 600", got)
+		}
+	}
+
+	// Disabling the provider removes the file, so stale credentials do not
+	// outlive the setting.
+	disabled := Config{APIKey: "key-123"}.Normalize()
+	if err := disabled.SaveEnvFile(path); err != nil {
+		t.Fatalf("SaveEnvFile(disabled): %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("env file survived disabling the provider: %v", err)
+	}
+}

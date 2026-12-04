@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/codexprovider"
 	"github.com/reed/acp-gui/internal/feishu"
@@ -408,6 +409,13 @@ type App struct {
 	CodexProviderCompactPercentText string
 	CodexProviderEfforts            map[string]bool
 	CodexProviderNotice             string
+	// AgyProvider is the saved Gemini-compatible gateway for Antigravity;
+	// AgyProviderDraft is the panel's editable copy. The app writes the
+	// values to <data>/agy-provider.env and gives them only to new agy
+	// processes. An already connected session keeps its own environment.
+	AgyProvider       agyprovider.Config
+	AgyProviderDraft  agyprovider.Config
+	AgyProviderNotice string
 	// Appearance is the light/dark choice (system, light or dark). Theme
 	// names the colors (default, nord, solarized, catppuccin, claude, green,
 	// green-soft, vscode, everforest, one-dark or tokyo-night). Both are
@@ -760,6 +768,10 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.preferredAgentID = file.LastAgent
 	a.CodexProvider = file.CodexProvider
 	if err := a.refreshCodexCatalog(); err != nil {
+		a.SettingsWarning = strings.TrimSpace(strings.Join([]string{a.SettingsWarning, err.Error()}, "\n"))
+	}
+	a.AgyProvider = file.AgyProvider
+	if err := a.refreshAgyEnvFile(); err != nil {
 		a.SettingsWarning = strings.TrimSpace(strings.Join([]string{a.SettingsWarning, err.Error()}, "\n"))
 	}
 	if len(file.LastSelections) > 0 {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/codexprovider"
 )
 
@@ -63,6 +64,13 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			AutoCompactPercent: 75,
 			ReasoningEfforts:   []string{"low", "medium", "high"},
 			TitleModel:         "deepseek-chat",
+		},
+		AgyProvider: agyprovider.Config{
+			Enabled:  true,
+			APIKey:   "key-123",
+			BaseURL:  "https://api.example.com/v1beta",
+			Headers:  "x-api-key: abc",
+			ExtraEnv: "HTTP_PROXY=http://127.0.0.1:7890",
 		},
 	}
 	if err := store.Save(want); err != nil {
@@ -124,6 +132,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got.CodexProvider, want.CodexProvider) {
 		t.Errorf("codexProvider = %+v, want %+v", got.CodexProvider, want.CodexProvider)
 	}
+	if !reflect.DeepEqual(got.AgyProvider, want.AgyProvider) {
+		t.Errorf("agyProvider = %+v, want %+v", got.AgyProvider, want.AgyProvider)
+	}
 }
 
 func TestOneOffNormalizesWhitespace(t *testing.T) {
@@ -168,6 +179,35 @@ func TestCodexProviderInvalidEntryIsDisabledWithWarning(t *testing.T) {
 	}
 	if file.CodexProvider.BaseURL != "api.example.com" {
 		t.Errorf("provider fields were lost: %+v", file.CodexProvider)
+	}
+}
+
+func TestAgyProviderInvalidEntryIsDisabledWithWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	document, err := json.Marshal(map[string]any{
+		"version": CurrentVersion,
+		"agyProvider": map[string]any{
+			"enabled": true,
+			"baseURL": "api.example.com",
+			"apiKey":  "key-123",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := Open(path).Load()
+	if err == nil || !strings.Contains(err.Error(), "agyProvider") {
+		t.Fatalf("Load error = %v, want an agyProvider warning", err)
+	}
+	if file.AgyProvider.Enabled {
+		t.Fatal("invalid provider stayed enabled")
+	}
+	if file.AgyProvider.BaseURL != "api.example.com" || file.AgyProvider.APIKey != "key-123" {
+		t.Errorf("provider fields were lost: %+v", file.AgyProvider)
 	}
 }
 

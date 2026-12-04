@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/codexprovider"
 )
 
@@ -112,7 +113,7 @@ func (r LaunchResult) UpdatePackage() string {
 
 // BuiltinLaunchResults resolves every builtin agent independently. A
 // missing or invalid agent does not hide the others.
-func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *codexprovider.Config) []LaunchResult {
+func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *codexprovider.Config, agyProvider *agyprovider.Config) []LaunchResult {
 	results := make([]LaunchResult, 0, len(Builtins))
 	for _, builtin := range Builtins {
 		var spec LaunchSpec
@@ -127,7 +128,7 @@ func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *c
 		case OpenCodeID:
 			spec, err = OpenCodeLaunchSpec(env)
 		case AgyID:
-			spec, err = AgyLaunchSpec(env)
+			spec, err = AgyLaunchSpec(env, agyProvider)
 		default:
 			err = fmt.Errorf("unknown builtin agent: %s", builtin.ID)
 		}
