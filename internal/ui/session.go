@@ -166,24 +166,31 @@ func (a *App) discover(ctx context.Context) {
 	a.checkAgentUpdates(ctx, results)
 }
 
-// updateCheckTimeout bounds the whole npm lookup. Individual HTTP requests
+// updateCheckTimeout bounds the whole update lookup. Individual HTTP requests
 // have their own shorter timeout, and the lookups run concurrently.
 const updateCheckTimeout = 8 * time.Second
 
-// checkAgentUpdates asks npm for each launchable builtin's latest version and
-// adds a notice to its status row. It only compares versions: nothing is
-// downloaded, installed or run, and a failed lookup is silently ignored.
+// checkAgentUpdates asks each launchable builtin's version source for its
+// latest version and adds a notice to its status row. It only compares
+// versions: nothing is downloaded, installed or run. npm failures stay silent;
+// a failed agent-owned manifest is shown because that source is undocumented.
 func (a *App) checkAgentUpdates(ctx context.Context, results []agent.LaunchResult) {
 	if a.checkUpdates == nil || a.closed.Load() {
 		return
 	}
 	targets := make([]updatecheck.Target, 0, len(results))
+	// manifestIDs are the agents whose latest version comes from their own
+	// undocumented plain-text endpoint. Unlike npm failures, a failure there
+	// is shown in the sidebar so a changed manifest does not look like "no
+	// update" (see agy.md).
+	manifestIDs := make(map[string]bool, 1)
 	for _, result := range results {
 		if result.Err != nil || result.ID == "" {
 			continue
 		}
 		pkg := result.UpdatePackage()
-		if pkg == "" {
+		manifest := strings.TrimSpace(result.LatestVersionURL)
+		if pkg == "" && manifest == "" {
 			continue
 		}
 		current := strings.TrimSpace(result.Spec.Version)
@@ -191,10 +198,14 @@ func (a *App) checkAgentUpdates(ctx context.Context, results []agent.LaunchResul
 			continue
 		}
 		targets = append(targets, updatecheck.Target{
-			ID:      result.ID,
-			Package: pkg,
-			Current: current,
+			ID:               result.ID,
+			Package:          pkg,
+			LatestVersionURL: manifest,
+			Current:          current,
 		})
+		if manifest != "" {
+			manifestIDs[result.ID] = true
+		}
 	}
 	if len(targets) == 0 {
 		return
@@ -213,7 +224,7 @@ func (a *App) checkAgentUpdates(ctx context.Context, results []agent.LaunchResul
 		for i := range a.AgentStatuses {
 			status := &a.AgentStatuses[i]
 			result, ok := found[status.ID]
-			if !ok || result.Err != nil || status.Status == AgentProbing || status.Status == AgentMissing {
+			if !ok || status.Status == AgentProbing || status.Status == AgentMissing {
 				continue
 			}
 			// A retry can replace the status while the lookup is in flight;
@@ -221,6 +232,13 @@ func (a *App) checkAgentUpdates(ctx context.Context, results []agent.LaunchResul
 			if strings.TrimSpace(status.Version) != strings.TrimSpace(result.Current) {
 				continue
 			}
+			if result.Err != nil {
+				if manifestIDs[status.ID] {
+					status.UpdateError = result.Err.Error()
+				}
+				continue
+			}
+			status.UpdateError = ""
 			if updatecheck.CompareVersions(status.Version, result.Latest) < 0 {
 				status.LatestVersion = strings.TrimSpace(result.Latest)
 			}

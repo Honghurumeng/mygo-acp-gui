@@ -450,6 +450,14 @@ func (a *App) sidebarStatus(c *mui.Context) {
 							Tooltip(Tf("%s %s is installed; the latest version is %s. Update it yourself; ACP GUI does not update agents.",
 								status.Name, agentVersionLabel(status.Version), agentVersionLabel(latest)))
 					}
+					if note := strings.TrimSpace(status.UpdateError); note != "" {
+						// The agent's own update manifest is undocumented; surface a
+						// changed or unreachable response instead of staying silent
+						// like the npm checks.
+						mutedText(c, T("Update check failed"), a.workspaceFont(9)).
+							TextColor(t.Warning).SingleLine().
+							Tooltip(status.Name + ": " + note)
+					}
 				}
 				if !a.Resolving && !a.anyLiveChat() && !a.injectedAgents {
 					if quietButton(c, T("Refresh agents")).FontSize(a.workspaceFont(9)).Clicked() {

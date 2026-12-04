@@ -211,6 +211,10 @@ type AgentStatus struct {
 	// Empty means the installed CLI is current, the check failed or the
 	// check was not possible; it never changes Status.
 	LatestVersion string
+	// UpdateError is set when an agent's own (non-npm) update manifest could
+	// not be read. npm check failures stay silent, but this source is
+	// undocumented and worth surfacing when it changes (see agy.md).
+	UpdateError string
 }
 
 // AgentModeState is the session mode list cached from a config probe.
@@ -722,6 +726,9 @@ func New(opts Options) *App {
 	if a.resolveOpts.OpenCodePath == "" {
 		a.resolveOpts.OpenCodePath = firstNonEmpty(os.Getenv("ACP_GUI_OPENCODE"), a.settingsPaths.OpenCode)
 	}
+	if a.resolveOpts.AgyPath == "" {
+		a.resolveOpts.AgyPath = firstNonEmpty(os.Getenv("ACP_GUI_AGY"), a.settingsPaths.Agy)
+	}
 	// Start with a draft conversation so the compose box and its controls are
 	// visible; the first message connects it.
 	// The initial draft expands its group. Capture the persisted state first
@@ -1205,7 +1212,7 @@ func (a *App) emptyState(c *mui.Context) {
 		})
 	case a.Resolving:
 		centered(c, func() {
-			busyLine(c, T("Probing pi, Command Code, Codex and OpenCode…"))
+			busyLine(c, T("Probing pi, Command Code, Codex, OpenCode and Antigravity…"))
 		})
 	default:
 		glyph, title, text := emptyStateCopy(chat, len(a.Agents))
@@ -1223,7 +1230,7 @@ func emptyStateCopy(chat *Chat, agents int) (glyph *mui.SVG, title, text string)
 	case chat != nil && chat.Session != nil:
 		return messagesSquareIcon, T("Connected. Send a message to start."), T("Agent updates stream into this list.")
 	case agents == 0:
-		return unplugIcon, T("No ACP agent available"), T("Install pi, Command Code, Codex or OpenCode, then refresh discovery in the sidebar.")
+		return unplugIcon, T("No ACP agent available"), T("Install pi, Command Code, Codex, OpenCode or Antigravity, then refresh discovery in the sidebar.")
 	case chat != nil:
 		return sparklesIcon, T("Start the conversation."), T("Type below and press Enter; the app connects on the first message.")
 	default:

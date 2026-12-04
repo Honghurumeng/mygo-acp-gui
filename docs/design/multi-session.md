@@ -1,6 +1,6 @@
 # 单进程多会话调查
 
-调查时间：2026-11-13（pi / command-code），2026-11-30 补 OpenCode 实测。对象：ACP 协议、Command Code `1.88.5`（本机 `command-code acp`）、vendored pi-acp `0.4.0` fork（`resources/agents/pi-acp/pi-acp.bundle.mjs`）、OpenCode `2.4.3`（本机 `opencode acp`）。command-code / pi 的结论来自静态检查源码；OpenCode 的结论来自运行时并发测试（单进程多会话、并发 prompt、跨 cwd、cancel、close、load、list）。
+调查时间：2026-11-13（pi / command-code），2026-11-30 补 OpenCode 实测，2026-12-04 补 Antigravity 协议摸底。对象：ACP 协议、Command Code `1.88.5`（本机 `command-code acp`）、vendored pi-acp `0.4.0` fork（`resources/agents/pi-acp/pi-acp.bundle.mjs`）、OpenCode `2.4.3`（本机 `opencode acp`）。command-code / pi 的结论来自静态检查源码；OpenCode 的结论来自运行时并发测试（单进程多会话、并发 prompt、跨 cwd、cancel、close、load、list）。
 
 ## 结论
 
@@ -10,7 +10,8 @@
 | Command Code 1.88.5 | 支持，可并发 prompt | 所有活动会话必须共用同一个 cwd；换工作区要新起进程 |
 | vendored pi-acp 0.4.0 fork | 不支持并发 | `session/new` / `load` / `resume` 会关闭此前所有会话，只保留最新一个；`piAcp/session/*` 只是同进程内换会话（要 rekey），不是并发 |
 | OpenCode 2.4.3 | 支持，可并发 prompt，**可跨 cwd** | `session/close` 会丢弃从未发过 prompt 的空会话（之后 `load` 报 not found） |
-| 当前 GUI | pi / command-code / codex 每会话独立进程；OpenCode 每个 agent 一个共享进程 | 见 [features.md](features.md#多会话)；OpenCode 走 `session.Shared` |
+| Antigravity 1.5.22 | 未做并发测试；`agy acp` 有 `--process-per-session` 开关 | 本应用按每会话独立进程接入，不共享 |
+| 当前 GUI | pi / command-code / codex / agy 每会话独立进程；OpenCode 每个 agent 一个共享进程 | 见 [features.md](features.md#多会话)；OpenCode 走 `session.Shared` |
 
 ## ACP 协议
 
@@ -79,7 +80,7 @@ fork 额外把 pi 的 `new_session` / `fork` / `clone` 暴露成私有 ACP 方�
 
 ## 对 GUI 的影响
 
-- 当前实现：pi / command-code / codex 每个 `Chat` 执行一次 `session.Start`（每会话一个进程）。
+- 当前实现：pi / command-code / codex / agy 每个 `Chat` 执行一次 `session.Start`（每会话一个进程）。
 - OpenCode 已改为共享进程（`internal/session/shared.go` + `internal/ui/shared.go`）：
   - `StartShared` 只做 spawn + initialize，是进程容器（anchor）；`Shared.Attach` 用 `session/new` 或 `session/load` 创建会话并返回一个 `*Session` 视图，视图的 `Close` 只 detach 自己（`session/close`），`Shared.Close` 才杀进程组。
   - `session/update` 按 envelope 的 `sessionId` 路由到视图；Attach 返回前到达的更新按 id 缓存（上限 256）并在注册时补发，`available_commands_update` 和 load 重放不会丢。
@@ -113,3 +114,14 @@ for pat in ['SessionManager','closeAllExcept','async newSession']:
     print(pat, [m.start() for m in re.finditer(pat,s)])
 PY
 ```
+
+## Antigravity（1.5.22 协议摸底，未做并发）
+
+`agy acp` 的 subcommand 带 `--process-per-session`（"Serve each session from an isolated
+worker process"），说明它有多会话形态（每会话一个 worker）。本应用没有验证同进程并发
+prompt。本次只验证了单会话的 `session/new` / `set_config_option` / `set_mode` /
+`session/list` / `session/load`（见 [agy.md](agy.md)），没有跑两个会话的并发 prompt，
+因此不把 Antigravity 列进“已验证多会话”的 agent，也不启用 `session.Shared`。
+
+本应用对 `agy` 使用 `SharedProcess: false`：每个 Chat 一个 `agy acp` 进程，崩溃只影响
+自己的会话，休眠/唤醒走通用的 `session/load` 路径。

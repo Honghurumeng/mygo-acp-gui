@@ -1,9 +1,11 @@
-// Package updatecheck asks the npm registry for the latest published version
-// of the CLIs this app can start.
+// Package updatecheck asks each builtin CLI's version source for its latest
+// published version: the npm registry for packaged CLIs, or the agent's own
+// plain-text update manifest for CLIs that are not on npm (Antigravity).
 //
 // It only reports that a newer version exists. The app never downloads,
-// installs or runs an update, and it never uses the registry to discover
-// agents: the package names come from the hand-maintained builtin table.
+// installs or runs an update, and it never uses the sources to discover
+// agents: the package names and manifest URLs come from the hand-maintained
+// builtin table.
 package updatecheck
 
 import (
@@ -14,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,11 +31,26 @@ const DefaultRegistry = "https://registry.npmjs.org"
 // whole check normally takes about this long when the network is slow.
 const requestTimeout = 5 * time.Second
 
-// Target is one installed CLI and the npm package that publishes it.
+// manifestBodyLimit caps an agent's plain-text update manifest. The
+// Antigravity auto-updater answers in one short line.
+const manifestBodyLimit = 64 << 10
+
+// ErrNoVersion reports an update manifest that answered without a version.
+// Callers can treat it as "the source changed", which is worth showing to the
+// user for undocumented endpoints.
+var ErrNoVersion = errors.New("updatecheck: no version in update manifest")
+
+// Target is one installed CLI and where its latest version comes from. An npm
+// package wins; otherwise LatestVersionURL names the agent's own plain-text
+// update manifest (Antigravity).
 type Target struct {
 	ID      string
 	Package string
-	Current string
+	// LatestVersionURL is a plain-text endpoint that names the latest version,
+	// for CLIs that are not published on npm. It is only used when Package is
+	// empty.
+	LatestVersionURL string
+	Current          string
 }
 
 // Result is the answer for one target. A non-nil Err means the check could
@@ -44,8 +62,8 @@ type Result struct {
 	Err     error
 }
 
-// Checker reads package metadata from an npm registry. The zero value uses
-// DefaultRegistry and a client with a 5 second timeout.
+// Checker reads npm package metadata and agent-owned plain-text manifests.
+// The zero value uses DefaultRegistry and a client with a 5 second timeout.
 type Checker struct {
 	RegistryURL string
 	Client      *http.Client
@@ -57,8 +75,10 @@ func Check(ctx context.Context, targets []Target) map[string]Result {
 }
 
 // Check looks up every target concurrently. The returned map is keyed by
-// target ID. An empty package, a missing version or an HTTP/JSON failure
-// yields a Result with Err set instead of failing the whole batch.
+// target ID. A target without a source, a missing version or an HTTP/JSON
+// failure yields a Result with Err set instead of failing the whole batch.
+// A manifest response without a version wraps ErrNoVersion so callers can
+// tell a changed endpoint from a network failure.
 func (c Checker) Check(ctx context.Context, targets []Target) map[string]Result {
 	results := make(map[string]Result, len(targets))
 	if len(targets) == 0 {
@@ -85,7 +105,7 @@ func (c Checker) Check(ctx context.Context, targets []Target) map[string]Result 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			latest, err := latestVersion(ctx, client, registry, target.Package)
+			latest, err := lookup(ctx, client, registry, target)
 			result := Result{Current: target.Current, Latest: latest, Err: err}
 			if err == nil && CompareVersions(target.Current, latest) < 0 {
 				result.Update = true
@@ -97,6 +117,60 @@ func (c Checker) Check(ctx context.Context, targets []Target) map[string]Result 
 	}
 	wg.Wait()
 	return results
+}
+
+// lookup asks the target's source for its latest version: the npm package
+// when one is set, otherwise the agent's own plain-text manifest.
+func lookup(ctx context.Context, client *http.Client, registry string, target Target) (string, error) {
+	if pkg := strings.TrimSpace(target.Package); pkg != "" {
+		return latestVersion(ctx, client, registry, pkg)
+	}
+	if endpoint := strings.TrimSpace(target.LatestVersionURL); endpoint != "" {
+		return latestFromManifest(ctx, client, endpoint)
+	}
+	return "", errors.New("updatecheck: no update source")
+}
+
+// manifestVersion matches the version named by a plain-text manifest, for
+// example "Antigravity CLI auto updater is running! Stable Version: 1.5.24."
+var manifestVersion = regexp.MustCompile(`(?i)(?:stable\s+)?version\s*[:=]\s*v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]*)?)`)
+
+// latestFromManifest reads one plain-text update manifest. It is a best-effort
+// source: a response without a recognizable version returns ErrNoVersion so
+// the UI can tell the user the endpoint changed instead of pretending the CLI
+// is current.
+func latestFromManifest(ctx context.Context, client *http.Client, endpoint string) (string, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("updatecheck: bad manifest URL %q", endpoint)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", fmt.Errorf("updatecheck: %s: %w", u.Host, err)
+	}
+	req.Header.Set("User-Agent", "acp-gui")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("updatecheck: %s: %w", u.Host, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("updatecheck: %s: %s", u.Host, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, manifestBodyLimit))
+	if err != nil {
+		return "", fmt.Errorf("updatecheck: %s: %w", u.Host, err)
+	}
+	match := manifestVersion.FindStringSubmatch(string(body))
+	if len(match) < 2 {
+		return "", fmt.Errorf("%w: %s", ErrNoVersion, u.Host)
+	}
+	version := strings.Trim(match[1], ".")
+	if _, ok := parseVersion(version); !ok {
+		return "", fmt.Errorf("%w: %s", ErrNoVersion, u.Host)
+	}
+	return version, nil
 }
 
 // latestVersion reads dist-tag latest for one package.

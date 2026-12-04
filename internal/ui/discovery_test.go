@@ -32,6 +32,7 @@ func fakeDiscoveryEnvironment(t *testing.T, missing ...string) (string, agent.Re
 		"command-code": "1.88.5",
 		"codex":        "codex-cli 0.169.0",
 		"opencode":     "2.2.5",
+		"agy":          "1.5.22",
 	}
 	for name, version := range versions {
 		path := filepath.Join(bin, name)
@@ -92,7 +93,7 @@ func newDiscoveryApp(t *testing.T, resources string, resolve agent.ResolveOption
 	// these tests focused on the discovery status machine.
 	app.probeConfig = nil
 	app.probeModels = nil
-	app.savedSynced = map[string]bool{"pi": true, "command-code": true, "codex": true, "opencode": true}
+	app.savedSynced = map[string]bool{"pi": true, "command-code": true, "codex": true, "opencode": true, "agy": true}
 	return app
 }
 
@@ -125,7 +126,7 @@ func TestDiscoveryPublishesStatusesAndKeepsAvailableAgents(t *testing.T) {
 	if app.ResolveError != "" {
 		t.Errorf("resolve error = %q", app.ResolveError)
 	}
-	if len(app.AgentStatuses) != 4 {
+	if len(app.AgentStatuses) != 5 {
 		t.Fatalf("statuses = %+v", app.AgentStatuses)
 	}
 	want := map[string]string{
@@ -133,20 +134,22 @@ func TestDiscoveryPublishesStatusesAndKeepsAvailableAgents(t *testing.T) {
 		agent.CommandCodeID: AgentReady,
 		agent.CodexID:       AgentReady,
 		agent.OpenCodeID:    AgentReady,
+		agent.AgyID:         AgentReady,
 	}
 	for _, status := range app.AgentStatuses {
 		if got := want[status.ID]; status.Status != got {
 			t.Errorf("%s status = %q, want %q (%s)", status.ID, status.Status, got, status.Detail)
 		}
 	}
-	if len(app.Agents) != 3 || app.Agents[0].ID != agent.CommandCodeID || app.Agents[1].ID != agent.CodexID || app.Agents[2].ID != agent.OpenCodeID {
+	if len(app.Agents) != 4 || app.Agents[0].ID != agent.CommandCodeID || app.Agents[1].ID != agent.CodexID ||
+		app.Agents[2].ID != agent.OpenCodeID || app.Agents[3].ID != agent.AgyID {
 		t.Fatalf("available agents = %+v", app.Agents)
 	}
 	seen := map[string]bool{}
 	for _, id := range probed {
 		seen[id] = true
 	}
-	if len(probed) != 3 || !seen[agent.CommandCodeID] || !seen[agent.CodexID] || !seen[agent.OpenCodeID] {
+	if len(probed) != 4 || !seen[agent.CommandCodeID] || !seen[agent.CodexID] || !seen[agent.OpenCodeID] || !seen[agent.AgyID] {
 		t.Errorf("probed = %v", probed)
 	}
 	// A draft created before discovery finished must pick up a ready agent.
@@ -156,7 +159,7 @@ func TestDiscoveryPublishesStatusesAndKeepsAvailableAgents(t *testing.T) {
 
 	tt := mui.NewTester(app.View, 1200, 760)
 	tt.Frame()
-	for _, text := range []string{"not-installed", "ready", "OpenCode v2.2.5"} {
+	for _, text := range []string{"not-installed", "ready", "OpenCode v2.2.5", "Antigravity v1.5.22"} {
 		if !tt.HasText(text) {
 			t.Errorf("sidebar status %q missing; texts: %q", text, tt.Texts())
 		}
@@ -176,6 +179,7 @@ func TestDiscoveryReportsNewerAgentVersions(t *testing.T) {
 			agent.CommandCodeID: {Current: "1.88.5", Latest: "1.88.5"},
 			agent.CodexID:       {Current: "0.169.0", Latest: "0.170.0"},
 			agent.OpenCodeID:    {Current: "2.2.5", Latest: "2.5.0"},
+			agent.AgyID:         {Current: "1.5.22", Latest: "1.5.24"},
 		}
 	}
 
@@ -188,10 +192,16 @@ func TestDiscoveryReportsNewerAgentVersions(t *testing.T) {
 		agent.CodexID:       "@openai/codex",
 		agent.OpenCodeID:    "@opencode/core",
 	}
-	if len(targets) != len(wantPackages) {
+	if len(targets) != len(wantPackages)+1 {
 		t.Fatalf("update targets = %+v", targets)
 	}
 	for _, target := range targets {
+		if target.ID == agent.AgyID {
+			if target.Package != "" || !strings.Contains(target.LatestVersionURL, "auto-updater") {
+				t.Errorf("agy target = %+v, want the auto-updater manifest", target)
+			}
+			continue
+		}
 		if got := wantPackages[target.ID]; got == "" || target.Package != got {
 			t.Errorf("target %s package = %q, want %q", target.ID, target.Package, got)
 		}
@@ -213,11 +223,48 @@ func TestDiscoveryReportsNewerAgentVersions(t *testing.T) {
 	if got := byID[agent.OpenCodeID].LatestVersion; got != "2.5.0" {
 		t.Errorf("opencode latest = %q, want 2.5.0", got)
 	}
+	if got := byID[agent.AgyID].LatestVersion; got != "1.5.24" {
+		t.Errorf("agy latest = %q, want 1.5.24", got)
+	}
 
 	tt := mui.NewTester(app.View, 1200, 760)
 	tt.Frame()
-	if !tt.HasText("Update available: v1.6.0") {
-		t.Errorf("update notice missing; texts: %q", tt.Texts())
+	for _, want := range []string{"Update available: v1.6.0", "Update available: v1.5.24"} {
+		if !tt.HasText(want) {
+			t.Errorf("update notice %q missing; texts: %q", want, tt.Texts())
+		}
+	}
+}
+
+// TestDiscoveryShowsUnreadableUpdateManifest covers the non-npm source: a
+// changed or unreachable Antigravity manifest must show a hint instead of
+// looking like "no update".
+func TestDiscoveryShowsUnreadableUpdateManifest(t *testing.T) {
+	resources, resolve, _ := fakeDiscoveryEnvironment(t)
+	app := newDiscoveryApp(t, resources, resolve, func(context.Context, agent.LaunchSpec) error {
+		return nil
+	})
+	app.checkUpdates = func(_ context.Context, got []updatecheck.Target) map[string]updatecheck.Result {
+		return map[string]updatecheck.Result{
+			agent.AgyID: {Current: "1.5.22", Err: errors.New("updatecheck: no version in update manifest: auto-updater")},
+		}
+	}
+
+	app.discover(context.Background())
+	app.Flush()
+
+	byID := map[string]AgentStatus{}
+	for _, status := range app.AgentStatuses {
+		byID[status.ID] = status
+	}
+	if got := byID[agent.AgyID].UpdateError; !strings.Contains(got, "no version") {
+		t.Errorf("agy update error = %q", got)
+	}
+
+	tt := mui.NewTester(app.View, 1200, 760)
+	tt.Frame()
+	if !tt.HasText("Update check failed") {
+		t.Errorf("update failure hint missing; texts: %q", tt.Texts())
 	}
 }
 
@@ -289,10 +336,10 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 	app.discover(context.Background())
 	app.Flush()
 
-	if got := calls.Load(); got != 4 {
+	if got := calls.Load(); got != 5 {
 		t.Fatalf("probe calls = %d, want one per builtin; statuses = %+v", got, app.AgentStatuses)
 	}
-	if len(app.AgentStatuses) != 4 {
+	if len(app.AgentStatuses) != 5 {
 		t.Fatalf("statuses = %+v", app.AgentStatuses)
 	}
 	byID := map[string]AgentStatus{}
@@ -310,7 +357,7 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 	if codex.Status != AgentError || codex.Detail != "initialize probe timed out after 5s" {
 		t.Errorf("codex = %+v", codex)
 	}
-	if len(app.Agents) != 2 || app.Agents[0].ID != agent.PiID || app.Agents[1].ID != agent.OpenCodeID {
+	if len(app.Agents) != 3 || app.Agents[0].ID != agent.PiID || app.Agents[1].ID != agent.OpenCodeID || app.Agents[2].ID != agent.AgyID {
 		t.Fatalf("available agents = %+v", app.Agents)
 	}
 	if app.ResolveError != "" {
@@ -319,7 +366,7 @@ func TestDiscoveryClassifiesNonACPAgentAndProbeTimeout(t *testing.T) {
 }
 
 func TestDiscoveryReportsWhenNoAgentIsAvailable(t *testing.T) {
-	resources, resolve, _ := fakeDiscoveryEnvironment(t, "node", "pi", "command-code", "codex", "opencode")
+	resources, resolve, _ := fakeDiscoveryEnvironment(t, "node", "pi", "command-code", "codex", "opencode", "agy")
 	app := newDiscoveryApp(t, resources, resolve, func(context.Context, agent.LaunchSpec) error {
 		t.Fatal("probe ran without a resolved launch spec")
 		return nil
@@ -334,7 +381,7 @@ func TestDiscoveryReportsWhenNoAgentIsAvailable(t *testing.T) {
 	if len(app.Agents) != 0 {
 		t.Fatalf("available agents = %+v", app.Agents)
 	}
-	for _, name := range []string{"pi", "Command Code", "Codex", "OpenCode"} {
+	for _, name := range []string{"pi", "Command Code", "Codex", "OpenCode", "Antigravity"} {
 		if !strings.Contains(app.ResolveError, name+": "+AgentMissing) {
 			t.Errorf("resolve error missing %s: %q", name, app.ResolveError)
 		}
@@ -368,10 +415,10 @@ func TestDiscoveryRestoresPreferredAgentAndRefreshes(t *testing.T) {
 	tt := mui.NewTester(app.View, 1200, 760)
 	app.retryDiscovery()
 	waitFor(t, app, tt, func() bool {
-		return !app.Resolving && len(app.AgentStatuses) == 4
+		return !app.Resolving && len(app.AgentStatuses) == 5
 	})
-	if got := probes.Load(); got < 6 {
-		t.Errorf("retry probed %d agents, want a second full sweep", got)
+	if got := probes.Load(); got < 10 {
+		t.Errorf("retry probed %d agents, want two full sweeps of five", got)
 	}
 	if app.AgentIndex != 2 || app.Agents[app.AgentIndex].ID != agent.CodexID {
 		t.Errorf("selection lost after refresh: %d %+v", app.AgentIndex, app.Agents)

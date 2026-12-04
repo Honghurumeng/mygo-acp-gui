@@ -994,3 +994,23 @@ func TestProbeCachesEveryModelLevels(t *testing.T) {
 		t.Errorf("draft panel misses the swept levels; texts: %q", tt.Texts())
 	}
 }
+
+// TestWithoutModeOptions covers the Antigravity shape: the session mode comes
+// back both as ACP modes and as a `mode` config option, and only the composer
+// chip should draw it. Agents without modes keep their config option.
+func TestWithoutModeOptions(t *testing.T) {
+	options := []acp.ConfigOption{
+		{ID: "model", Name: "Model", Category: "model"},
+		{ID: "thought_level", Name: "Thinking Level", Category: "thought_level"},
+		{ID: "mode", Name: "Mode", Category: "mode"},
+		{ID: "mode", Name: "Mode"},
+		{ID: "approval", Name: "Approval", Category: "Mode"},
+	}
+	got := withoutModeOptions(options)
+	if len(got) != 2 || got[0].ID != "model" || got[1].ID != "thought_level" {
+		t.Errorf("withoutModeOptions = %+v, want model and thought_level", got)
+	}
+	if len(options) != 5 {
+		t.Errorf("withoutModeOptions mutated its input: %+v", options)
+	}
+}

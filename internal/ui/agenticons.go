@@ -10,7 +10,8 @@ import (
 
 // Agent brand marks, drawn in the text color so they follow light/dark themes.
 // Sources: https://pi.dev/logo-auto.svg, the commandcode-vscode extension,
-// Lucide's square-terminal for Codex and https://opencode.ai/favicon.svg.
+// Lucide's square-terminal for Codex, https://opencode.ai/favicon.svg and
+// https://antigravity.google/favicon.svg.
 //
 //go:embed icons/pi.svg
 var piIconSVG []byte
@@ -24,11 +25,15 @@ var codexIconSVG []byte
 //go:embed icons/opencode.svg
 var openCodeIconSVG []byte
 
+//go:embed icons/agy.svg
+var agyIconSVG []byte
+
 var (
 	piIcon          = mui.MustParseSVG(piIconSVG)
 	commandCodeIcon = mui.MustParseSVG(commandCodeIconSVG)
 	codexIcon       = mui.MustParseSVG(codexIconSVG)
 	openCodeIcon    = mui.MustParseSVG(openCodeIconSVG)
+	agyIcon         = mui.MustParseSVG(agyIconSVG)
 )
 
 // agentIcon returns the brand mark for a built-in agent. Custom or test
@@ -43,6 +48,8 @@ func agentIcon(agentID string) *mui.SVG {
 		return codexIcon
 	case agent.OpenCodeID:
 		return openCodeIcon
+	case agent.AgyID:
+		return agyIcon
 	}
 	return nil
 }
@@ -58,6 +65,8 @@ func agentIconName(agentID string) string {
 		return "Codex"
 	case agent.OpenCodeID:
 		return "OpenCode"
+	case agent.AgyID:
+		return "Antigravity"
 	}
 	return ""
 }

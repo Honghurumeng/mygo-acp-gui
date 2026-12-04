@@ -64,8 +64,8 @@ func (f Fonts) withDefaults() Fonts {
 	return f
 }
 
-// Paths are explicit tool overrides. Node, Pi, CommandCode, Codex and
-// OpenCode must be absolute paths; Shell may be a name resolved from PATH.
+// Paths are explicit tool overrides. Node, Pi, CommandCode, Codex, OpenCode
+// and Agy must be absolute paths; Shell may be a name resolved from PATH.
 type Paths struct {
 	Shell       string `json:"shell,omitempty"`
 	Node        string `json:"node,omitempty"`
@@ -73,6 +73,7 @@ type Paths struct {
 	CommandCode string `json:"commandCode,omitempty"`
 	Codex       string `json:"codex,omitempty"`
 	OpenCode    string `json:"openCode,omitempty"`
+	Agy         string `json:"agy,omitempty"`
 }
 
 // OneOff is the model one-off tasks use. It is deliberately separate from the
@@ -509,5 +510,6 @@ func sanitizePaths(paths Paths, problems *[]error) Paths {
 		CommandCode: clean("commandCode", paths.CommandCode),
 		Codex:       clean("codex", paths.Codex),
 		OpenCode:    clean("openCode", paths.OpenCode),
+		Agy:         clean("agy", paths.Agy),
 	}
 }

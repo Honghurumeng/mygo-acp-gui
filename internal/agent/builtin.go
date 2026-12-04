@@ -23,6 +23,11 @@ type BuiltinAgent struct {
 	// opencode-ai and 2.x as @opencode/core, so the lookup has to follow the
 	// installed major. Nil means the fixed Package.
 	PackageForVersion func(version string) string
+	// LatestVersionURL is an agent's own plain-text update manifest, used
+	// only when Package is empty (CLIs that are not published on npm). A
+	// response without a version is reported to the user instead of being
+	// ignored, because the endpoint is undocumented (see docs/design/agy.md).
+	LatestVersionURL string
 	// SharedProcess spawns one agent process and attaches several ACP
 	// sessions to it instead of starting a process per conversation. Only set
 	// it for agents whose adapter keeps concurrent sessions alive (OpenCode).
@@ -62,6 +67,16 @@ var Builtins = []BuiltinAgent{
 		// opencode acp keeps concurrent sessions in one process, including
 		// sessions from different workspaces (see docs/design/multi-session.md).
 		SharedProcess: true,
+	},
+	{
+		ID:          AgyID,
+		Name:        "Antigravity",
+		InstallHint: "Install the Antigravity CLI (agy) from antigravity.google, then run: agy acp --login",
+		// agy is not on npm: its own auto-updater answers with one plain-text
+		// line naming the stable version. That endpoint is undocumented, so a
+		// changed or unreadable answer is shown in the sidebar rather than
+		// silently ignored (see docs/design/agy.md).
+		LatestVersionURL: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app",
 	},
 }
 
@@ -111,6 +126,8 @@ func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *c
 			spec, err = CodexLaunchSpec(resourcesDir, env, codexProvider)
 		case OpenCodeID:
 			spec, err = OpenCodeLaunchSpec(env)
+		case AgyID:
+			spec, err = AgyLaunchSpec(env)
 		default:
 			err = fmt.Errorf("unknown builtin agent: %s", builtin.ID)
 		}

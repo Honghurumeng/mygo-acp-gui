@@ -5,6 +5,8 @@ The SVGs in this directory
 - codex.svg: Lucide's square-terminal icon, used as the Codex adapter mark.
 - opencode.svg: the OpenCode mark, from https://opencode.ai/favicon.svg
   (background and grey fill dropped).
+- agy.svg: the Antigravity mark, from https://antigravity.google/favicon.svg
+  (background circle and gradient fills dropped).
 - message-square.svg, messages-square.svg, unplug.svg, sparkles.svg,
   git-compare.svg, git-branch.svg, list-checks.svg, folder-tree.svg,
   folder.svg, folder-open.svg, file.svg, file-plus.svg, folder-plus.svg,

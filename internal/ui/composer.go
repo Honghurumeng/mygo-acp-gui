@@ -339,6 +339,13 @@ func (a *App) modelPanel(c *mui.Context, chat *Chat) {
 	options := a.chatConfigOptions(chat)
 	option := modelOptionOf(options)
 	thinking := thinkingOptionOf(options)
+	// Some agents (Antigravity) report the session mode both as `modes` and
+	// as a `mode` config option. The composer chip is the canonical control,
+	// so drop the duplicate select from the Thinking column.
+	extras := extraConfigOptionsOf(options)
+	if modes, _ := a.chatModes(chat); len(modes) > 0 {
+		extras = withoutModeOptions(extras)
+	}
 	locked := chat.taskActive || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != ""
 	configLocked := locked
 
@@ -447,7 +454,7 @@ func (a *App) modelPanel(c *mui.Context, chat *Chat) {
 					}
 				}
 			}
-			for _, extra := range extraConfigOptionsOf(options) {
+			for _, extra := range extras {
 				extra := extra
 				a.composerSectionLabel(inner, configOptionLabel(extra)).Padding(6, 4, 0, 4)
 				for _, choice := range extra.Options {
@@ -461,6 +468,20 @@ func (a *App) modelPanel(c *mui.Context, chat *Chat) {
 			}
 		})
 	})
+}
+
+// withoutModeOptions drops config options that duplicate the session mode
+// chip. Agents that expose ACP modes may also repeat them as a `mode` select;
+// the chip is where the user changes them, so the panel hides the copy.
+func withoutModeOptions(options []acp.ConfigOption) []acp.ConfigOption {
+	out := make([]acp.ConfigOption, 0, len(options))
+	for _, option := range options {
+		if strings.EqualFold(option.ID, "mode") || strings.EqualFold(option.Category, "mode") {
+			continue
+		}
+		out = append(out, option)
+	}
+	return out
 }
 
 // modelColumn is one column of the model panel. Its width follows its

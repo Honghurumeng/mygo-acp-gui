@@ -58,7 +58,7 @@ func TestAgentStatusTipTranslatesDiscovery(t *testing.T) {
 // in the catalog, so a new message cannot ship in English only.
 func TestNotInstalledReasonsAreTranslated(t *testing.T) {
 	resources, resolve, _ := fakeDiscoveryEnvironment(t,
-		"node", "pi", "command-code", "codex", "opencode")
+		"node", "pi", "command-code", "codex", "opencode", "agy")
 	env := agent.ResolveEnvironment(context.Background(), resolve)
 	results := agent.BuiltinLaunchResults(resources, env, nil)
 

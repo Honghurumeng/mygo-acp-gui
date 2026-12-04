@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## 目标
-用 Go + MyGo 做原生 ACP GUI：检测内置的 pi / command-code / codex 是否可用，选择 agent 和工作区后聊天。
+用 Go + MyGo 做原生 ACP GUI：检测内置的 pi / command-code / codex / opencode / agy 是否可用，选择 agent 和工作区后聊天。
 
 ## 文档规则
 - 本文件最多 50 行，只放目标、铁律和文档索引。
@@ -11,7 +11,7 @@
 ## 设计文档
 - `docs/design/architecture.md`：整体架构、Go 包划分、ACP 客户端、MyGo UI、数据与安全。
 - `docs/design/acp-conformance.md`：ACP v1 稳定/草稿边界、私有扩展、能力协商缺口与合规待办。
-- `docs/design/discovery.md`：内置 agent 表（pi、command-code、codex、opencode）、launch spec、路径解析、initialize 探测、状态机、npm 新版本提示、手动测试。
+- `docs/design/discovery.md`：内置 agent 表（pi、command-code、codex、opencode、agy）、launch spec、路径解析、initialize 探测、状态机、npm/manifest 新版本提示、手动测试。
 - `docs/design/pi.md`：pi-acp vendor、SDK/zod 依赖、Node/pi 版本、PATH、认证、更新。
 - `docs/design/pi-fork.md`：fork pi-acp 的最小改动、vendor 接入与验证。
 - `docs/design/pi-chat.md`：不用 ACP 的简单对话（print / json / rpc），参数、取结果、退出与 Go 接入。
@@ -21,6 +21,7 @@
 - `docs/design/codex.md`：codex-acp 本地补丁 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/codex-provider.md`：设置里的 Codex 自定义供应商、自定义模型、标题模型、安全与测试。
 - `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
+- `docs/design/agy.md`：Antigravity CLI（`agy acp`）的 ACP 实测、登录、模型/模式、每会话进程、路径与更新策略。
 - `docs/design/features.md`：多会话、发现探测、配置/模式、历史、图片、用户消息复制、MCP、命令面板、消息跳转、计划/用量。
 - `docs/design/webhook.md`：飞书 Webhook 通知（自定义机器人地址、事件选择、发送/失败处理、持久化与安全）。
 - `docs/design/toolcards.md`：对话流工具卡片：`parseToolCall` 解析管道、按 ACP kind 的形态（edit 内联 diff、execute 输出/exit、read/search 代码块、think/fetch/MCP）、截断与 i18n。
@@ -44,6 +45,6 @@
 - 退出清理 agent 进程组；initialize 探测 5 秒超时，配置探测异步执行，失败不阻塞启动。
 - 不做 registry 全量发现/在线目录/自动安装；只支持内置表，新 agent 走代码 + 发版。
 - pi / codex 不走 npx；直接用 `resources/agents/{pi-acp,codex-acp}/*.bundle.mjs`，不在启动时打包；pi 重打走 `scripts/vendor-pi-acp-local.sh` 或 `scripts/vendor-pi-acp.sh`，codex 重打走 `scripts/vendor-codex-acp-local.sh`（本地补丁源码，`CODEX_PATH` 指向系统 codex）。
-- opencode 直接用用户安装的 `opencode acp`（不捆绑、不需要 Node）；OpenCode 的会话共享一个 agent 进程（`session.Shared`，按 sessionId 路由与 detach）；OpenCode 自己的 `opencode serve --service` 后台守护进程不由本应用启动或清理。
+- opencode / agy 直接用用户安装的 `opencode acp` / `agy acp`（不捆绑、不需要 Node）；OpenCode 的会话共享一个 agent 进程（`session.Shared`，按 sessionId 路由与 detach），agy 每会话独立进程，更新检查读官方纯文本 manifest（失败在侧栏提示）；OpenCode 自己的 `opencode serve --service` 后台守护进程不由本应用启动或清理。
 - 每次打包发版前先升级 `mygo.json` 的 `version`（semver，当前从 0.4.0 起），并同步 `docs/design/architecture.md` 的版本号，再执行 `go tool mygo build`。
 - 对页面UI进行修改时，需要同步修改i18n。

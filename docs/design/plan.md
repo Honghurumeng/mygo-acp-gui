@@ -66,7 +66,7 @@ ACP_REAL_CODEX=1 go test ./internal/session -run TestRealCodex -v -count=1
 
 ### 真实 agent（可选、本机）
 
-当前已实现真实 pi / command-code / codex / opencode 的 opt-in 冒烟：
+当前已实现真实 pi / command-code / codex / opencode / agy 的 opt-in 冒烟：
 
 ```bash
 ACP_REAL_PI=1 go test ./internal/session -run TestRealPi -v
@@ -75,11 +75,12 @@ ACP_REAL_COMMAND_CODE=1 go test ./internal/session -run '^TestRealCommandCodeAut
 ACP_REAL_CODEX=1 go test ./internal/session -run TestRealCodex -v -count=1
 ACP_REAL_OPENCODE=1 go test ./internal/session -run '^TestRealOpenCode$' -v -count=1
 ACP_REAL_OPENCODE=1 go test ./internal/session -run '^TestRealOpenCodeShared$' -v -count=1
+ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyProtocol -v -count=1
 ```
 
-pi 测试走 `initialize` + `session/new` + 一轮 `session/prompt`，并断言 `usage_update` 和 prompt `usage`；command-code 测试额外覆盖写文件权限、`session/cancel`、取消后继续对话和退出清理，另一个测试用临时 `HOME` 覆盖未登录的 `-32000` / `authMethods`；codex 测试走 vendored bundle + 系统 `codex app-server`，断言 session/new、model config 和一轮回复；opencode 测试用自动探测的 `opencode acp`，断言 session/new、model `configOptions` 和一轮回复（本机 2.4.3 实测通过）；`TestRealOpenCodeShared` 再验证一个进程两个不同 cwd 的会话并发、关掉一个后另一个继续工作。调用模型的测试默认跳过。发现阶段的只读 `initialize` 探测已由 `internal/session.Probe` 实现，UI 启动时逐 agent 并行执行。
+pi 测试走 `initialize` + `session/new` + 一轮 `session/prompt`，并断言 `usage_update` 和 prompt `usage`；command-code 测试额外覆盖写文件权限、`session/cancel`、取消后继续对话和退出清理，另一个测试用临时 `HOME` 覆盖未登录的 `-32000` / `authMethods`；codex 测试走 vendored bundle + 系统 `codex app-server`，断言 session/new、model config 和一轮回复；opencode 测试用自动探测的 `opencode acp`，断言 session/new、model `configOptions` 和一轮回复（本机 2.4.3 实测通过）；`TestRealOpenCodeShared` 再验证一个进程两个不同 cwd 的会话并发、关掉一个后另一个继续工作。agy 测试不发 prompt（因此不消耗模型额度，也不要求有效 license），覆盖 initialize、session/new、model/thinking configOptions、`set_config_option`、`set_mode`、`session/list` 和 `session/load`。调用模型的测试默认跳过。发现阶段的只读 `initialize` 探测已由 `internal/session.Probe` 实现，UI 启动时逐 agent 并行执行。
 
-Command Code 的协议细节见 [command-code.md](command-code.md)，Codex 见 [codex.md](codex.md)，OpenCode 见 [opencode.md](opencode.md)；UI 能力见 [features.md](features.md)。
+Command Code 的协议细节见 [command-code.md](command-code.md)，Codex 见 [codex.md](codex.md)，OpenCode 见 [opencode.md](opencode.md)，Antigravity 见 [agy.md](agy.md)；UI 能力见 [features.md](features.md)。
 
 Feature tests:
 
@@ -100,7 +101,7 @@ go test ./internal/ui -run 'TestSettings|TestShutdownPersists|TestCorruptSetting
 3. 本机未装 `command-code` 或 `codex`：不应阻塞已安装的 agent，也不应出现空列表崩溃。
 4. 本机未登录 Command Code：Connect 显示 `authMethods` + `command-code login`，应用不代登录。
 5. 用 fixture 模拟同名非 ACP 命令：Connect 失败并显示 stderr，该 agent 状态显示 `installed-not-acp`。
-6. 界面只列出 pi、command-code、codex、opencode，不出现 registry 里的其他 agent。
+6. 界面只列出 pi、command-code、codex、opencode、agy，不出现 registry 里的其他 agent。
 7. pi：离线（断网）启动，仍能连接（vendored pi-acp），且能聊天。
 8. 权限弹窗、取消、关闭窗口：无残留 `pi` / `command-code` / `codex` / `opencode acp` 进程。
 9. 退出再启动：上次 agent / 工作区恢复。
@@ -132,7 +133,7 @@ scripts/vendor-codex-acp.sh          # 官方 codex-acp，不含补丁
 
 ## MVP
 
-- [x] 内置 agent（pi、command-code、codex、opencode）路径/版本解析 + 可选列表 + 单 agent 失败不阻塞另一个
+- [x] 内置 agent（pi、command-code、codex、opencode、agy）路径/版本解析 + 可选列表 + 单 agent 失败不阻塞另一个
 - [x] 内置 agent 的 `initialize` 探测（5 秒，不缓存）+ `ready` / `not-installed` / `installed-not-acp` / `needs-auth` 状态展示
 - [x] 发现后异步配置探测（临时 `session/new` 读 `configOptions` / `modes`），草稿即可选 provider / model / thinking / mode，Connect 后自动补齐；provider 列表以 agent 当前返回的 model 选项为准，面板打开时节流刷新
 - [x] agent 选择 + 工作区选择 + 绝对路径/可写校验（上次使用由 settings.json 恢复）
@@ -141,22 +142,23 @@ scripts/vendor-codex-acp.sh          # 官方 codex-acp，不含补丁
 - [x] 模型/effort/模式配置 + `session/set_config_option` / `set_mode`；model/thinking/mode 按 agent 持久化（`lastSelections`），新建草稿恢复、Connect 校验、切换 agent 恢复各自的选择
 - [x] 图片附件（文件选择 + 剪贴板粘贴）、输入 `/` 触发的命令面板、`@` 文件引用（只发路径文本）
 - [x] 侧栏按 workspace 分组、已保存会话直接展示、折叠/展开、超过 5 条收起、重命名/删除/软删除恢复
-- [x] 会话行与标题栏的 agent 品牌图标（pi、Command Code、Codex、OpenCode，SVG 内嵌并跟随主题）
+- [x] 会话行与标题栏的 agent 品牌图标（pi、Command Code、Codex、OpenCode、Antigravity，SVG 内嵌并跟随主题）
 - [x] 本地 `sessions.json` 会话存档：agent/session 关联、启动直接展示、show 软删除、showName 重命名、最近上下文用量、点击 load 重放历史
 - [x] composer：可拖动高度、附件/git 分支切换/mode/上下文环/模型面板/thinking/发送；首条消息自动连接
 - [x] 右侧 Git 面板：可折叠、无 git/无仓库提示、status、紧凑可展开提交图、逐文件 diff 预览、stage/commit/fetch/pull/push/undo soft reset、本地分支读取/切换/从提交新建，新分支首次 push 设置 upstream、pull 匹配同名远端分支
 - [x] 右侧 Tasks 面板：任务创建/排序/删除、pending/ongoing/complete + pass/failure、串行 executor + 隔离 checker（多轮上下文）、成功 Markdown 总结 + 每任务一次 commit（不 push）、失败回滚 + 无 commit
 - [x] pi-acp 单文件 bundle vendored（`resources/agents/pi-acp/`）
 - [x] codex-acp 官方单文件 bundle vendored（`resources/agents/codex-acp/`）+ 系统 Codex CLI（`CODEX_PATH`）
-- [x] 系统 Node / pi / command-code / codex / opencode 定位（登录 shell + 绝对路径覆盖）+ 登录指引（只展示，不代登录）
+- [x] 系统 Node / pi / command-code / codex / opencode / agy 定位（登录 shell + 绝对路径覆盖）+ 登录指引（只展示，不代登录）
 - [x] Command Code 启动与完整聊天流程：initialize、session/new、流式、权限、取消、退出清理
 - [x] Codex 启动与完整聊天流程：本地补丁 codex-acp bundle + 系统 codex、initialize、session/new、流式、取消、ACP v1 draft 子代理、退出清理
 - [x] OpenCode 启动与聊天流程：`opencode acp`、initialize、session/new、模型 `configOptions`、session/load、退出清理（见 [opencode.md](opencode.md)）
+- [x] Antigravity 启动与协议流程：`agy acp`、initialize、session/new、模型/thinking/mode、session/list、session/load、退出清理（见 [agy.md](agy.md)）
 - [x] 退出清理（Setpgid + 进程组 SIGTERM/SIGKILL）
 - [x] settings.json 持久化（上次 agent/工作区、每个 agent 的模型/thinking/mode、侧栏工作区列表 + `removedWorkspaces` 软删除、paths 覆盖、外观/主题；原子写入 + 容错加载）
 - [ ] 诊断面板（stderr / 日志查看；目前只有 `logs/<agent>.log` 文件写入）
 - [x] 基础测试：framing、launch spec、登录 shell 解析、fake agent 会话、UI 发送/流式/停止/权限、进程组清理
-- [x] 发现测试：三种内置 agent 的 ready/not-installed/installed-not-acp/error/needs-auth 状态、缺 agent 不阻塞、draft 补选、保存 agent 回退、刷新探测
+- [x] 发现测试：内置 agent 的 ready/not-installed/installed-not-acp/error/needs-auth 状态、缺 agent 不阻塞、draft 补选、保存 agent 回退、刷新探测
 - [x] 失败路径测试：probe 非 JSON/立即退出/stderr/超时、认证 `-32000`、agent 中途退出、权限挂起时退出、权限 Reject/Allow always
 - [x] Git 远程测试：临时 bare remote 下的 Fetch/Pull/Push、UnstageAll、新分支首次 Push 设置 upstream、UI Fetch/Pull/Push/Undo/Unstage all；分支读取/创建/切换与右键创建分支、composer 草稿切换
 - [x] Task 断言：成功任务文件和 commit message、executor 跨轮同 session、checker 每轮独立进程/cwd、prompt 不重叠（串行）
@@ -170,7 +172,7 @@ scripts/vendor-codex-acp.sh          # 官方 codex-acp，不含补丁
 - [x] 本地会话存档与软删除/重命名（启动不依赖 `session/list`，点击 load 重放历史）
 - [x] 图片输入（文件选择 + 剪贴板粘贴）
 - [x] `@` 文件引用面板（只发 `@路径` 文本，agent 自行读文件）
-- [x] 多会话并行（pi / command-code / codex 每会话一个 agent 进程，OpenCode 共享一个进程；后台流式、权限按会话路由、重命名/删除/切换）
+- [x] 多会话并行（pi / command-code / codex / agy 每会话一个 agent 进程，OpenCode 共享一个进程；后台流式、权限按会话路由、重命名/删除/切换）
 - [x] settings.json 持久化（上次 agent/工作区）
 - [x] 移除 CrychicUI：通用外观改到 `internal/ui/widgets.go` / `components.go`，图标内嵌 Lucide 子集，release 二进制约减 1.3 MB（见 [components.md](components.md)）
 - [ ] MCP servers 配置 UI（JSON 编辑 + 校验 + 持久化；当前协议层只发送空 `mcpServers` 数组）

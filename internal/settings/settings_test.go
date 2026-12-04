@@ -303,6 +303,7 @@ func TestLoadDropsRelativePaths(t *testing.T) {
 			"node":  "bin/node",
 			"pi":    "/usr/local/bin/pi",
 			"codex": "/usr/local/bin/codex",
+			"agy":   "bin/agy",
 		},
 	})
 	if err != nil {
@@ -317,7 +318,8 @@ func TestLoadDropsRelativePaths(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 	if file.Paths.Node != "" || file.Paths.Pi != "/usr/local/bin/pi" ||
-		file.Paths.Codex != "/usr/local/bin/codex" || file.Paths.Shell != "/bin/zsh" {
+		file.Paths.Codex != "/usr/local/bin/codex" || file.Paths.Shell != "/bin/zsh" ||
+		file.Paths.Agy != "" {
 		t.Errorf("paths = %+v", file.Paths)
 	}
 }

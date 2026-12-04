@@ -342,6 +342,69 @@ func TestOpenCodeLaunchSpec(t *testing.T) {
 	}
 }
 
+func TestAgyLaunchSpec(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake executables use a shebang")
+	}
+	bin := t.TempDir()
+	agy := fakeExecutable(t, bin, "agy")
+	// No Node in this environment: agy is a self-contained binary.
+	env := Environment{
+		Env:        []string{"PATH=/usr/bin:/bin"},
+		AgyPath:    agy,
+		AgyVersion: "1.5.22",
+	}
+
+	spec, err := AgyLaunchSpec(env)
+	if err != nil {
+		t.Fatalf("AgyLaunchSpec: %v", err)
+	}
+	if spec.ID != AgyID {
+		t.Errorf("id = %q", spec.ID)
+	}
+	if spec.Name != "Antigravity" {
+		t.Errorf("name = %q", spec.Name)
+	}
+	if spec.Command != agy {
+		t.Errorf("command = %q, want %q", spec.Command, agy)
+	}
+	if len(spec.Args) != 1 || spec.Args[0] != "acp" {
+		t.Errorf("args = %q, want [acp]", spec.Args)
+	}
+	if spec.Source != SourceBuiltin {
+		t.Errorf("source = %q", spec.Source)
+	}
+	if spec.Version != "1.5.22" {
+		t.Errorf("version = %q", spec.Version)
+	}
+	if spec.LoginHint != "agy acp --login" {
+		t.Errorf("login hint = %q", spec.LoginHint)
+	}
+	if !strings.Contains(envValue(spec.Env, "PATH"), bin) {
+		t.Errorf("PATH %q does not contain %q", envValue(spec.Env, "PATH"), bin)
+	}
+
+	env.AgyPath = ""
+	if _, err := AgyLaunchSpec(env); err == nil {
+		t.Error("missing agy was accepted")
+	}
+}
+
+func TestAgyVersion(t *testing.T) {
+	cases := map[string]string{
+		"1.5.22":     "1.5.22",
+		"v1.5.22":    "1.5.22",
+		"agy 1.5.22": "1.5.22",
+		"  1.5.22 ":  "1.5.22",
+		"":           "",
+	}
+	for input, want := range cases {
+		if got := agyVersion(input); got != want {
+			t.Errorf("agyVersion(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestOpenCodeVersion(t *testing.T) {
 	cases := map[string]string{
 		"2.2.5":           "2.2.5",
@@ -421,11 +484,13 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 		CodexVersion:       "codex-cli 0.169.0",
 		OpenCodePath:       fakeExecutable(t, bin, "opencode"),
 		OpenCodeVersion:    "2.2.5",
+		AgyPath:            fakeExecutable(t, bin, "agy"),
+		AgyVersion:         "1.5.22",
 	}
 
 	results := BuiltinLaunchResults(root, env, nil)
-	if len(results) != 4 {
-		t.Fatalf("results = %+v, want pi, command-code, codex and opencode", results)
+	if len(results) != 5 {
+		t.Fatalf("results = %+v, want pi, command-code, codex, opencode and agy", results)
 	}
 	for _, result := range results {
 		if result.Err != nil {
@@ -435,14 +500,15 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 			t.Errorf("missing metadata: %+v", result.BuiltinAgent)
 		}
 	}
-	if results[0].ID != PiID || results[1].ID != CommandCodeID || results[2].ID != CodexID || results[3].ID != OpenCodeID {
-		t.Errorf("order = %q, %q, %q, %q", results[0].ID, results[1].ID, results[2].ID, results[3].ID)
+	if results[0].ID != PiID || results[1].ID != CommandCodeID || results[2].ID != CodexID || results[3].ID != OpenCodeID || results[4].ID != AgyID {
+		t.Errorf("order = %q, %q, %q, %q, %q", results[0].ID, results[1].ID, results[2].ID, results[3].ID, results[4].ID)
 	}
 
-	// A broken pi must not hide working Command Code, Codex and OpenCode installs.
+	// A broken pi must not hide working Command Code, Codex, OpenCode and
+	// Antigravity installs.
 	env.PiPath = ""
 	results = BuiltinLaunchResults(root, env, nil)
-	if len(results) != 4 {
+	if len(results) != 5 {
 		t.Fatalf("results = %+v, want all rows", results)
 	}
 	if results[0].Err == nil || !strings.Contains(results[0].Err.Error(), "pi") {
@@ -457,6 +523,9 @@ func TestBuiltinLaunchResultsKeepsAvailableAgents(t *testing.T) {
 	if results[3].Err != nil || results[3].Spec.ID != OpenCodeID {
 		t.Errorf("opencode = %+v", results[3])
 	}
+	if results[4].Err != nil || results[4].Spec.ID != AgyID {
+		t.Errorf("agy = %+v", results[4])
+	}
 }
 
 func TestResolveEnvironmentLoginShell(t *testing.T) {
@@ -469,6 +538,7 @@ func TestResolveEnvironmentLoginShell(t *testing.T) {
 	fakeExecutable(t, bin, "command-code")
 	fakeExecutable(t, bin, "codex")
 	fakeExecutable(t, bin, "opencode")
+	fakeExecutable(t, bin, "agy")
 	shell := filepath.Join(t.TempDir(), "fake-shell")
 	script := "#!/bin/sh\nexec /bin/sh -c \"$2\"\n"
 	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
@@ -512,6 +582,12 @@ func TestResolveEnvironmentLoginShell(t *testing.T) {
 	if env.OpenCodeVersion != "2.2.5" {
 		t.Errorf("opencode version = %q", env.OpenCodeVersion)
 	}
+	if env.AgyPath != filepath.Join(bin, "agy") {
+		t.Errorf("agy = %q, want fake agy; warnings=%v", env.AgyPath, env.Warnings)
+	}
+	if env.AgyVersion != "1.5.22" {
+		t.Errorf("agy version = %q", env.AgyVersion)
+	}
 	if !strings.Contains(envValue(env.Env, "PATH"), bin) {
 		t.Errorf("resolved PATH lost the fake bin: %q", envValue(env.Env, "PATH"))
 	}
@@ -531,7 +607,7 @@ func TestResolveEnvironmentLoginShell(t *testing.T) {
 }
 
 // TestResolveEnvironmentProbesVersionsConcurrently uses a barrier instead of
-// a stopwatch: every fake CLI waits until all four markers exist before it
+// a stopwatch: every fake CLI waits until all five markers exist before it
 // answers. Only concurrent probes can satisfy that; serial probing would let
 // the first CLI run into its own timeout, which is exactly the starvation the
 // shared discovery deadline used to cause.
@@ -546,6 +622,7 @@ func TestResolveEnvironmentProbesVersionsConcurrently(t *testing.T) {
 		"pi":           "9.9.9",
 		"command-code": "1.88.5",
 		"codex":        "codex-cli 0.169.1",
+		"agy":          "1.5.22",
 	}
 	for name, version := range versions {
 		script := "#!/bin/sh\n" +
@@ -553,7 +630,7 @@ func TestResolveEnvironmentProbesVersionsConcurrently(t *testing.T) {
 			"i=0\n" +
 			"while [ \"$i\" -lt 200 ]; do\n" +
 			"  ready=1\n" +
-			"  for t in node pi command-code codex; do\n" +
+			"  for t in node pi command-code codex agy; do\n" +
 			"    [ -f \"$ACP_GUI_TEST_BARRIER/$t\" ] || ready=0\n" +
 			"  done\n" +
 			"  if [ \"$ready\" = 1 ]; then\n" +
@@ -599,6 +676,9 @@ func TestResolveEnvironmentProbesVersionsConcurrently(t *testing.T) {
 	}
 	if env.CodexVersion != "0.169.1" {
 		t.Errorf("codex version = %q, want the CLI version without the prefix", env.CodexVersion)
+	}
+	if env.AgyVersion != "1.5.22" {
+		t.Errorf("agy version = %q", env.AgyVersion)
 	}
 }
 
@@ -665,6 +745,9 @@ func fakeExecutable(t *testing.T, dir, name string) string {
 	}
 	if name == "opencode" {
 		version = "2.2.5"
+	}
+	if name == "agy" {
+		version = "1.5.22"
 	}
 	script := "#!/bin/sh\necho " + version + "\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {

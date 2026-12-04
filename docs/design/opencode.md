@@ -223,7 +223,7 @@ OpenCode 横跨两条 npm 线，所以先看**实际装的是哪个版本**，�
 
 ## 状态与测试
 
-- 内置表第 4 项（顺序：pi、command-code、codex、opencode），状态机与其它 agent 相同：
+- 内置表第 4 项（顺序：pi、command-code、codex、opencode、agy），状态机与其它 agent 相同：
   `ready` / `not-installed` / `installed-not-acp` / `needs-auth` / `error`。
 - `internal/agent/agent_test.go`：`TestOpenCodeLaunchSpec`（无 Node 也能构建 spec、args、
   login hint、PATH 注入、缺失报错）、`TestBuiltinLaunchResultsKeepsAvailableAgents`

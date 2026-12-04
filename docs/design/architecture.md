@@ -2,7 +2,7 @@
 
 ## 目标
 
-原生桌面 ACP GUI：Go + [MyGo](https://github.com/egoist/mygo) 写界面，检测内置 agent（目前 pi、command-code、codex、opencode）是否可用，选择 agent 和工作区后聊天；右侧还有 Git、串行 Tasks 与 Files 文件面板。
+原生桌面 ACP GUI：Go + [MyGo](https://github.com/egoist/mygo) 写界面，检测内置 agent（目前 pi、command-code、codex、opencode、agy）是否可用，选择 agent 和工作区后聊天；右侧还有 Git、串行 Tasks 与 Files 文件面板。
 
 早期 Node 原型（`server/` + `public/`）已移除，只保留在 git 历史中；当前实现是仓库根目录的 Go + MyGo 工程。
 
@@ -10,7 +10,7 @@
 
 ```
 MyGo 原生窗口 (Go + ui)
-  ├─ 左侧工作区/会话栏（宽度可拖动，默认 292 DIP；每个会话一个 ACP session，OpenCode 共享一个 agent 进程）
+  ├─ 左侧工作区/会话栏（宽度可拖动，默认 292 DIP；每个会话一个 ACP session，OpenCode 共享一个 agent 进程，agy 每会话独立进程）
   ├─ 顶部会话标题栏：标题 + 侧栏开关，连接中显示 Cancel
   ├─ 消息区 + 可拖动高度的 composer
   ├─ composer 底栏：附件、Jump、git 分支、mode、上下文环、agent/model/thinking、发送
@@ -27,7 +27,7 @@ MyGo 原生窗口 (Go + ui)
   ├─ ui.Popover / PopoverBase       ← 模型/provider/thinking、mode、会话操作
   └─ ACP client (Go)
         ↕ newline-delimited JSON-RPC 2.0 (stdin/stdout)
-     agent 子进程（pi-acp、command-code、codex-acp、opencode acp）
+     agent 子进程（pi-acp、command-code、codex-acp、opencode acp、agy acp）
         ↕
      agent 自己的模型/工具运行时
 ```
@@ -47,12 +47,12 @@ MyGo 原生窗口 (Go + ui)
   internal/files/          workspace 文件树、文本读取/保存与新建/重命名/移动/删除（不经过 shell）
   internal/tasks/          tasks.json 任务索引 + workspace/tasks/*.md 总结读写
   internal/logs/           每个 agent 的滚动日志文件（已实现）
-  internal/updatecheck/   只查内置 CLI 在 npm 上的 latest 版本，供“有新版本”提示（不安装）
+  internal/updatecheck/   查内置 CLI 的 npm latest 或 agy 的纯文本 manifest，供“有新版本/检查失败”提示（不安装）
   internal/feishu/        飞书自定义机器人 Webhook：地址校验 + 纯文本消息（设置里的通知通道，见 webhook.md）
   internal/i18n/           应用文案词典（英文原文为 key，zh-Hans.json 内置）、语言解析与 Set/T/Tf（见 i18n.md）
   internal/git/            Git 探测、status 解析、提交、本地分支创建/切换、远端操作、任务失败回滚快照（不经过 shell）
   internal/ui/             多会话侧栏、聊天、流式 Markdown（含 Mermaid 图表）、权限队列、系统通知、Dock 角标、Git / Files 面板、主题系统、窗口更新（已实现）
-  internal/ui/icons/       pi / Command Code / Codex / OpenCode 图标（SVG，侧栏 + 标题栏）
+  internal/ui/icons/       pi / Command Code / Codex / OpenCode / Antigravity 图标（SVG，侧栏 + 标题栏）
   resources/
     agents/pi-acp/
       pi-acp.bundle.mjs    单文件 bundle，启动时直接 node 执行（见 pi.md）
@@ -80,16 +80,17 @@ MyGo 原生窗口 (Go + ui)
 启动 app
   → internal/settings 读取 PathUserData/settings.json（上次 agent/工作区、外观/主题、分区字号、左右分栏宽度、查看卡片宽度、路径覆盖）
   → internal/archive 读取 PathUserData/sessions.json，立即按 cwd 展示已保存会话（不等 agent）
-  → internal/agent.ResolveEnvironment（环境变量 > settings paths > 登录 shell；node/pi/command-code/codex/opencode 绝对路径）
+  → internal/agent.ResolveEnvironment（环境变量 > settings paths > 登录 shell；node/pi/command-code/codex/opencode/agy 绝对路径）
   → internal/agent.BuiltinLaunchResults
       pi: vendored bundle + Node 22+
       command-code: <绝对路径>/command-code acp
       codex: vendored bundle + CODEX_PATH=<绝对路径>/codex + Node 22+
              可选自定义供应商：CODEX_CONFIG/MODEL_PROVIDER + CODEX_CONFIG.model_catalog_json（<data>/codex-models.json） + CODEX_ACP_MODELS/CODEX_ACP_REASONING_EFFORTS/CODEX_ACP_TITLE_MODEL（见 codex-provider.md）
       opencode: <绝对路径>/opencode acp（不需要 Node；见 opencode.md）
+      agy: <绝对路径>/agy acp（不需要 Node；见 agy.md）
   → internal/session.Probe（initialize，5 秒，逐 agent 并行）
-  → internal/updatecheck（状态发布后并行查 npm latest；仅侧栏提示，不自动更新）
-  → 侧栏工作区/会话 + 工作区 ＋：pi / command-code / codex 每个会话各自 internal/session.Start；OpenCode 走 internal/ui/shared.go 的 Shared.Attach（一个进程多个会话）
+  → internal/updatecheck（状态发布后并行查 npm latest / agy manifest；仅侧栏提示，不自动更新）
+  → 侧栏工作区/会话 + 工作区 ＋：pi / command-code / codex / agy 每个会话各自 internal/session.Start；OpenCode 走 internal/ui/shared.go 的 Shared.Attach（一个进程多个会话）
       session/new | session/load（DeferUpdates 缓冲历史）
   → session/prompt（文本 + 图片；@ 文件以路径文本出现）
   → session/update → 所属 *Chat → Window.Update → root / subagent markdown / tool / plan / usage
@@ -107,8 +108,8 @@ MyGo 原生窗口 (Go + ui)
   → 退出（⌘Q / Quit）→ 关闭所有会话的进程组
 ```
 
-- 解析并探测 pi、command-code、codex、opencode；单个 agent 缺失不会隐藏另一个，侧栏状态展示 `ready` / `not-installed` / `installed-not-acp` / `needs-auth` / `error`。内置 agent 表固定为 pi、command-code、codex、opencode，不做 registry 发现。发现完成后只对已定位的 CLI 查 npm `latest` 并在侧栏提示新版本，不下载、不安装、不改变状态（见 [discovery.md](discovery.md#更新检测只提示)）；OpenCode 按已安装 major 选包（1.x → `opencode-ai`，2.x → `@opencode/core`，见 [opencode.md](opencode.md#更新检测)）。
-- 路径解析优先使用 `ACP_GUI_NODE` / `ACP_GUI_PI` / `ACP_GUI_COMMAND_CODE` / `ACP_GUI_CODEX` 的绝对路径覆盖，其次是 `settings.json` 的 `paths`，否则用登录 shell 的 `PATH`。只定位已有安装，不安装、不捆绑 Node。
+- 解析并探测 pi、command-code、codex、opencode、agy；单个 agent 缺失不会隐藏另一个，侧栏状态展示 `ready` / `not-installed` / `installed-not-acp` / `needs-auth` / `error`。内置 agent 表固定为 pi、command-code、codex、opencode、agy，不做 registry 发现。发现完成后只对已定位的 CLI 查 npm `latest` 并在侧栏提示新版本，不下载、不安装、不改变状态（见 [discovery.md](discovery.md#更新检测只提示)）；OpenCode 按已安装 major 选包（1.x → `opencode-ai`，2.x → `@opencode/core`，见 [opencode.md](opencode.md#更新检测)）；agy 不在 npm 上发布，改读它自己的纯文本 manifest，读不到时侧栏显示 `Update check failed`（见 [agy.md](agy.md#版本与更新)）。
+- 路径解析优先使用 `ACP_GUI_NODE` / `ACP_GUI_PI` / `ACP_GUI_COMMAND_CODE` / `ACP_GUI_CODEX` / `ACP_GUI_OPENCODE` / `ACP_GUI_AGY` 的绝对路径覆盖，其次是 `settings.json` 的 `paths`，否则用登录 shell 的 `PATH`。只定位已有安装，不安装、不捆绑 Node。
 - UI 状态只在主线程修改。session 回调通过 `Window.Update`（测试中通过队列）提交，不直接改状态。
 - 每个会话是一个 `ui.Chat`，保存自己的 Session、Info、消息、输入草稿、配置、附件和连接代数；App 持有 `Chats`、`Active`、工作区列表和侧栏折叠状态。回调捕获 chat 指针，因此后台会话仍能流式更新。
 - `App.Archived` 是本地会话索引，按 `(agentId, sessionId)` 去重；`SavedSessions` 只是它排序后的 UI 视图。启动时侧栏不调用 `session/list`，因此 agent 慢、未登录或未安装不影响历史列表。
@@ -230,7 +231,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 
 ## 安全与边界
 
-- 只探测内置表里的 pi / command-code / codex / opencode，不遍历可执行文件，也不接受表外 agent。
+- 只探测内置表里的 pi / command-code / codex / opencode / agy，不遍历可执行文件，也不接受表外 agent。
 - 探测超时 5 秒；每次探测都要能杀掉进程组，不能残留。
 - 不静默安装任何 agent；未安装时只展示安装提示/命令。
 - agent 继承用户环境；不在日志里主动打印 API key。stderr 可能含敏感信息：主界面不展开，日志文件 0600。
@@ -241,7 +242,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - 不管理 Node 运行时（不捆绑、不安装、不升级），只定位用户已有的 Node。
 - 任务 runner 成功时只执行 `git add -A` + commit，不 push、不 force；失败时用任务开始前的 work tree 快照回滚本次改动（不 reset 到 HEAD），不 commit。任务提交会把当时工作区的全部改动一起提交。
 - Git 面板只调用用户已有的 git，不经过 shell、不代登录、不弹出凭据提示；不执行 force push / hard reset / clean。
-- vendored pi-acp / codex-acp 固定版本并附 LICENSE；更新走显式脚本，不自动跟随 npm。系统 CLI（pi / command-code / codex / opencode）的 npm 新版本只在侧栏提示；不下载、不安装、不执行更新。OpenCode 的版本来源按安装的 major 分流（1.x → `opencode-ai`，2.x → `@opencode/core`），升级由 `opencode upgrade` 或 CLI 自更新完成。
+- vendored pi-acp / codex-acp 固定版本并附 LICENSE；更新走显式脚本，不自动跟随 npm。系统 CLI（pi / command-code / codex / opencode）的 npm 新版本只在侧栏提示；不下载、不安装、不执行更新。OpenCode 的版本来源按安装的 major 分流（1.x → `opencode-ai`，2.x → `@opencode/core`），升级由 `opencode upgrade` 或 CLI 自更新完成。agy 不在 npm 上发布，侧栏读它自己的纯文本 manifest；格式变化或不可达时显示 `Update check failed`，升级由用户执行 `agy update`（见 [agy.md](agy.md#版本与更新)）。
 
 ## 相关文档
 

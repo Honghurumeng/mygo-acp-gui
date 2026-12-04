@@ -106,6 +106,22 @@ OpenCode 2.4.3 有两条 child-session 路径，都是私有扩展，不是 ACP 
 agent 会忽略未知 `_meta`，文档不能把它写成 ACP 标准。回退路径的
 `_meta.opencode/child-session` 仍然保留，用于旧版本或未启用通道的会话。
 
+### Antigravity `models` / `mode` 重复
+
+`agy acp` 1.5.22 的 `session/new` 同时返回两套模型/模式信息：
+
+- `models`（`availableModels` / `currentModelId`）是较新的 ACP draft 字段，`availableModels`
+  的 `modelId` 把 effort 拼进去（`gemini-4-hydrogen-high`）；
+- `configOptions` 里另有 `model`（不带 effort）、`thought_level` 和 `mode` 三个 select。
+
+本应用以 `configOptions` 为界面来源：`internal/session.applySessionState` 只在没有 model
+config option 时才用 `models` 合成一个（[legacy `models`](#legacy-models-与-sessionset_model)），
+所以 Antigravity 不会出现四份带 effort 的重复模型，thinking 仍由 `thought_level` 控制。
+`configOptions.mode` 与 `modes` 是同一份数据：composer 的 mode chip 用 `modes`，模型面板
+在有 `modes` 时通过 `withoutModeOptions` 隐去重复的 `mode` select（OpenCode 只发
+`configOptions.mode`，不受影响）。`agentCapabilities._meta.antigravity`（`tier`、
+`systemPrompt.append`）是 Antigravity 私有扩展，本应用不解析。
+
 ### 旧 codex-acp 事件
 
 `subagent_spawned` / `subagent_state_update` 是旧版 codex-acp 的私有 child 通知，`internal/session/events.go` 把它们归一化为 `subagent_update`。它们不在 ACP 规范中，保留只是为了兼容旧 bundle。
@@ -192,3 +208,4 @@ replay 仍用 `Event.Replay`（pi 私有 `_meta`）判断新行；codex-acp 使�
 - `internal/ui/subagent_test.go`：`TestLiveSubagentKeepsTurnOpenUntilItFinishes` 用一个父回合先结束的真实假 agent 覆盖计时、终态和工具收尾。
 - `internal/acp/usage_test.go`：`PromptResponse.usage` 解析。
 - `internal/ui/replay_test.go`：replay 行合并（目前主要覆盖 pi `_meta` 路径）。
+- `internal/session/real_agy_test.go`：opt-in 验证 Antigravity 的 initialize / session/new / configOptions / set_mode / list / load（不发 prompt）。
