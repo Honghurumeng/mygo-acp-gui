@@ -4,8 +4,8 @@
 
 状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`c0450bc733a1800a50bc4964c23b30c326ef3caa28be60075890bd1a82960af6`
-- 体积：472 KiB
+- bundle sha256：`e73b80535fff104c089a9118cd16383ea4461839ebd87cbae204770bf707049e`
+- 体积：474 KiB
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -64,6 +64,18 @@ fork 改动（`src/acp/subagent-plan.ts`）：
 - 测试：`test/unit/subagent-plan.test.ts` 覆盖 task/模型/计数器字段解析（含负数、NaN、非整数的归一）、合并保留、id/description/task/result/error/模型/计数器透传与 8000 字符截断。
 
 GUI 侧 `internal/session/events.go` 解析这些字段，`internal/ui/app.go` 的 Agents 行保持单行：行首是 `[N]` 父代理回合（`planAgentRowTitle`），其后是状态，状态之后依次是实时耗时（运行中按 `c.After` 自绘递增，结束后换 producer 报的 `durationMs`）、`M tok`、`provider/model·thinking`；token 尾段的 tooltip 给出 `in / cache read / cache write / out` 明细。回合、模型和计数器缺失（pi-subagents、旧 producer）时只是不显示对应的段（回合缺失时行首只有任务名，不画 `[0]`）。`internal/ui/subagentdetail.go` 的弹窗按 id 查当前 entry，展示 task 与 result/error，并随 plan 更新刷新。
+
+### 会话恢复时的子代理与计划回放
+
+pi 的 `session/load` 只重放消息，不会把历史里的 custom entry 作为 `entry_appended` 再发一遍；GUI 在重连时又会先清空 `Chat.Plan`，于是重载/休眠唤醒后 Agents 面板和计划都会消失。
+
+fork 改动：
+
+- `src/pi-rpc/process.ts`：新增 `get_entries` 命令类型和 `getEntries()`，返回 pi 的 `{entries, leafId}`。
+- `src/acp/session.ts`：新增 `hydrateFromHistory()`，按 `leafId` 沿 `parentId` 取当前分支（与 pi 的 `getBranch()` 一致），把分支上的 `acp:subagents` / `subagents:record` / `acp:plan` 依次喂给 `handleSubagentEntry`，最后只发一条 `plan`。`handleSubagentEntry` 增加 `{history, quiet}` 选项：`history` 忽略 `{clear:true}` / `{op:'clear'}`（producer 在 `session_shutdown` 追加的运行时重置，重放会把要恢复的内容清空），`quiet` 跳过逐条 emit。回放后把仍是 `created/started/running/...` 的子代理标成 `aborted`：新进程里不可能还有旧进程的子代理在跑，避免僵尸运行行和错误的实时计时。
+- `src/acp/agent.ts`：`restoreSession` 创建 pi 子进程后 `await session.hydrateFromHistory()`，失败只忽略、不影响会话恢复。`session/load` 和 prompt 的惰性恢复都走这里。
+- `get_entries` 返回整个分支（含消息），是加载期的一次性开销；旧版 pi 没有该 RPC 时静默跳过。
+- 测试：`test/component/session-load-subagents.test.ts`（分支过滤、clear 跳过、中断状态、旧 pi 无 `get_entries`）。
 
 ### 上下文用量
 
