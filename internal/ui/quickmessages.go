@@ -1,0 +1,268 @@
+package ui
+
+import (
+	"strings"
+	"unicode"
+
+	mui "github.com/egoist/mygo/ui"
+	"github.com/reed/acp-gui/internal/settings"
+)
+
+const (
+	settingsSectionQuickMessages = "quickMessages"
+	quickMessagePanelWidth       = 380
+	quickMessagePanelHeight      = 300
+)
+
+// quickMessageButton is the composer's saved-prompt action. It sits right of
+// Jump and opens a list; a pick is inserted at the caret where the list was
+// opened, so the draft is extended instead of replaced.
+func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) {
+	t := c.Theme()
+	button := a.composerControl(quietButtonBase(c, T("Open quick message list")))
+	button.Tooltip(T("Insert a saved quick message at the cursor"))
+	button.Disabled(!chat.canType())
+	button.Children(func() {
+		mui.Icon(c, messagesSquareIcon).
+			Size(a.composerFont(13), a.composerFont(13)).
+			TextColor(t.TextMuted)
+	})
+	if button.Clicked() {
+		chat.QuickMessagesOpen = !chat.QuickMessagesOpen
+		if chat.QuickMessagesOpen {
+			// Remember the active caret now: opening the list moves the
+			// keyboard focus to the button, and the pick arrives in a later
+			// frame. With a selection, the caret is the end the user moved
+			// to; the selected text stays in place.
+			_, caret := input.TextAnchorCaret()
+			chat.quickMessageCaret = caret
+		}
+	}
+	mui.PopoverBase(c, button, &chat.QuickMessagesOpen, func(panel mui.Element) {
+		panel.Width(quickMessagePanelWidth).Padding(t.Space(1)).
+			Radius(t.Radius+2).Background(t.Background).
+			Border(1, t.Border).
+			Shadow(0, 6, 20, 0, mui.RGBA(0, 0, 0, 0.18))
+		mui.Column(c).Gap(2).Children(func() {
+			mui.Row(c).FillWidth().Gap(6).AlignItems(mui.Center).Padding(2, 6).
+				Children(func() {
+					a.composerSectionLabel(c, T("Quick messages"))
+					mui.Spacer(c)
+					a.composerCaption(c, T("Insert at cursor"))
+				})
+			if len(a.QuickMessages) == 0 {
+				mutedText(c, T("No quick messages yet. Add some in Settings → Quick messages."), a.composerFont(9)).
+					Padding(4, 6)
+				return
+			}
+			mui.Scroll(c).MaxHeight(quickMessagePanelHeight).Gap(1).Children(func() {
+				for _, message := range a.QuickMessages {
+					message := message
+					item := mui.ButtonBase(c).FillWidth().Gap(8).AlignItems(mui.Center).
+						Justify(mui.Start).Padding(4, 8).Radius(6).
+						Label(Tf("Insert quick message: %s", message.Title))
+					if item.Hovered() {
+						item.Background(t.Surface)
+					}
+					item.Children(func() {
+						mui.Text(c, truncate(message.Title, 30)).
+							FontSize(a.composerFont(10)).MaxWidth(180).Shrink(0).SingleLine()
+						mutedText(c, singleLine(message.Text), a.composerFont(9)).
+							Grow(1).MinWidth(0).Shrink(1).SingleLine().
+							Tooltip(message.Text)
+					})
+					if item.Clicked() {
+						a.insertQuickMessage(chat, message.Text)
+					}
+				}
+			})
+		})
+	})
+}
+
+// insertQuickMessage adds text at the caret recorded when the list opened.
+// Existing text stays in place, including a selection: the message starts at
+// the caret rather than replacing what is selected. A space separates it from
+// text on either side of the insertion point.
+func (a *App) insertQuickMessage(chat *Chat, text string) {
+	if chat == nil || !chat.canType() || strings.TrimSpace(text) == "" {
+		return
+	}
+	next, caret := insertQuickMessageText(chat.Input, chat.quickMessageCaret, text)
+	chat.Input = next
+	chat.QuickMessagesOpen = false
+	chat.focusComposer = true
+	chat.composerCaret = caret
+}
+
+// insertQuickMessageText is the pure insertion step: it keeps the text
+// around caret, adds the message, and returns the caret after the addition.
+func insertQuickMessageText(input string, caret int, text string) (string, int) {
+	runes := []rune(input)
+	if caret < 0 || caret > len(runes) {
+		caret = len(runes)
+	}
+	insert := text
+	if caret > 0 && !unicode.IsSpace(runes[caret-1]) {
+		insert = " " + insert
+	}
+	if caret < len(runes) && !unicode.IsSpace(runes[caret]) {
+		insert += " "
+	}
+	next := string(runes[:caret]) + insert + string(runes[caret:])
+	return next, caret + len([]rune(insert))
+}
+
+// quickMessageSettings is the Settings category that adds, edits and removes
+// the saved prompts. Saves take effect in the composer immediately and are
+// written to settings.json.
+func (a *App) quickMessageSettings(c *mui.Context) {
+	t := c.Theme()
+	mui.Column(c).Gap(10).Children(func() {
+		mui.Text(c, T("Quick messages")).FontSize(15).Bold()
+		mutedText(c, T("Saved prompts the composer's message button inserts at the cursor. The title names a row in the list; the message is the text added to the draft."), 10)
+
+		mui.Column(c).Gap(8).Padding(10, 12).Radius(8).Background(t.Surface).
+			Children(func() {
+				if a.QuickMessageEditing {
+					mui.Row(c).FillWidth().Gap(8).AlignItems(mui.Center).Children(func() {
+						mui.Text(c, T("Editing a saved message")).FontSize(11).Bold()
+						mui.Spacer(c)
+						if quietButton(c, T("Cancel")).FontSize(10).Clicked() {
+							a.resetQuickMessageDraft()
+						}
+					})
+				}
+				mui.Column(c).Gap(2).Children(func() {
+					settingsHeading(c, T("Title"), T("Short summary shown in the quick message list."))
+					mui.TextInput(c, &a.QuickMessageTitle).
+						Label(T("Quick message title")).
+						Placeholder(T("Summarize the change"))
+				})
+				mui.Column(c).Gap(2).Children(func() {
+					settingsHeading(c, T("Message"), T("The text inserted into the message box at the cursor."))
+					mui.TextAreaBase(c, &a.QuickMessageText).
+						Label(T("Quick message text")).
+						Placeholder(T("What should be added to the draft?")).
+						Lines(2, 5).Padding(6, 8).FontSize(10).
+						Radius(t.Radius).Border(1, t.Border).
+						Background(t.Background)
+				})
+				mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
+					label := T("Add quick message")
+					if a.QuickMessageEditing {
+						label = T("Save quick message")
+					}
+					if primaryButton(c, label).Clicked() {
+						a.saveQuickMessage()
+					}
+					caption(c, T("Saved messages are available in every conversation."))
+				})
+			})
+		if notice := strings.TrimSpace(a.QuickMessageNotice); notice != "" {
+			mui.Text(c, notice).FontSize(10).TextColor(t.Danger).Selectable()
+		}
+
+		mui.Row(c).FillWidth().Gap(8).AlignItems(mui.Center).Children(func() {
+			mui.Text(c, T("Saved quick messages")).FontSize(12).Bold()
+			mui.Spacer(c)
+			restore := quietButton(c, T("Restore built-in messages")).FontSize(9).
+				Border(1, t.Border)
+			restore.Tooltip(T("Replaces the saved list with the built-in messages."))
+			if restore.Clicked() {
+				a.restoreQuickMessages()
+			}
+		})
+		if len(a.QuickMessages) == 0 {
+			mutedText(c, T("No quick messages yet."), 10)
+			return
+		}
+		mui.Column(c).Gap(1).Children(func() {
+			for i, message := range a.QuickMessages {
+				i, message := i, message
+				row := mui.Row(c).FillWidth().Gap(8).AlignItems(mui.Center).
+					Padding(4, 8).Radius(6)
+				if row.Hovered() {
+					row.Background(t.Surface)
+				}
+				row.Children(func() {
+					mui.Text(c, truncate(message.Title, 28)).
+						FontSize(10).Bold().MaxWidth(200).Shrink(0).SingleLine()
+					mutedText(c, singleLine(message.Text), 9).
+						Grow(1).MinWidth(0).Shrink(1).SingleLine().
+						Tooltip(message.Text)
+					edit := quietButton(c, T("Edit")).FontSize(9)
+					edit.Label(Tf("Edit quick message: %s", message.Title))
+					if edit.Clicked() {
+						a.editQuickMessage(i)
+					}
+					remove := quietButton(c, T("Delete")).FontSize(9).
+						TextColor(t.Danger)
+					remove.Label(Tf("Delete quick message: %s", message.Title))
+					if remove.Clicked() {
+						a.deleteQuickMessage(i)
+					}
+				})
+			}
+		})
+	})
+}
+
+func (a *App) editQuickMessage(index int) {
+	if index < 0 || index >= len(a.QuickMessages) {
+		return
+	}
+	message := a.QuickMessages[index]
+	a.QuickMessageTitle = message.Title
+	a.QuickMessageText = message.Text
+	a.QuickMessageEditing = true
+	a.QuickMessageEditIndex = index
+	a.QuickMessageNotice = ""
+}
+
+func (a *App) resetQuickMessageDraft() {
+	a.QuickMessageTitle = ""
+	a.QuickMessageText = ""
+	a.QuickMessageEditing = false
+	a.QuickMessageEditIndex = 0
+	a.QuickMessageNotice = ""
+}
+
+func (a *App) saveQuickMessage() {
+	title := strings.Join(strings.Fields(a.QuickMessageTitle), " ")
+	text := strings.TrimSpace(a.QuickMessageText)
+	if title == "" || text == "" {
+		a.QuickMessageNotice = "⚠ " + T("Title and message are required.")
+		return
+	}
+	message := settings.QuickMessage{Title: title, Text: text}
+	if a.QuickMessageEditing && a.QuickMessageEditIndex >= 0 && a.QuickMessageEditIndex < len(a.QuickMessages) {
+		a.QuickMessages[a.QuickMessageEditIndex] = message
+	} else {
+		a.QuickMessages = append(a.QuickMessages, message)
+	}
+	a.resetQuickMessageDraft()
+	a.persistSettings()
+}
+
+func (a *App) deleteQuickMessage(index int) {
+	if index < 0 || index >= len(a.QuickMessages) {
+		return
+	}
+	a.QuickMessages = append(a.QuickMessages[:index], a.QuickMessages[index+1:]...)
+	if a.QuickMessageEditing {
+		switch {
+		case a.QuickMessageEditIndex == index:
+			a.resetQuickMessageDraft()
+		case a.QuickMessageEditIndex > index:
+			a.QuickMessageEditIndex--
+		}
+	}
+	a.persistSettings()
+}
+
+func (a *App) restoreQuickMessages() {
+	a.QuickMessages = settings.DefaultQuickMessages()
+	a.resetQuickMessageDraft()
+	a.persistSettings()
+}

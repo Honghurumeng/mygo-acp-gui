@@ -591,3 +591,80 @@ func TestDisabledWebhookIsNotValidated(t *testing.T) {
 		t.Errorf("webhook address = %q, want it kept", file.Webhook.FeishuURL)
 	}
 }
+
+func TestQuickMessagesDefaultForOlderFilesAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version": 1, "lastAgent": "pi"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(file.QuickMessages, DefaultQuickMessages()) {
+		t.Fatalf("a file without quickMessages should start with the built-ins: %+v", file.QuickMessages)
+	}
+
+	want := []QuickMessage{
+		{Title: "Explain", Text: "Explain this.\nKeep it short."},
+		{Title: "Continue", Text: "Continue from here."},
+	}
+	file.QuickMessages = want
+	if err := Open(path).Save(file); err != nil {
+		t.Fatal(err)
+	}
+	file, err = Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(file.QuickMessages, want) {
+		t.Fatalf("quickMessages did not round trip: %+v", file.QuickMessages)
+	}
+}
+
+// An explicit empty list is the user deleting every saved prompt. It must not
+// come back as the built-in list on the next start.
+func TestQuickMessagesEmptyListIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	file := File{Version: CurrentVersion, QuickMessages: []QuickMessage{}}
+	if err := Open(path).Save(file); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.QuickMessages == nil || len(got.QuickMessages) != 0 {
+		t.Fatalf("empty quickMessages = %+v, want an empty list", got.QuickMessages)
+	}
+}
+
+func TestQuickMessagesDropBlankTextAndFillMissingTitle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	document := `{"version": 1, "quickMessages": [
+		{"title": "  Keep   this  ", "text": "  message text  "},
+		{"title": "No text", "text": "   "},
+		{"title": "   ", "text": "first line\nsecond line"},
+		{"text": "` + strings.Repeat("a", 50) + `"}
+	]}`
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(path).Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(got.QuickMessages) != 3 {
+		t.Fatalf("quickMessages = %+v, want the blank entry dropped", got.QuickMessages)
+	}
+	if got.QuickMessages[0] != (QuickMessage{Title: "Keep this", Text: "message text"}) {
+		t.Errorf("first message = %+v", got.QuickMessages[0])
+	}
+	if got.QuickMessages[1].Title != "first line second line" ||
+		got.QuickMessages[1].Text != "first line\nsecond line" {
+		t.Errorf("missing title was not filled from the text: %+v", got.QuickMessages[1])
+	}
+	if title := got.QuickMessages[2].Title; !strings.HasSuffix(title, "…") || len([]rune(title)) != 41 {
+		t.Errorf("long fallback title = %q", title)
+	}
+}

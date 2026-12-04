@@ -78,10 +78,11 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 ## 设置面板
 
-- 侧栏左下角 agent 状态（名称、CLI 版本、ready 等状态）右侧的齿轮按钮打开设置面板；也可以从代码调用 `openSettings`。面板左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts` 和 `Notifications`，后续分类在同一 `SettingsSection` 切换。
+- 侧栏左下角 agent 状态（名称、CLI 版本、ready 等状态）右侧的齿轮按钮打开设置面板；也可以从代码调用 `openSettings`。面板左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages`、`Codex provider` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。
+- `Quick messages` 分类新增、编辑、删除快捷消息，并可恢复内置列表；表单要求标题和内容都非空，保存后立即出现在 composer 的消息列表中并写入 `settings.json`。
 - 开关改动立即生效并写入 `settings.json`；测试按钮发送一条标题为 `ACP GUI` 的桌面通知，不依赖窗口焦点，用于检查系统通知权限。通知关闭时测试按钮禁用，并提示先开启。
 - `Dock badge` 开关与系统通知开关并列，独立持久化；切换后立即重算或清空角标。默认开启，不依赖通知开关。
 
@@ -198,7 +199,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 ## 设置持久化
 
 - `internal/settings` 读写 `PathUserData/settings.json`；`ui.Options.DataDir` 为空时完全不落盘（测试、便携运行）。
-- 保存内容：最后使用的 agent、工作区、侧栏工作区列表（`workspaces`）、软删除记录（`removedWorkspaces`）、折叠状态（`collapsedWorkspaces`）、每个 agent 的模型/thinking/mode（`lastSelections`）、左右分栏宽度（`sidebarWidth`/`rightPanelWidth`，见 [layout.md](layout.md)）、系统通知开关（`notifications`，默认 true）、Dock 角标开关（`dockBadge`，默认 true）、飞书 Webhook（`webhook`，默认关闭，见 [webhook.md](webhook.md)），以及 `paths` 里的显式工具覆盖。
+- 保存内容：最后使用的 agent、工作区、侧栏工作区列表（`workspaces`）、软删除记录（`removedWorkspaces`）、折叠状态（`collapsedWorkspaces`）、每个 agent 的模型/thinking/mode（`lastSelections`）、左右分栏宽度（`sidebarWidth`/`rightPanelWidth`，见 [layout.md](layout.md)）、系统通知开关（`notifications`，默认 true）、Dock 角标开关（`dockBadge`，默认 true）、飞书 Webhook（`webhook`，默认关闭，见 [webhook.md](webhook.md)）、快捷消息（`quickMessages`，缺省用内置列表），以及 `paths` 里的显式工具覆盖。
 - 保存时机：切换会话、选择 agent/目录/model/thinking/mode、添加/移除/恢复工作区、折叠/展开工作区、切换系统通知/Dock 角标/飞书 Webhook、Connect 校验成功、退出。
 - 启动恢复：工作区、侧栏工作区列表（含软删除分组）、折叠状态、上次 agent，以及该 agent 的模型/thinking/mode 草稿选择；显式传入的 `ui.Options.Workspace` 优先（测试用）。上次工作区已被软删除时，草稿改用第一个可见工作区（没有则用 home）。启动时创建的草稿不会展开已折叠的工作区。
 - `paths` 只保存配置里的覆盖值；`ACP_GUI_*` 环境变量优先，且不会被写回文件。
@@ -225,6 +226,15 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 按时间正序显示（旧的在上、新的在下），序号按用户自己的发言轮次从 1 递增；每条显示单行预览（超过 180 个字符按 rune 截断）和发送时间，只有图片的发言显示图片数量。发送时间在今天就只显示 `15:04`，同年显示 `Jan 2 15:04`，跨年显示 `Jan 2, 2006 15:04`；没有 agent 时间或本地记录的历史消息显示 `—`（tooltip 说明来源），不猜测时间。点条目或打开弹窗不会重发 prompt、不改变会话。
 - 列表区域最大高度 380 DIP，并按窗口高度收缩；超出时在弹窗内滚动。弹窗打开时先滚到最新一条（底部），再向上翻看旧发言。
 - 点击条目关闭弹窗并调用 `chat.list.ScrollTo(row, Start)`，把该发言滚到消息区顶部；只影响当前会话的滚动位置。
+
+## 快捷消息
+
+- composer 底栏左下角、`Jump` 右侧的消息图标按钮（无障碍名 `Open quick message list`）打开快捷消息列表；按钮在输入框不可编辑时禁用。
+- 列表每行是 `标题 + muted 内容`：标题是保存时填写的简短摘要，内容用浅色小号文字跟在同一行，两者都 `SingleLine` 溢出省略；标题过长按 rune 截断，内容 hover 显示完整文本。面板宽 380 DIP、最高约 300 DIP，条目多时内部滚动。
+- 打开列表时记录输入框当前 caret（不是选区起点的 anchor）；点击条目把消息文本插入该位置，不删除任何已有内容，包括选中文本。插入点两侧遇到非空白字符时自动补一个空格，光标停在插入内容之后，可继续输入。
+- 快捷消息是全局设置，所有会话共享；内置 6 条（Continue、Summarize、Explain、Review、Write tests、Fix tests），首次启动或旧设置文件没有 `quickMessages` 字段时使用。用户可编辑、删除或恢复内置列表；显式空数组表示用户删光了，重启后不会恢复内置消息。
+- `settings.json` 字段：`quickMessages: [{title, text}]`。读取时 trim 标题和内容、丢弃空内容，标题为空时从内容首行生成；保存时总是写数组，空列表写作 `[]`。详见设置面板与设置持久化两节。
+- 测试：`internal/ui/quickmessages_test.go` 覆盖按钮位置、caret 插入、列表点击与设置增删改；`internal/settings/settings_test.go` 覆盖默认值、空列表、字段清洗与 round trip。
 
 ## 滚动到底部
 

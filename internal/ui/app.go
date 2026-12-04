@@ -469,6 +469,17 @@ type App struct {
 	// oneOffRun executes a one-off pi call. Tests inject it; New defaults it
 	// to oneshot.Run.
 	oneOffRun func(context.Context, oneshot.Request) (string, error)
+	// QuickMessages are the prompts the composer's message button offers.
+	// They are persisted in settings.json; a new app starts with the
+	// built-in list, and deleting every entry is kept as an empty list.
+	QuickMessages []settings.QuickMessage
+	// The settings editor's draft. QuickMessageEditing marks an edit of
+	// QuickMessageEditIndex; otherwise Save appends a new message.
+	QuickMessageTitle     string
+	QuickMessageText      string
+	QuickMessageEditing   bool
+	QuickMessageEditIndex int
+	QuickMessageNotice    string
 
 	SavedLoading  bool
 	SavedError    string
@@ -666,6 +677,7 @@ func New(opts Options) *App {
 		Theme:                ThemeDefault,
 		Language:             i18n.System,
 		Fonts:                defaultFontScales(),
+		QuickMessages:        settings.DefaultQuickMessages(),
 		NotificationsEnabled: true,
 		DockBadgeEnabled:     true,
 		dockBadgeCount:       -1,
@@ -795,6 +807,7 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.DockBadgeEnabled = file.DockBadge
 	a.Webhook = file.Webhook.Normalize()
 	a.OneOff = file.OneOff.Normalize()
+	a.QuickMessages = file.QuickMessages
 	for _, workspace := range file.Workspaces {
 		a.ensureWorkspace(workspace)
 	}

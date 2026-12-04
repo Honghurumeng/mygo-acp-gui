@@ -99,6 +99,58 @@ func (o OneOff) Normalize() OneOff {
 	}
 }
 
+// QuickMessage is one reusable prompt offered by the composer's quick message
+// button. Title is the short label the list shows; Text is inserted into the
+// message box at the caret.
+type QuickMessage struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+// DefaultQuickMessages returns the prompts a new settings file starts with.
+// They are ordinary saved messages: the user can edit or delete them.
+func DefaultQuickMessages() []QuickMessage {
+	return []QuickMessage{
+		{Title: "Continue", Text: "Continue from where you left off."},
+		{Title: "Summarize", Text: "Summarize what we have done so far and list the next steps."},
+		{Title: "Explain", Text: "Explain your last change in simple terms."},
+		{Title: "Review", Text: "Review the current changes for bugs, edge cases and missing tests."},
+		{Title: "Write tests", Text: "Add tests for the current change and run them."},
+		{Title: "Fix tests", Text: "Find and fix the failing tests."},
+	}
+}
+
+// sanitizeQuickMessages trims the entries and drops those without text. A
+// hand-edited entry without a title gets one from its first line, so every
+// list row still has a label. The result is never nil: Save writes an empty
+// list as [], which keeps it distinct from a file that predates the field and
+// should use the built-in messages.
+func sanitizeQuickMessages(messages []QuickMessage) []QuickMessage {
+	clean := make([]QuickMessage, 0, len(messages))
+	for _, message := range messages {
+		title := strings.Join(strings.Fields(message.Title), " ")
+		text := strings.TrimSpace(message.Text)
+		if text == "" {
+			continue
+		}
+		if title == "" {
+			title = quickMessageTitle(text)
+		}
+		clean = append(clean, QuickMessage{Title: title, Text: text})
+	}
+	return clean
+}
+
+// quickMessageTitle builds a one-line fallback title from a message's first
+// words, bounded so a long paragraph does not become the row label.
+func quickMessageTitle(text string) string {
+	line := []rune(strings.Join(strings.Fields(text), " "))
+	if len(line) > 40 {
+		return string(line[:40]) + "…"
+	}
+	return string(line)
+}
+
 // Webhook posts notifications into a Feishu (Lark) group through a custom
 // bot, so a phone hears about a finished turn while the app is elsewhere. The
 // zero value is off, which keeps a file without the object quiet.
@@ -207,6 +259,10 @@ type File struct {
 	// OneOff is the model one-off tasks use, such as summarizing a thinking
 	// block. An empty object uses pi's default model.
 	OneOff OneOff `json:"oneOff,omitzero"`
+	// QuickMessages are the prompts the composer's message button offers.
+	// An empty list is a real choice; a file without the field gets the
+	// built-in messages.
+	QuickMessages []QuickMessage `json:"quickMessages"`
 	// Webhook, when enabled, posts notification events to a Feishu custom bot.
 	// It is independent of the desktop switches above.
 	Webhook Webhook `json:"webhook,omitzero"`
@@ -241,6 +297,7 @@ func defaults() File {
 		Notifications: true,
 		DockBadge:     true,
 		Fonts:         DefaultFonts(),
+		QuickMessages: DefaultQuickMessages(),
 	}
 }
 
@@ -277,6 +334,7 @@ func (s *Store) Save(file File) error {
 	file.CodexProvider = file.CodexProvider.Normalize()
 	file.AgyProvider = file.AgyProvider.Normalize()
 	file.OneOff = file.OneOff.Normalize()
+	file.QuickMessages = sanitizeQuickMessages(file.QuickMessages)
 	file.Webhook = file.Webhook.Normalize()
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
@@ -354,7 +412,10 @@ type rawFile struct {
 	CodexProvider *codexprovider.Config `json:"codexProvider"`
 	AgyProvider   *agyprovider.Config   `json:"agyProvider"`
 	OneOff        *OneOff               `json:"oneOff"`
-	Webhook       *Webhook              `json:"webhook"`
+	// QuickMessages stays raw so an absent field (old file) can differ from
+	// an empty list (the user deleted every message).
+	QuickMessages json.RawMessage `json:"quickMessages"`
+	Webhook       *Webhook        `json:"webhook"`
 }
 
 func decode(data []byte) (File, error) {
@@ -403,6 +464,7 @@ func decode(data []byte) (File, error) {
 	if raw.OneOff != nil {
 		file.OneOff = raw.OneOff.Normalize()
 	}
+	file.QuickMessages = decodeQuickMessages(raw.QuickMessages, &problems)
 	if raw.CodexProvider != nil {
 		provider := raw.CodexProvider.Normalize()
 		if err := provider.Validate(); err != nil {
@@ -430,6 +492,20 @@ func decode(data []byte) (File, error) {
 		file.Webhook = webhook
 	}
 	return file, errors.Join(problems...)
+}
+
+// decodeQuickMessages keeps an explicit empty list, and falls back to the
+// built-in prompts only when the field is absent or malformed.
+func decodeQuickMessages(raw json.RawMessage, problems *[]error) []QuickMessage {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return DefaultQuickMessages()
+	}
+	var messages []QuickMessage
+	if err := json.Unmarshal(raw, &messages); err != nil {
+		*problems = append(*problems, fmt.Errorf("settings: ignoring quickMessages: %w", err))
+		return DefaultQuickMessages()
+	}
+	return sanitizeQuickMessages(messages)
 }
 
 func decodeSelections(raw json.RawMessage, problems *[]error) map[string]Selection {

@@ -29,6 +29,7 @@ func (a *App) persistSettings() {
 		DockBadge:       a.DockBadgeEnabled,
 		Webhook:         a.Webhook.Normalize(),
 		OneOff:          a.OneOff.Normalize(),
+		QuickMessages:   a.QuickMessages,
 		CodexProvider:   a.CodexProvider.Normalize(),
 		AgyProvider:     a.AgyProvider.Normalize(),
 	}

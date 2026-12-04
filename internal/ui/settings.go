@@ -23,6 +23,7 @@ func (a *App) openSettings() {
 	}
 	a.NotificationTestNotice = ""
 	a.WebhookNotice = ""
+	a.resetQuickMessageDraft()
 	a.loadCodexProviderDraft()
 	a.loadAgyProviderDraft()
 	a.SettingsOpen = true
@@ -47,6 +48,7 @@ func (a *App) settingsDialog(c *mui.Context) {
 						a.settingsCategory(c, settingsSectionFonts, T("Fonts"))
 						a.settingsCategory(c, settingsSectionNotifications, T("Notifications"))
 						a.settingsCategory(c, settingsSectionOneOff, T("One-off tasks"))
+						a.settingsCategory(c, settingsSectionQuickMessages, T("Quick messages"))
 						a.settingsCategory(c, settingsSectionCodexProvider, T("Codex provider"))
 						a.settingsCategory(c, settingsSectionAgyProvider, T("Antigravity provider"))
 					})
@@ -65,6 +67,8 @@ func (a *App) settingsDialog(c *mui.Context) {
 							a.notificationSettings(c)
 						case settingsSectionOneOff:
 							a.oneOffSettings(c)
+						case settingsSectionQuickMessages:
+							a.quickMessageSettings(c)
 						case settingsSectionCodexProvider:
 							a.codexProviderSettings(c)
 						case settingsSectionAgyProvider:

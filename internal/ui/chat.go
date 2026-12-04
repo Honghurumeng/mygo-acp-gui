@@ -108,18 +108,22 @@ type Chat struct {
 	// ComposerHeight is the draggable height of the composer card.
 	ComposerHeight float32
 	// ModelOpen, ModeOpen and MenuOpen are the popovers of the composer and
-	// the sidebar; JumpOpen is the jump-to-message modal. The view closes
-	// them when the chat is left. AgentDetailOpen shows the selected subagent
-	// row's task and result; AgentDetailKey keeps the dialog on the same plan
-	// entry while the agent updates its status.
-	ModelOpen       bool
-	ModelProvider   string
-	ModeOpen        bool
-	SubagentOpen    bool
-	MenuOpen        bool
-	JumpOpen        bool
-	AgentDetailOpen bool
-	AgentDetailKey  string
+	// the sidebar; QuickMessagesOpen is the saved-prompt list and JumpOpen
+	// the jump-to-message modal. The view closes them when the chat is left.
+	// quickMessageCaret is where the list opened, so a pick inserts at the
+	// caret instead of replacing the draft. AgentDetailOpen shows the
+	// selected subagent row's task and result; AgentDetailKey keeps the
+	// dialog on the same plan entry while the agent updates its status.
+	ModelOpen         bool
+	ModelProvider     string
+	ModeOpen          bool
+	SubagentOpen      bool
+	MenuOpen          bool
+	JumpOpen          bool
+	QuickMessagesOpen bool
+	quickMessageCaret int
+	AgentDetailOpen   bool
+	AgentDetailKey    string
 
 	// SubagentModel and SubagentThinking are what pi's acp_gui_delegate tool
 	// starts its child pi with: a `provider/id` pattern and a pi thinking
@@ -613,6 +617,7 @@ func (a *App) selectChat(chat *Chat) {
 		previous.SubagentOpen = false
 		previous.MenuOpen = false
 		previous.JumpOpen = false
+		previous.QuickMessagesOpen = false
 		previous.AgentDetailOpen = false
 		previous.MentionOpen = false
 		previous.BranchPicker.close()
@@ -625,6 +630,7 @@ func (a *App) selectChat(chat *Chat) {
 	chat.SubagentOpen = false
 	chat.MenuOpen = false
 	chat.JumpOpen = false
+	chat.QuickMessagesOpen = false
 	chat.AgentDetailOpen = false
 	chat.MentionOpen = false
 	chat.BranchPicker.close()

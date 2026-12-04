@@ -140,6 +140,7 @@ func (a *App) composer(c *mui.Context) {
 					}
 
 					a.jumpButton(c, chat)
+					a.quickMessageButton(c, chat, input)
 
 					a.gitBranchChip(c, chat)
 

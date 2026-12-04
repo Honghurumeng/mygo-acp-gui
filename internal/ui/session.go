@@ -892,6 +892,7 @@ func (a *App) resetConversation(chat *Chat) {
 	chat.SubagentOpen = false
 	chat.MenuOpen = false
 	chat.JumpOpen = false
+	chat.QuickMessagesOpen = false
 	chat.BranchPicker.close()
 	chat.ModelProvider = ""
 	a.updateDockBadge()

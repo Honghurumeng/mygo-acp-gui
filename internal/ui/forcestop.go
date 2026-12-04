@@ -64,6 +64,7 @@ func (a *App) forceStopChat(chat *Chat) {
 	chat.ModelOpen = false
 	chat.ModeOpen = false
 	chat.SubagentOpen = false
+	chat.QuickMessagesOpen = false
 	chat.BranchPicker.close()
 	a.detachSubagents(chat)
 	a.cancelPermissionsFor(chat)
