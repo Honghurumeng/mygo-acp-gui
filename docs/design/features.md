@@ -130,7 +130,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 存档写入是原子的（同目录临时文件 + rename，0600）。文件缺失视为空；损坏 JSON、未来版本、缺少 agentId/sessionId 或重复记录只产生侧栏警告，其余记录照常展示，不阻塞启动。
 - 历史重放事件在 `Start` 阶段缓冲，UI 安装好 Session 后调用 `Activate` 按顺序消费，避免丢失。`user_message_chunk` 的 image 内容块按顺序解码成消息缩略图：pi、Command Code 和 codex 的 `session/load` 都会回放用户图片，不再只保留文本。
 - 重放中的 `user_message_chunk`、`agent_message_chunk` 和 `agent_thought_chunk` 合并成连续的用户/助手行，结束后统一标记 Done。pi-acp 给每条持久化消息带 `_meta.piAcp.replay.key`；key 变化时强制新行，因此失败 assistant（空内容、无 chunk）两侧的 user 消息不会粘连。空的 user 消息也会保留一行，保证轮次计数。
-- pi 的失败轮次回放成居中的 `Turn failed: …` / `Turn aborted.` 系统行，不再从恢复后的历史里消失。
+- pi 的失败轮次在实时和回放里都显示成居中的 `Turn failed: …` / `Turn aborted.` 系统行：实时由 `message_end` + `agent_settled` 发 `turn_error` notice，恢复后由 replay 合成；用户不再看到“发了消息但没有任何响应就结束”。
 - `agent_thought_chunk`（实时 `thinking_delta` 和历史回放都走这个类型）累积到当前助手行的 `Thought`，渲染为回答上方的「Thinking」折叠块，默认收起；只有推理没有正文的空行不会画出来。
 - 片段折叠：连续的思考块、工具卡片和状态通知收进一行 `N 段思考 · M 个工具调用 · K 条状态通知`（`RoleDetails`，计数条出现在该段第一条被折叠行的位置，点开按原顺序插回）；遇到 assistant 正文、未折叠的系统提示（错误、`Stopped by user.`、扩展 notify）、回合结尾或新 prompt 就断开并重新计数，所以默认只看到正文和最终总结。展开状态按该段首行 id 存在 `Chat.DetailsOpen`（内存，不落盘），相邻片段互不影响；没有 prompt 的前置行和子代理 transcript 保持原样（见 [toolcards.md](toolcards.md)）。
 

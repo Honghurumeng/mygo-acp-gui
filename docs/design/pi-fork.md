@@ -1,11 +1,11 @@
 # pi-acp fork 修改清单
 
-目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
+目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在实时与历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
 状态：已实施。本地源码在仓库根目录的 `pi-acp-main/`（被 `.gitignore` 忽略，不随主仓库提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`bc98cdcc10ae98b17f23ada09241d198dc4348b039c429e549e5cc4b5aaa8cd7`
-- 体积：471 KiB
+- bundle sha256：`c0450bc733a1800a50bc4964c23b30c326ef3caa28be60075890bd1a82960af6`
+- 体积：472 KiB
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -146,6 +146,20 @@ fork 改动（`src/acp/agent.ts` 的 `loadSession`）：
 - `content` 为空且 `stopReason` 为 `error` / `aborted` 时，发一条 `agent_message_chunk`：正文为 `Turn failed: <errorMessage>` 或 `Turn aborted.`，带 `_meta.piAcp.notice = { kind: "turn_error", level: "error" | "warning" }`，让失败轮次在恢复后可见。
 - 测试：`test/component/session-load-failed-turn.test.ts`。
 
+### 实时失败轮次
+
+只补回放不够：实时回合里 `agent_settled` 一律结算成 `end_turn`，失败请求没有任何 chunk，GUI 只显示一行 `Took …`，用户看到的是「没响应就结束了」。真实例子是 opencode-go 订阅失效：pi 持久化 `content: []` + `stopReason: "error"` + `errorMessage: 403 …`，界面完全静默。
+
+fork 改动（`src/acp/translate/pi-messages.ts`、`src/acp/session.ts`）：
+
+- 新增 `failedTurnNotice(message)`：`content` 无 text/thinking 且 `stopReason` 为 `error` / `aborted` 时返回 `{ text, level }`；回放和实时共用同一段文案与 level 映射。
+- `handlePiEvent` 新增 `message_end`：记录本轮最后一条 assistant 消息的失败状态；后续成功的 `message_end`（自动重试）会清掉它。
+- `startTurn()` 清空失败状态，避免上一轮的错误串到下一个 prompt。
+- `agent_settled` 在 `flushEmits()` 之前发出 `turn_error` notice，保证它排在 `session/prompt` 结果前面到达客户端；GUI 的 `addNotice` 把它画成居中系统行并关闭空 assistant 行。
+- 测试：`test/component/session-live-failed-turn.test.ts`（失败、重试成功、aborted、已有正文的 aborted、不跨轮泄漏）。
+
+GUI 侧无需新增解析：`internal/ui/session.go` 已按 `_meta.piAcp.notice` 处理 `turn_error`（不折进计数条，始终可见，见 [toolcards.md](toolcards.md)）。
+
 GUI 侧：
 
 - `internal/session/events.go` 解析 `_meta.piAcp.replay` 为 `Event.Replay{Key, Timestamp}`。
@@ -173,13 +187,18 @@ GUI 侧：
 - 能力公告：`initialize.agentCapabilities._meta.piAcp.sessionControl` 列出四个方法名；不认识的客户端忽略 `_meta`，其它未知方法仍回 `-32601`。
 - 实现点：`PiRpcProcess.newSession/fork/clone/getForkMessages`、`SessionManager.rekey`、`PiAcpSession.adoptSessionId` / `beginSessionSwitch`（切换期间拒绝 prompt，避免更新落在旧 id）；测试在 `test/component/session-control.test.ts`。
 - 当前 GUI 尚未调用这些方法（只做了 fork 侧）；接入端要在 rekey 公告后把视图切到新 id。
+- **会话文件落在哪个目录（pi CLI 1.8.0 起的语义）**：`SessionManager.open(path)` 不传 `sessionDir` 时，`/new`、`/fork`、`/clone` 写进「该会话 cwd 的默认目录」，不再写进「打开文件所在目录」；`usesDefaultSessionDir()` 的语义也改成「是否传了自定义目录」。对当前项目无影响，原因有三：
+  - pi-acp 只执行 `pi --mode rpc --no-themes --session <abs path>`，从不传 `--session-dir`，`usesDefaultSessionDir()` 在 bundle 里 0 引用；
+  - `session/load` 传的 cwd 就是 workspace，而会话文件本身来自 `settings.sessionDir ?? $PI_CODING_AGENT_DIR/sessions` 下按 cwd 编码的子目录，新旧语义指向同一个目录；
+  - GUI 还没调用这三个私有方法。
+  接入 fork/clone UI 后这条差异反而是想要的：workspace 改名/移动后用新 cwd 恢复旧会话时，新会话写进当前 workspace 的目录，正是 `session/list` 会扫到的位置，不会出现「fork 出来的会话列表里看不见」。已知缺口与此无关：pi-acp 的 `getPiSessionsDir()` 只读 `settings.json`，不认 `PI_CODING_AGENT_SESSION_DIR`。
 
 ### ACP 状态文本
 
 pi-acp 会自己生成一些状态文本，它们不是模型回答：
 
 - startup prelude（pi 版本、Extensions、Skills、Prompts 等）仍通过 `agent_message_chunk` 发给不认识 `_meta` 的客户端，但带上 `_meta.piAcp.startupInfo: true`。
-- 重试、自动压缩、排队、未支持的扩展 UI 请求统一走 `emitNotice()`，带 `_meta.piAcp.notice: { kind, level }`。`auto_retry` / `auto_compaction` / `queue` 的开始和结束使用同一 kind，客户端可原地更新一行。
+- 重试、自动压缩、排队、未支持的扩展 UI 请求和实时失败轮次统一走 `emitNotice()`，带 `_meta.piAcp.notice: { kind, level }`。`auto_retry` / `auto_compaction` / `queue` 的开始和结束使用同一 kind，客户端可原地更新一行。
 - 扩展 `ctx.ui.notify` 继续带 `_meta.piAcp.notify.level`；GUI 也把它当系统提示。
 
 GUI 侧丢弃 `startupInfo`（状态栏已有 pi 版本），把 notice 画成居中的系统行；notice 会关闭当前 assistant 行，后续文本另起一行，避免状态文字混进回答。这样 pi 的“Retrying…”和真正的回复不会粘在一起。重试、自动压缩、排队和未支持 UI 请求这四类状态通知还会和思考、工具调用一起折进该回合的计数条（`RoleDetails`，计入 `1 status notice` / `%d status notices`），默认不占对话流；`turn_error`、`force_stop` 和扩展 `notify` 仍始终可见。

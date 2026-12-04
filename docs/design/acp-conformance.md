@@ -62,7 +62,7 @@
 `internal/session/events.go` 读取以下私有字段：
 
 - `_meta.piAcp.startupInfo`：pi 启动信息，属于 fork 生成的伪消息。
-- `_meta.piAcp.notice` / `_meta.piAcp.notify`：重试、压缩、排队、扩展通知。
+- `_meta.piAcp.notice` / `_meta.piAcp.notify`：重试、压缩、排队、实时失败轮次（`turn_error`）、扩展通知。
 - `_meta.piAcp.replay`：`session/load` 时每条持久化消息的 key 和时间戳。
 - `_meta.piAcp.sessionTokens`：`usage_update` 上附带 pi `get_session_stats().tokens` 的权威 session 总量；GUI 优先用它覆盖本地累计，缺失时退回相加 `PromptResponse.usage`。
 
