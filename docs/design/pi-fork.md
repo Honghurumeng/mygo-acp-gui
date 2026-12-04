@@ -54,16 +54,16 @@ fork 改动（`src/acp/translate/pi-tools.ts`、`src/acp/session.ts`）：
 
 ### 子代理任务与结果透传
 
-GUI 的 Agents 行只在单行里显示状态、耗时、推理强度和模型，详情弹窗需要发送给子代理的任务和它返回的结果。上游 `subagent-plan.ts` 只把 `result`/`error`/`durationMs` 放进 `_meta.piAcp.subagent`，没有任务、稳定 id 和子代理实际用的模型；`result`/`error` 的预览上限是 8000 字符。
+GUI 的 Agents 行只在单行里显示 `[N] 任务名`（N 是派出它的父代理回合）、状态、耗时、完成后的 token 总数、模型和推理强度，详情弹窗需要发送给子代理的任务和它返回的结果。上游 `subagent-plan.ts` 只把 `result`/`error`/`durationMs` 放进 `_meta.piAcp.subagent`，没有任务、稳定 id、子代理实际用的模型和 token 计数器；`result`/`error` 的预览上限是 8000 字符。
 
 fork 改动（`src/acp/subagent-plan.ts`）：
 
-- `BridgeSubagent` 新增可选 `task`、`provider`、`model`、`thinking`；`parseSubagentEntry` / `parseSubagentRecord` 读取这些字符串字段，`mergeSubagent` 在后续记录省略它们时保留前值（与 `type`/`description` 相同）。pi-subagents 自己的记录没有模型字段，合并后仍保留生命周期记录带来的值（若有）。
-- `toPlanEntry` 的 `_meta.piAcp.subagent` 现在总是带 `id` 和可用的 `description`，并带 `task`（上限 8000 字符）、`result`/`error`（上限 8000）、`durationMs`、`provider`/`model`/`thinking`。`id` 让 GUI 在 plan 更新时稳定跟踪同一行；`description` 给没有 `task` 的旧 producer（如 pi-subagents 自己的 `subagents:record`）做回退；模型三个字段只在 producer 真的记录时才出现。
+- `BridgeSubagent` 新增可选 `task`、`provider`、`model`、`thinking` 与数值 `tokens`/`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens` 与 `parentTurn`；`parseSubagentEntry` / `parseSubagentRecord` 读取这些字段（数值走 `count()`：非负有限值截断，否则当未知），`mergeSubagent` 用 `PRESERVED_FIELDS` 在后续记录省略它们时保留前值。pi-subagents 自己的记录没有模型和计数器，合并后仍保留生命周期记录带来的值（若有）。
+- `toPlanEntry` 的 `_meta.piAcp.subagent` 现在总是带 `id` 和可用的 `description`，并带 `task`（上限 8000 字符）、`result`/`error`（上限 8000）、`durationMs`、`provider`/`model`/`thinking`、token 计数器与 `parentTurn`。`id` 让 GUI 在 plan 更新时稳定跟踪同一行；`description` 给没有 `task` 的旧 producer（如 pi-subagents 自己的 `subagents:record`）做回退；模型字段和计数器只在 producer 真的记录时才出现。
 - 不改变 ACP 协议字段：仍是私有 `_meta`，不认识它的客户端只看到原来的 plan content。
-- 测试：`test/unit/subagent-plan.test.ts` 覆盖 task/模型字段解析、合并保留、id/description/task/result/error/模型透传与 8000 字符截断。
+- 测试：`test/unit/subagent-plan.test.ts` 覆盖 task/模型/计数器字段解析（含负数、NaN、非整数的归一）、合并保留、id/description/task/result/error/模型/计数器透传与 8000 字符截断。
 
-GUI 侧 `internal/session/events.go` 解析这些字段，`internal/ui/app.go` 的 Agents 行保持单行：状态之后依次是实时耗时（运行中按 `c.After` 自绘递增，结束后换 producer 报的 `durationMs`）、`Thinking <level>`、`provider/model`；模型字段缺失（pi-subagents、旧 producer）时只是不显示。`internal/ui/subagentdetail.go` 的弹窗按 id 查当前 entry，展示 task 与 result/error，并随 plan 更新刷新。
+GUI 侧 `internal/session/events.go` 解析这些字段，`internal/ui/app.go` 的 Agents 行保持单行：行首是 `[N]` 父代理回合（`planAgentRowTitle`），其后是状态，状态之后依次是实时耗时（运行中按 `c.After` 自绘递增，结束后换 producer 报的 `durationMs`）、`M tok`、`provider/model·thinking`；token 尾段的 tooltip 给出 `in / cache read / cache write / out` 明细。回合、模型和计数器缺失（pi-subagents、旧 producer）时只是不显示对应的段（回合缺失时行首只有任务名，不画 `[0]`）。`internal/ui/subagentdetail.go` 的弹窗按 id 查当前 entry，展示 task 与 result/error，并随 plan 更新刷新。
 
 ### 上下文用量
 

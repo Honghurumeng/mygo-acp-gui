@@ -55,6 +55,19 @@ type ChildUsage = {
  */
 type ChildModel = { provider?: string; model?: string; thinking?: string };
 
+/**
+ * Cumulative token counters for one child, as the GUI's agent row shows them
+ * once the run is over. The row prints the total and the tooltip breaks it
+ * down; the entry keeps only the counters that are non-zero.
+ */
+type ChildStats = {
+	tokens: number;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+};
+
 type ChildMessagePart = { type?: unknown; text?: unknown; name?: unknown; arguments?: unknown };
 type ChildMessage = {
 	role?: unknown;
@@ -165,6 +178,38 @@ function modelFields(model: ChildModel): ChildModel {
 	return out;
 }
 
+/** Flatten the accumulated counters into the entry payload, dropping zeros. */
+function statsFields(usage: ChildUsage): Partial<ChildStats> {
+	const out: Partial<ChildStats> = {};
+	if (usage.tokens > 0) out.tokens = usage.tokens;
+	if (usage.input > 0) out.inputTokens = usage.input;
+	if (usage.output > 0) out.outputTokens = usage.output;
+	if (usage.cacheRead > 0) out.cacheReadTokens = usage.cacheRead;
+	if (usage.cacheWrite > 0) out.cacheWriteTokens = usage.cacheWrite;
+	return out;
+}
+
+/**
+ * The parent chat turn this call runs in: how many user prompts the parent
+ * session has already seen. The Agents row says which round dispatched the
+ * worker, and unlike pi's per-run turn index this number spans the whole
+ * session, so it still makes sense in a restored conversation. Returns 0 when
+ * the branch cannot be read (the row then omits it).
+ */
+function parentTurnOf(ctx: ExtensionContext): number {
+	try {
+		const branch = ctx.sessionManager?.getBranch?.();
+		if (!branch) return 0;
+		let turns = 0;
+		for (const entry of branch) {
+			if (entry?.type === "message" && entry.message?.role === "user") turns += 1;
+		}
+		return turns;
+	} catch {
+		return 0;
+	}
+}
+
 function numberField(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
@@ -214,8 +259,20 @@ export default function (pi: ExtensionAPI): void {
 
 	// `task` is not part of pi-subagents' own record shape. pi-acp passes it through in
 	// `_meta.piAcp.subagent`, so the GUI can show the exact prompt in its detail dialog
-	// while the panel row keeps the short title.
-	const announce = (id: string, description: string, task: string, status: string, model: ChildModel): void => {
+	// while the panel row keeps the short title. `parentTurn` says which parent round
+	// dispatched the worker, and the token counters only travel with the final entries:
+	// the row shows a finished run's usage, not a ticking number.
+	const turnFields = (parentTurn: number): { parentTurn?: number } =>
+		parentTurn > 0 ? { parentTurn } : {};
+	const announce = (
+		id: string,
+		description: string,
+		task: string,
+		status: string,
+		model: ChildModel,
+		parentTurn: number,
+		usage?: ChildUsage,
+	): void => {
 		append("acp:subagents", {
 			id,
 			type: AGENT_TYPE,
@@ -223,6 +280,8 @@ export default function (pi: ExtensionAPI): void {
 			status,
 			task: taskForPanel(task),
 			...modelFields(model),
+			...turnFields(parentTurn),
+			...(usage ? statsFields(usage) : {}),
 		});
 	};
 	const record = (
@@ -232,6 +291,8 @@ export default function (pi: ExtensionAPI): void {
 		status: string,
 		details: { result?: string; error?: string; startedAt: number; completedAt: number },
 		model: ChildModel,
+		parentTurn: number,
+		usage?: ChildUsage,
 	): void => {
 		append("subagents:record", {
 			id,
@@ -241,6 +302,8 @@ export default function (pi: ExtensionAPI): void {
 			task: taskForPanel(task),
 			...details,
 			...modelFields(model),
+			...turnFields(parentTurn),
+			...(usage ? statsFields(usage) : {}),
 		});
 	};
 
@@ -293,9 +356,12 @@ export default function (pi: ExtensionAPI): void {
 			const thinking = typeof ctx.thinkingLevel === "string" ? ctx.thinkingLevel : "";
 			const requestedModel = input.model?.trim() || (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
 			const childModelInfo = (label: string): ChildModel => ({ thinking, ...splitModel(label) });
+			// Which parent round dispatched this worker, so the Agents row can
+			// say where in the conversation it came from.
+			const parentTurn = parentTurnOf(ctx);
 
 			if (signal?.aborted) {
-				announce(id, title, task, "aborted", childModelInfo(requestedModel));
+				announce(id, title, task, "aborted", childModelInfo(requestedModel), parentTurn);
 				record(
 					id,
 					title,
@@ -307,11 +373,12 @@ export default function (pi: ExtensionAPI): void {
 						completedAt: Date.now(),
 					},
 					childModelInfo(requestedModel),
+					parentTurn,
 				);
 				return { content: [{ type: "text", text: "Cancelled before the subagent started." }], details: {}, isError: true };
 			}
 
-			announce(id, title, task, "started", childModelInfo(requestedModel));
+			announce(id, title, task, "started", childModelInfo(requestedModel), parentTurn);
 			onUpdate?.({
 				content: [{ type: "text", text: `Subagent started: ${title}` }],
 				details: { subagentId: id, status: "started" },
@@ -350,7 +417,7 @@ export default function (pi: ExtensionAPI): void {
 				});
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				announce(id, title, task, "failed", childModelInfo(childModel));
+				announce(id, title, task, "failed", childModelInfo(childModel), parentTurn);
 				record(
 					id,
 					title,
@@ -362,6 +429,7 @@ export default function (pi: ExtensionAPI): void {
 						completedAt: Date.now(),
 					},
 					childModelInfo(childModel),
+					parentTurn,
 				);
 				return {
 					content: [{ type: "text", text: `Failed to start the subagent: ${message}` }],
@@ -445,13 +513,19 @@ export default function (pi: ExtensionAPI): void {
 					for (const path of parts.paths) files.add(path);
 					usage.turns += 1;
 					const rawUsage = (message.usage ?? {}) as Record<string, unknown>;
-					usage.input += numberField(rawUsage.input);
-					usage.output += numberField(rawUsage.output);
-					usage.cacheRead += numberField(rawUsage.cacheRead);
-					usage.cacheWrite += numberField(rawUsage.cacheWrite);
+					const input = numberField(rawUsage.input);
+					const output = numberField(rawUsage.output);
+					const cacheRead = numberField(rawUsage.cacheRead);
+					const cacheWrite = numberField(rawUsage.cacheWrite);
+					usage.input += input;
+					usage.output += output;
+					usage.cacheRead += cacheRead;
+					usage.cacheWrite += cacheWrite;
 					const cost = rawUsage.cost as { total?: unknown } | undefined;
 					usage.cost += numberField(cost?.total);
-					usage.tokens = numberField(rawUsage.totalTokens) || usage.input + usage.output;
+					// pi's per-message total already counts cache reads, so prefer it and
+					// fall back to the components the same way pi-acp's usage mapping does.
+					usage.tokens += numberField(rawUsage.totalTokens) || input + output + cacheRead + cacheWrite;
 					if (typeof message.model === "string" && message.model) childModel = message.model;
 					if (typeof message.stopReason === "string") stopReason = message.stopReason;
 					if (typeof message.errorMessage === "string") errorMessage = message.errorMessage;
@@ -517,7 +591,7 @@ export default function (pi: ExtensionAPI): void {
 			// The child reports the model it actually ran, which can differ from
 			// the requested one when the parent left the pick to pi.
 			const finalModel = childModelInfo(childModel);
-			announce(id, title, task, status, finalModel);
+			announce(id, title, task, status, finalModel, parentTurn, usage);
 			record(
 				id,
 				title,
@@ -530,6 +604,8 @@ export default function (pi: ExtensionAPI): void {
 					completedAt: Date.now(),
 				},
 				finalModel,
+				parentTurn,
+				usage,
 			);
 
 			const summary = [

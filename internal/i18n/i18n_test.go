@@ -93,13 +93,15 @@ func verbs(message string) []string {
 }
 
 // sameInChinese are the messages Chinese keeps as they are: the ACP term for
-// an agent, the names of the viewer's diff, and a percentage.
+// an agent, the names of the viewer's diff, a percentage and the token counter
+// abbreviations developers already read in English.
 var sameInChinese = map[string]bool{
 	"Agent":     true,
 	"Agent %s":  true,
 	"Diff":      true,
 	"Diff · %s": true,
 	"%d%%":      true,
+	"%s tok":    true,
 }
 
 // TestCatalog checks that the Chinese catalog only translates messages the

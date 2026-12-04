@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1338,14 +1339,14 @@ func (a *App) planRow(c *mui.Context, chat *Chat, entry session.PlanEntry) {
 
 // planAgentRow is the Agents section's one-line worker row. Its label names
 // the click action for assistive technology and the row lifts to SurfaceHover,
-// so the panel reads as a list of buttons rather than text. The row has no
-// tooltip: the tray already sits inside the composer area and a hover bubble
-// covering the neighbouring workers was more noise than help.
+// so the panel reads as a list of buttons rather than text. The only tooltip is
+// the token breakdown on the muted tail: the count alone is ambiguous, and the
+// rest of the row already reads on its own.
 func (a *App) planAgentRow(c *mui.Context, chat *Chat, entry session.PlanEntry) {
 	t := c.Theme()
 	status := planAgentStatusLabel(entry)
 	color := planAgentStatusColor(t, entry)
-	title := planAgentTitle(entry)
+	title := planAgentRowTitle(entry)
 	elapsed, live := planAgentElapsed(c.Now(), planAgentStarted(chat, entry), entry)
 	row := mui.ButtonBase(c).FillWidth().Gap(6).Padding(1, 6).Radius(6).
 		AlignItems(mui.Center).Label(Tf("Open the task and result for %s", title))
@@ -1359,7 +1360,12 @@ func (a *App) planAgentRow(c *mui.Context, chat *Chat, entry session.PlanEntry) 
 			mui.Text(c, "· "+status).FontSize(a.chatFont(10)).TextColor(color).Shrink(0)
 		}
 		if meta := planAgentMeta(elapsed, entry); meta != "" {
-			mutedText(c, "· "+meta, a.chatFont(10)).Shrink(1).MinWidth(0).SingleLine()
+			tail := mutedText(c, "· "+meta, a.chatFont(10)).Shrink(1).MinWidth(0).SingleLine()
+			// The row only has space for the total; the breakdown of what that
+			// total is made of lives in the tooltip on the same tail.
+			if tip := planAgentTokenTooltip(entry.Agent); tip != "" {
+				tail.Tooltip(tip)
+			}
 		}
 	})
 	if live {
@@ -1439,10 +1445,10 @@ func planAgentElapsed(now, started time.Time, entry session.PlanEntry) (elapsed 
 	return elapsed, true
 }
 
-// planAgentMeta is the muted tail of an Agents row: the runtime and, when the
-// producer reported them, the child's reasoning effort and provider/model.
+// planAgentMeta is the muted tail of an Agents row: the runtime, the tokens
+// the finished run burned and the model with the reasoning effort appended.
 // The model comes last because it is the longest, so a narrow tray truncates
-// it before the runtime or the effort.
+// it before the runtime or the counters.
 func planAgentMeta(elapsed time.Duration, entry session.PlanEntry) string {
 	parts := make([]string, 0, 3)
 	// A row that was just stamped would otherwise open with a rounded-down
@@ -1451,8 +1457,8 @@ func planAgentMeta(elapsed time.Duration, entry session.PlanEntry) string {
 		parts = append(parts, formatElapsed(elapsed))
 	}
 	if entry.Agent != nil {
-		if thinking := strings.TrimSpace(entry.Agent.Thinking); thinking != "" {
-			parts = append(parts, T("Thinking")+" "+thinking)
+		if entry.Agent.Tokens > 0 {
+			parts = append(parts, Tf("%s tok", formatCount(int(entry.Agent.Tokens))))
 		}
 		if model := planAgentModelLabel(*entry.Agent); model != "" {
 			parts = append(parts, model)
@@ -1461,19 +1467,69 @@ func planAgentMeta(elapsed time.Duration, entry session.PlanEntry) string {
 	return strings.Join(parts, " · ")
 }
 
+// planAgentRowTitle is the task name the tray shows, prefixed by the chat turn
+// that dispatched the worker when the producer recorded one. The turn leads the
+// row because the tray holds several rounds of workers and the tail is the part
+// a narrow tray truncates first. A turn of zero — an old producer or an
+// unreadable session branch — shows the bare name instead of a misleading
+// "[0]".
+func planAgentRowTitle(entry session.PlanEntry) string {
+	title := planAgentTitle(entry)
+	if entry.Agent == nil || entry.Agent.ParentTurn <= 0 {
+		return title
+	}
+	return "[" + strconv.FormatInt(entry.Agent.ParentTurn, 10) + "] " + title
+}
+
+// planAgentTokenTooltip breaks the row's token total down into the counters pi
+// reports. The format only carries them once the worker finished, so a running
+// row has no tooltip. An agent that only reported a bare total gets none
+// either, because listing zeros would say less than the row already does.
+func planAgentTokenTooltip(agent *session.PlanAgent) string {
+	if agent == nil || agent.Tokens <= 0 {
+		return ""
+	}
+	parts := make([]string, 0, 4)
+	if agent.InputTokens > 0 {
+		parts = append(parts, Tf("%s in", formatCount(int(agent.InputTokens))))
+	}
+	if agent.CacheReadTokens > 0 {
+		parts = append(parts, Tf("%s cache read", formatCount(int(agent.CacheReadTokens))))
+	}
+	if agent.CacheWriteTokens > 0 {
+		parts = append(parts, Tf("%s cache write", formatCount(int(agent.CacheWriteTokens))))
+	}
+	if agent.OutputTokens > 0 {
+		parts = append(parts, Tf("%s out", formatCount(int(agent.OutputTokens))))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // planAgentModelLabel is the worker's provider and model as one label, the way
-// pi names a model. Producers that only record a bare model keep it as is.
+// pi names a model, with the reasoning effort appended after a middle dot:
+// `deepseek/deepseek-chat·max`. Producers that only record a bare model keep
+// the model as is; an agent that reported an effort but no model still shows
+// the effort the old way rather than a dangling dot.
 func planAgentModelLabel(agent session.PlanAgent) string {
 	provider := strings.TrimSpace(agent.Provider)
 	model := strings.TrimSpace(agent.Model)
+	thinking := strings.TrimSpace(agent.Thinking)
+	var label string
 	switch {
 	case model == "":
-		return provider
+		label = provider
 	case provider == "", strings.HasPrefix(model, provider+"/"):
-		return model
+		label = model
 	default:
-		return provider + "/" + model
+		label = provider + "/" + model
 	}
+	if thinking == "" {
+		return label
+	}
+	if label == "" {
+		return T("Thinking") + " " + thinking
+	}
+	return label + "·" + thinking
 }
 
 // planAgentState folds pi-acp's terminal suffixes and its explicit error

@@ -274,7 +274,9 @@ func TestParseEventPlanMeta(t *testing.T) {
 		`{"content":"[Explore] find auth (failed)","status":"completed","priority":"medium",` +
 		`"_meta":{"piAcp":{"section":"agents","subagent":{"id":"gui-1","description":"find auth",` +
 		`"task":"Inspect the auth flow.","result":"found 3 files","error":"boom","durationMs":2300,` +
-		`"provider":"anthropic","model":"claude-sonnet-4-5","thinking":"high"}}}},` +
+		`"provider":"anthropic","model":"claude-sonnet-4-5","thinking":"high",` +
+		`"tokens":12345,"inputTokens":3000,"outputTokens":345,"cacheReadTokens":9000,` +
+		`"cacheWriteTokens":400,"parentTurn":3}}}},` +
 		`{"content":"other","status":"completed","priority":"low","_meta":{"vendor":{}}},` +
 		`{"content":"spaced","status":"completed","priority":"low","_meta":{"piAcp":{"section":" agents "}}}` +
 		`]}`
@@ -300,7 +302,10 @@ func TestParseEventPlanMeta(t *testing.T) {
 		agentEntry.Agent.Task != "Inspect the auth flow." || agentEntry.Agent.Result != "found 3 files" ||
 		agentEntry.Agent.Error != "boom" || agentEntry.Agent.DurationMS != 2300 ||
 		agentEntry.Agent.Provider != "anthropic" || agentEntry.Agent.Model != "claude-sonnet-4-5" ||
-		agentEntry.Agent.Thinking != "high" {
+		agentEntry.Agent.Thinking != "high" || agentEntry.Agent.Tokens != 12345 ||
+		agentEntry.Agent.InputTokens != 3000 || agentEntry.Agent.OutputTokens != 345 ||
+		agentEntry.Agent.CacheReadTokens != 9000 || agentEntry.Agent.CacheWriteTokens != 400 ||
+		agentEntry.Agent.ParentTurn != 3 {
 		t.Errorf("agent detail = %+v", agentEntry.Agent)
 	}
 	if entry := ev.Plan[3]; entry.Section != "" || entry.Agent != nil {

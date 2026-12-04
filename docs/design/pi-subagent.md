@@ -2,7 +2,7 @@
 
 ## 目标与结论
 
-父代理通过 `acp_gui_delegate` 工具把一个自包含任务交给隔离子代理，子代理完成后只回一段总结；GUI 的 Agents 折叠区每行显示状态、耗时（运行中实时递增）、推理强度与该子代理的 `provider/model`，点击该行弹出详情，展示发送给子代理的完整任务和子代理返回的结果/错误。
+父代理通过 `acp_gui_delegate` 工具把一个自包含任务交给隔离子代理，子代理完成后只回一段总结；GUI 的 Agents 折叠区每行显示 `[N] 任务名`（N 是派出它的父代理回合，例如 `[3] audit docs`）、状态、耗时（运行中实时递增）、子代理完成后的 token 总数与该子代理的 `provider/model·推理强度`（例如 `deepseek·max`），token 尾段的 tooltip 给出输入/缓存读取/输出明细；点击该行弹出详情，展示发送给子代理的完整任务和子代理返回的结果/错误。
 
 实现方式是 GUI 在发现流程开始时把内置扩展写到 pi 的用户扩展目录，pi 正常发现并加载它。**扩展不通过 `-e` 注入，也不改 pi-acp 的启动参数**；vendored pi-acp fork 只把 custom entry 里的 `task` 等字段透传到 ACP plan 的 `_meta`（见 [pi-fork.md](pi-fork.md)）。
 
@@ -76,18 +76,24 @@ pi-acp 未安装的情况下没有 `src/pi-extension.ts` 那个桥，所以扩�
 
 | custom entry | 内容 | 时机 |
 | --- | --- | --- |
-| `acp:subagents` | `{id, type, description, status, task, provider?, model?, thinking?}`，状态 `started` / `completed` / `failed` / `aborted` | 开始、结束 |
-| `subagents:record` | `{id, type, description, status, task, result?, error?, startedAt, completedAt, provider?, model?, thinking?}` | 结束（供详情弹窗与耗时） |
+| `acp:subagents` | `{id, type, description, status, task, provider?, model?, thinking?, parentTurn?, tokens?, inputTokens?, …}`，状态 `started` / `completed` / `failed` / `aborted` | 开始、结束；token 只在结束那条带 |
+| `subagents:record` | `{id, type, description, status, task, result?, error?, startedAt, completedAt, provider?, model?, thinking?, parentTurn?, tokens?, …}` | 结束（供详情弹窗、耗时与用量） |
 
 `provider` / `model` / `thinking` 是子进程实际使用的供应商、模型 id 和推理强度：`thinking` 取父会话的 `ctx.thinkingLevel`（子进程继承同一个 `--thinking`），模型优先取 `model` 参数，否则取父会话当前 `provider/model`，子进程 `message_end` 里报出真实模型时再覆盖。任一为空就不写进 entry。
 
-pi-acp 的 `handleSubagentEntry`（`src/acp/session.ts`）无条件解析这两个类型，合成 ACP `plan`，条目带 `_meta.piAcp.section = "agents"` 与 `_meta.piAcp.subagent = {id, description, task?, result?, error?, durationMs?, provider?, model?, thinking?}`；GUI 的 `internal/ui/app.go` 已按 section 拆出 Agents 折叠区。id 统一带 `gui-` 前缀，避免和 pi-subagents 的记录合并错乱。
+`tokens` 是子进程整次运行的累计总量，其余是拆开的计数器；计数器只在大于 0 时写入，行上就只画有值的段。累计来自子进程 stdout 的每条 assistant `message_end` 的 `usage`（`totalTokens` 优先，回退 `input+output+cacheRead+cacheWrite`，与 pi-ai / pi-acp 的口径一致），但**只在结束那条 entry 里上报**——运行中的行不显示用量，避免因个别 provider 的 usage 延迟归零而跳动（工具卡片里的 `onUpdate` 仍逐条流式显示子代理文本）。pi-acp 的 `mergeSubagent` 对「后来的记录缺这个字段」做保留。
+
+`parentTurn` 是派出该子代理的父代理回合，取值方式是 `ctx.sessionManager.getBranch()` 里 **user 消息的条数**：1 表示父会话的第 1 轮用户请求派出的。它不用 pi 的 `turn_start.turnIndex`，因为那个索引在每次 `agent_start` 归零、只数单次请求内的 LLM 轮，第一次派出永远是 1，跨会话恢复后也没有意义。分支读不到时省略该字段（行上不显示），不写 0。
+
+子代理的 usage 仍不计入父会话，这里的数字只是面板展示，不改变 GUI footer 的成本统计。
+
+pi-acp 的 `handleSubagentEntry`（`src/acp/session.ts`）无条件解析这两个类型，合成 ACP `plan`，条目带 `_meta.piAcp.section = "agents"` 与 `_meta.piAcp.subagent = {id, description, task?, result?, error?, durationMs?, provider?, model?, thinking?, parentTurn?, tokens?, inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?}`；GUI 的 `internal/ui/app.go` 已按 section 拆出 Agents 折叠区。id 统一带 `gui-` 前缀，避免和 pi-subagents 的记录合并错乱。这些字段由 fork 的 `src/acp/subagent-plan.ts` 转发，改字段要同时重打 bundle。
 
 pi-acp 给每条 Agents 条目拼的 `[type] label` 只在 `Content` 里；GUI 渲染时 `planAgentTitle` 去掉通用的 `[subagent]` 标签（面板本身就是子代理列表，标签只是重复），pi-subagents 的 `[Explore]` / `[Plan]` 之类有信息量的类型保留。端到端改文案需要重打 pi-acp bundle，所以不在 fork 里改。
 
-GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Agents 行只画状态、耗时、`Thinking <level>` 和 `provider/model`，hover 用 `t.SurfaceHover`（托盘底是 `t.Surface`），不加 tooltip，点击后 `internal/ui/subagentdetail.go` 按 id（旧条目退化为 content）找到当前 plan entry，弹窗显示 `task` 与 `result`/`error`。
+GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Agents 行的标题是 `planAgentRowTitle` 拼的 `[N] 任务名`（回合放行首，尾巴是窄托盘先截断的一段；没有 `parentTurn` 时只画任务名），行里只画状态和一条尾巴，尾巴按 `formatElapsed · M tok · provider/model·thinking` 拼接，hover 用 `t.SurfaceHover`（托盘底是 `t.Surface`）。行上只放 token 总数，`planAgentTokenTooltip` 把 `in / cache read / cache write / out` 拼成 tooltip 挂在同一段尾巴上；只有总数没有计数器（旧 producer）时不加 tooltip，避免一排 0。推理强度跟模型名用 `·` 相连（`deepseek·max`），只有强度没有模型时才退回旧的 `Thinking <level>` 独立标签。点击后 `internal/ui/subagentdetail.go` 按 id（旧条目退化为 content）找到当前 plan entry，弹窗显示 `task` 与 `result`/`error`。
 
-行内耗时：plan 更新本身不带开始时间，`trackAgentStarts` 在每条 `plan` 到达时给刚进入 `in_progress` 的 id 打一个本机时间戳（同一个 id 不重启计时，离开 fleet 或结束后清掉），行用 `c.Now()` 减去它显示实时耗时，并在运行时 `c.After(agentElapsedTick(...))` 主动要求下一帧（10 秒内 100ms，之后 1s），所以没有事件也会自己走表。producer 报出 `durationMs` 后改用最终值，比如 `2.3s`；排队中的 `pending` 行不打表。跨会话恢复的 plan 没有时间戳，行只显示状态与模型。
+行内耗时：plan 更新本身不带开始时间，`trackAgentStarts` 在每条 `plan` 到达时给刚进入 `in_progress` 的 id 打一个本机时间戳（同一个 id 不重启计时，离开 fleet 或结束后清掉），行用 `c.Now()` 减去它显示实时耗时，并在运行时 `c.After(agentElapsedTick(...))` 主动要求下一帧（10 秒内 100ms，之后 1s），所以没有事件也会自己走表。producer 报出 `durationMs` 后改用最终值，比如 `2.3s`；排队中的 `pending` 行不打表。跨会话恢复的 plan 没有时间戳，行只显示状态、父回合、token 与模型；token 只在子代理结束后出现，运行中的行只有耗时、父回合和模型。
 
 托盘高度有上界：`agentSection` 把行列表放进 `mui.Scroll`，`agentListMaxHeight(windowHeight)` 取窗口高度的 28%，夹在 72px（至少两行）与 `agentListHeightCap`（240px，约六行）之间，滚动位置存在 `Chat.agentsScroll`。托盘用 `Shrink(0)` 挂在 composer 上方，不封顶的子代理一多就会把对话区挤到没有位置，尾部行也点不到。Plan 折叠区不封顶：计划一般很短，整段更好读。plan 更新时弹窗内容跟着刷新。pi-subagents 自己产生的记录没有 `task` 字段，弹窗回退到 `description`。`result`/`error` 在 pi-acp 里最多 8k 字符，`task` 最多 8k 字符；这是面板预览，不是完整记录。
 
@@ -109,5 +115,5 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 
 - 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历。
 - 加载冒烟：`PI_ACP=1 pi -ne -e <file> --mode rpc < /dev/null`，要求退出码 0 且 stderr 为空。
-- 单元测试（`internal/ui/plan_test.go`）：`TestAgentRowShowsProviderModelAndThinking` 钉住行内的模型/推理强度，`TestAgentRowCountsUpWhileRunning` 断言运行中自动走表并在结束后换成 `durationMs`，`TestTrackAgentStarts` / `TestPlanAgentModelLabel` / `TestPlanAgentMetaOrder` 覆盖计时表与尾巴字段；`TestAgentsTrayCapsItsHeightAndScrolls` 断言两个子代理不出现滚动、24 个时托盘不高于封顶 + 外壳内边距，且滚轮能把尾部行滚到窗口内；`TestAgentListMaxHeight` 钉住上限/下限。
+- 单元测试（`internal/ui/plan_test.go`）：`TestAgentRowShowsProviderModelAndThinking` 钉住行内的 `provider/model·thinking`、`turn N`、`M tok` 与 hover 后的 token 明细 tooltip，`TestAgentRowCountsUpWhileRunning` 断言运行中自动走表并在结束后换成 `durationMs`，`TestTrackAgentStarts` / `TestPlanAgentModelLabel` / `TestPlanAgentMetaOrder` 覆盖计时表与尾巴字段；`TestAgentsTrayCapsItsHeightAndScrolls` 断言两个子代理不出现滚动、24 个时托盘不高于封顶 + 外壳内边距，且滚轮能把尾部行滚到窗口内；`TestAgentListMaxHeight` 钉住上限/下限。
 - GUI 手工验证：让父代理派一个只读任务，Agents 行应从 started 变为 completed，行内不出现结果预览；点击该行，弹窗应显示发送的任务和返回结果，运行中显示占位文案，结束后无需重开即可刷新；取消父回合时子进程应立即退出（含它的 bash 后代）。退出清理：派一个跑得久的子代理后直接退出应用（或 `kill -TERM` agent 进程组），`ps` 里不应再有子 pi 及其 `sleep`/`bash` 后代。单个回合派 10 个以上子代理时，托盘应停在封顶高度并可以滚轮滚动，对话区不被挤掉。

@@ -186,6 +186,16 @@ type PlanAgent struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Thinking string `json:"thinking,omitempty"`
+	// Tokens is the child's total token count and the counters behind it. The
+	// Agents row prints the total and breaks the rest down in a tooltip; pi
+	// subagents and older producers leave them zero. ParentTurn is the parent
+	// chat turn (user prompt count) that dispatched the worker.
+	Tokens           int64 `json:"tokens,omitempty"`
+	InputTokens      int64 `json:"inputTokens,omitempty"`
+	OutputTokens     int64 `json:"outputTokens,omitempty"`
+	CacheReadTokens  int64 `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens,omitempty"`
+	ParentTurn       int64 `json:"parentTurn,omitempty"`
 }
 
 // IsAgent reports whether the entry belongs to the subagent fleet section.

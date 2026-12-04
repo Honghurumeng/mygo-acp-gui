@@ -87,7 +87,8 @@
   不是按钮外观，保留各自的选中/hover 背景。加号、减号按钮用 `signButton`，不要再写字形 `＋` / `−`。
 - 列表行的 hover 底色要和它所在的容器区分开：容器是 `t.Surface`（例如输入框下方的 Agents 托盘）时用
   `t.SurfaceHover`，用 `t.Surface` 画等于没有 hover。行内已有文字说清楚动作时不再加 `Tooltip()`（悬浮气泡会盖住相邻行），
-  但 `Label()` 仍保留给无障碍和 `Tester`。
+  但 `Label()` 仍保留给无障碍和 `Tester`。例外是「行里放不下的补充数据」：Agents 行的 token 尾巴就带一个
+  输入/缓存读取/输出明细的 tooltip（见 `docs/design/pi-subagent.md`）。
 - 只有图标的按钮（右侧 `rightRailButton`）同样从 `buttonBase` 起手，用 `Label()` 保留完整句子（同时作 tooltip），
   例如 `Hide Git panel`；激活态用 `t.Accent.Alpha(0.14)` 底 + Accent 图标，不用文字。
 

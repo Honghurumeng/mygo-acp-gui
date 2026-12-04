@@ -353,9 +353,10 @@ func TestAgentListMaxHeight(t *testing.T) {
 	}
 }
 
-// The Agents row shows the child's own provider, model and reasoning effort
-// beside its status, so a fleet of workers on different models is readable
-// without opening each card.
+// The Agents row shows the child's own model and reasoning effort beside its
+// status, so a fleet of workers on different models is readable without
+// opening each card. The effort rides on the model name after a middle dot:
+// `deepseek·max` is the shape the panel advertises.
 func TestAgentRowShowsProviderModelAndThinking(t *testing.T) {
 	app, tt := newFakeApp(t)
 	connect(t, app, tt)
@@ -370,13 +371,40 @@ func TestAgentRowShowsProviderModelAndThinking(t *testing.T) {
 			Agent: &session.PlanAgent{
 				ID: "gui-audit", Description: "audit docs", DurationMS: 22000,
 				Provider: "anthropic", Model: "claude-sonnet-4-5", Thinking: "high",
+				Tokens: 12345, InputTokens: 3000, CacheReadTokens: 9000, OutputTokens: 345, ParentTurn: 3,
 			},
 		}},
 	})
 	tt.Frame()
-	for _, want := range []string{"22s", T("Thinking") + " high", "anthropic/claude-sonnet-4-5"} {
+	for _, want := range []string{
+		"22s",
+		"[3] audit docs",
+		"12.3k tok",
+		"anthropic/claude-sonnet-4-5·high",
+	} {
 		if !tt.HasText(want) {
 			t.Errorf("row is missing %q; texts: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText(Tf("turn %d", 3)) {
+		t.Errorf("the parent turn is still a tail segment; texts: %q", tt.Texts())
+	}
+	if tt.HasText(T("Thinking") + " high") {
+		t.Errorf("the effort is still a separate segment; texts: %q", tt.Texts())
+	}
+
+	// The row only fits the total; resting on it shows what the total is made of.
+	tail := "· " + planAgentMeta(22*time.Second, chat.Plan[0])
+	box, ok := tt.Find(tail)
+	if !ok {
+		t.Fatalf("row tail %q not found; texts: %q", tail, tt.Texts())
+	}
+	tt.Move(box.X+box.W/2, box.Y+box.H/2)
+	tt.Advance(time.Second)
+	tt.Frame()
+	for _, want := range []string{"3k in", "9k cache read", "345 out"} {
+		if !tt.HasText(want) {
+			t.Errorf("tooltip is missing %q; texts: %q", want, tt.Texts())
 		}
 	}
 }
@@ -469,32 +497,88 @@ func TestTrackAgentStarts(t *testing.T) {
 }
 
 func TestPlanAgentModelLabel(t *testing.T) {
-	for _, tc := range []struct{ provider, model, want string }{
-		{"anthropic", "claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"},
-		{"anthropic", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"},
-		{"", "gpt-5", "gpt-5"},
-		{"openai", "", "openai"},
-		{"", "", ""},
+	for _, tc := range []struct{ provider, model, thinking, want string }{
+		{"anthropic", "claude-sonnet-4-5", "", "anthropic/claude-sonnet-4-5"},
+		{"anthropic", "claude-sonnet-4-5", "high", "anthropic/claude-sonnet-4-5·high"},
+		{"anthropic", "anthropic/claude-sonnet-4-5", "low", "anthropic/claude-sonnet-4-5·low"},
+		{"", "gpt-5", "", "gpt-5"},
+		{"", "deepseek", "max", "deepseek·max"},
+		{"openai", "", "", "openai"},
+		// An effort without a model keeps the old standalone label instead of
+		// rendering a dangling middle dot.
+		{"", "", "high", T("Thinking") + " high"},
+		{"", "", "", ""},
 	} {
-		got := planAgentModelLabel(session.PlanAgent{Provider: tc.provider, Model: tc.model})
-		if got != tc.want {
-			t.Errorf("planAgentModelLabel(%q, %q) = %q, want %q", tc.provider, tc.model, got, tc.want)
+		agent := session.PlanAgent{Provider: tc.provider, Model: tc.model, Thinking: tc.thinking}
+		if got := planAgentModelLabel(agent); got != tc.want {
+			t.Errorf("planAgentModelLabel(%q, %q, %q) = %q, want %q", tc.provider, tc.model, tc.thinking, got, tc.want)
 		}
 	}
 }
 
-// The meta tail keeps its order under a narrow tray: the runtime and the
-// effort stay, the model is the segment that gets truncated last.
+// The meta tail keeps its order under a narrow tray: runtime, the token total,
+// then the model with its effort — the model is the longest segment, so it is
+// the one a narrow tray truncates.
 func TestPlanAgentMetaOrder(t *testing.T) {
 	entry := session.PlanEntry{
 		Content: "[subagent] audit", Status: "in_progress",
 		Agent: &session.PlanAgent{ID: "a", Provider: "anthropic", Model: "claude-sonnet-4-5", Thinking: "high"},
 	}
-	want := "3s · " + T("Thinking") + " high · anthropic/claude-sonnet-4-5"
+	want := "3s · anthropic/claude-sonnet-4-5·high"
 	if got := planAgentMeta(3*time.Second, entry); got != want {
 		t.Errorf("meta = %q, want %q", got, want)
 	}
+
+	// The turn that dispatched the worker leads the row instead of riding the
+	// tail; usage still only arrives with the final entry.
+	entry.Agent.Tokens = 12345
+	entry.Agent.InputTokens = 3000
+	entry.Agent.CacheReadTokens = 9000
+	entry.Agent.CacheWriteTokens = 400
+	entry.Agent.OutputTokens = 345
+	want = "3s · 12.3k tok · anthropic/claude-sonnet-4-5·high"
+	if got := planAgentMeta(3*time.Second, entry); got != want {
+		t.Errorf("meta = %q, want %q", got, want)
+	}
+	if got, want := planAgentTokenTooltip(entry.Agent), "3k in · 9k cache read · 400 cache write · 345 out"; got != want {
+		t.Errorf("tooltip = %q, want %q", got, want)
+	}
+
 	if got := planAgentMeta(0, session.PlanEntry{Status: "pending"}); got != "" {
 		t.Errorf("meta for a queued worker = %q, want empty", got)
+	}
+	// A producer that only reports a total gets no breakdown to show.
+	if got := planAgentTokenTooltip(&session.PlanAgent{Tokens: 500}); got != "" {
+		t.Errorf("tooltip of a total-only worker = %q, want empty", got)
+	}
+	if got := planAgentTokenTooltip(nil); got != "" {
+		t.Errorf("tooltip of no agent = %q, want empty", got)
+	}
+}
+
+// The row leads with the chat turn that dispatched the worker, because the tray
+// holds several rounds of workers and the tail is what a narrow tray truncates
+// first. An unknown turn (old producer, unreadable session branch) shows the
+// bare task name instead of a misleading "[0]".
+func TestPlanAgentRowTitleLeadsWithTheTurn(t *testing.T) {
+	entry := session.PlanEntry{
+		Content: "[subagent] audit docs", Status: "completed",
+		Agent: &session.PlanAgent{ID: "a", ParentTurn: 3},
+	}
+	if got, want := planAgentRowTitle(entry), "[3] audit docs"; got != want {
+		t.Errorf("row title = %q, want %q", got, want)
+	}
+	// A typed worker keeps its own type tag after the turn tag.
+	entry.Content = "[Explore] find auth"
+	if got, want := planAgentRowTitle(entry), "[3] [Explore] find auth"; got != want {
+		t.Errorf("typed row title = %q, want %q", got, want)
+	}
+	entry.Agent.ParentTurn = 0
+	if got, want := planAgentRowTitle(entry), "[Explore] find auth"; got != want {
+		t.Errorf("row title without a turn = %q, want %q", got, want)
+	}
+	// A producer with no subagent detail at all keeps the plain name.
+	if got, want := planAgentRowTitle(session.PlanEntry{Content: "audit docs"}), "audit docs"; got != want {
+		t.Errorf("row title without an agent = %q, want %q", got, want)
 	}
 }
