@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/settings"
 )
 
@@ -25,6 +26,10 @@ func (a *App) restoreSelection(chat *Chat) {
 	}
 	if selection.Mode != "" {
 		chat.PendingMode = selection.Mode
+	}
+	if chat.Agent.ID == agent.PiID {
+		chat.SubagentModel = selection.SubagentModel
+		chat.SubagentThinking = selection.SubagentThinking
 	}
 }
 
@@ -63,7 +68,12 @@ func (a *App) rememberSelection(chat *Chat) {
 		}
 		selection.Mode = chat.PendingMode
 	}
-	if len(selection.ConfigOptions) == 0 && selection.Mode == "" {
+	if chat.Agent.ID == agent.PiID {
+		selection.SubagentModel = chat.SubagentModel
+		selection.SubagentThinking = chat.SubagentThinking
+	}
+	if len(selection.ConfigOptions) == 0 && selection.Mode == "" &&
+		selection.SubagentModel == "" && selection.SubagentThinking == "" {
 		return
 	}
 	if a.lastSelections == nil {
@@ -96,7 +106,8 @@ func selectionFromOptions(options []acp.ConfigOption) map[string]string {
 }
 
 func sameSelection(a, b settings.Selection) bool {
-	if a.Mode != b.Mode || len(a.ConfigOptions) != len(b.ConfigOptions) {
+	if a.Mode != b.Mode || a.SubagentModel != b.SubagentModel ||
+		a.SubagentThinking != b.SubagentThinking || len(a.ConfigOptions) != len(b.ConfigOptions) {
 		return false
 	}
 	for id, value := range a.ConfigOptions {

@@ -52,7 +52,7 @@ if (process.env.PI_ACP !== "1") return;
 | `task` | 是 | 完整任务：目标、范围、约束、完成标准。子进程看不到父会话上下文 |
 | `title` | 否 | Agents 面板里的短标签，默认取任务首行 |
 | `tools` | 否 | 子进程工具子集，默认 `read,grep,find,ls,bash`；白名单另含 `edit,write` |
-| `model` | 否 | 子进程模型 pattern，默认继承父会话的 `provider/id` |
+| `model` | 否 | 子进程模型 pattern；默认继承父会话的 `provider/id`，但 composer 里钉住子代理模型/推理强度时以那个选择为准（见下文「子代理模型选择器」） |
 
 子进程命令：
 
@@ -70,6 +70,39 @@ pi --mode json -p --no-session -ne --tools <list> [--model provider/id] [--think
 
 默认工具集不含 `edit/write`：pi 的文件变更队列只在单进程内生效，父子并发写同一文件没有保护。需要写文件时由父代理在 `tools` 里显式开启。
 
+## 子代理模型选择器（composer chip）
+
+目标：用户能像选父会话模型一样，直接决定子代理跑在哪个模型、哪个推理强度上，不必靠父代理在 `model` 参数里挑。
+
+**界面**：agent 是 pi 时，composer 动作行多一个 chip（`internal/ui/subagentmodel.go` 的 `subagentModelChip`），放在右侧控件组里、父模型 chip 左边（`用量 · 子代理模型 · 父模型 · Send`），窄窗口由这一组整体换行；其他 agent 不安装这个工具，所以不显示。
+
+- 文案 `Subagent: inherit` / `Subagent: provider/model` / `Subagent: provider/model · high`，tooltip 说明它影响 `acp_gui_delegate` 启动的子 pi；无障碍名是 `Subagent model: …`。
+- 面板和父模型面板同样是多列，但只有 **Provider / Model / Thinking** 三列，没有 Agent 列：子代理固定跑同一个 pi，应用也没有“给子代理换 agent”的能力。provider 只管浏览分组：点它会把该列的 ✓ 移到它上面（`Inherit parent` 的 ✓ 随之消失），Model 列换成这个 provider 的模型，但 chip 不变——真正钉住的是模型和强度。面板保持打开，可以一次点完三列。
+- Provider 列首项 `Inherit parent` 是清除：模型和推理强度一起回到继承（同时清掉浏览中的 provider）。Thinking 列首项 `Inherit parent thinking` 只清强度、保留已钉住的模型，所以“同模型、更强推理”也是合法组合（chip 显示 `Subagent: inherit · high`）。
+- 模型列表来源和父模型 chip 相同：已连接会话的 `configOptions`，草稿则用发现阶段的缓存（`chatConfigOptions`），打开面板时按既有节流重读一次，登录或升级后新增的模型会跟上。子进程和父进程是同一个 pi、同一份凭据，所以父会话的模型列表就是子进程能用的全集。
+- Thinking 列跟着**子代理的模型**走，不是父模型：钉住的模型等于父模型当前值时用会话返回的实时档位，否则用启动扫描存进 `<data>/model-config.json` 的该模型快照（`configOptionsForModel`），从没扫到时显示 `No thinking options`，只能继承。换模型时如果新模型没有当前档位就自动清掉（`keepSubagentThinking`），避免 chip 显示一个子进程实际不会用的档位；pi 侧本来就按 `clampThinkingLevel` 兜底，这里只是让显示不撒谎。
+- 选择立即生效、不重启 agent：写文件后下一次工具调用就读到新值。运行中改选择是合法的，托盘里已完成的行仍显示各自实际用过的模型与强度。
+
+**传递方式**：扩展在 `~/.pi/agent/extensions/` 里，pi-acp 不接受透传参数，ACP 也没有 GUI → 扩展的通道，所以用一个状态文件 + 环境变量：
+
+1. Connect 时（`internal/ui/session.go`）把 `<temp>/acp-gui-subagent-*/chat-<chatID>.json` 写一份，并把 `PI_ACP_SUBAGENT_STATE=<path>` 追加进本会话 pi 进程的 `LaunchSpec.Env`（复制切片，不改发现缓存的 spec）。
+2. pi-acp 用 `{...process.env, PI_ACP: '1'}` 启动 pi（`src/pi-rpc/process.ts`），环境变量自然继承到跑扩展的那一层。
+3. 扩展在每次 `execute` 里读这个文件（`pinnedState()`，上限 4k 字符），读到 `{"model":"provider/id","thinking":"high"}` 就把有值的字段用作 `--model` / `--thinking`（两半可以只写一个）。
+
+文件按会话隔离（每个 chat 一个路径），所以两个 pi 会话可以同时用不同的子代理模型；OpenCode 那种共享进程不涉及（pi 每会话独立进程）。
+
+**优先级**：模型是 composer 选择 > 工具 `model` 参数 > 父会话当前 `provider/id`；推理强度是 composer 选择 > 父会话的 `ctx.thinkingLevel`。composer 的选择是用户的成本/质量设置，允许模型自己覆盖会让它变得不可靠，所以钉住时工具参数被忽略（工具描述里也写明了）。两半独立继承，可以只钉模型、只钉强度，或都钉。
+
+**生命周期与失败处理**：
+
+- 状态文件只是运行时数据，目录用 `os.MkdirTemp` 建一次，应用退出时整目录删除，关闭标签时删掉自己的文件；选择本身存在 `settings.json` 的 `lastSelections.pi.subagentModel` / `subagentThinking`（见 `docs/design/features.md` 的持久化段落），重启后新草稿沿用它。
+- 写入是同目录临时文件 + rename，工具调用不会读到半个 JSON；文件缺失、内容损坏、超过上限或环境变量不存在都按「继承父模型」处理，所以终端里的 pi、旧版本、临时目录不可写都不会坏掉功能，只是没有钉住。
+- 钉住的模型如果已被移除（取消订阅、改配置），GUI 不自动换模型也不清除选择：子进程的 `--model` 会失败，错误出现在 Agents 行与详情弹窗里，重新选一个即可。只在列表里才生效会让“先选好、后登录”这类用法静默失效。
+- 写失败只写 pi 的 agent 日志（`[subagent] …`），不阻塞连接。
+- 切换 agent 时 `clearDraftConfig` 清掉内存里的选择，再由新 agent 的上次选择填回；非 pi 的 agent 不会写入这个字段。
+
+**测试**：`internal/ui/subagentmodel_test.go` 覆盖 chip 只对 pi 出现、三列都存在、点 provider 后 ✓ 与 Model 列一起移动且不产生钉住选择、选模型后 Thinking 列换成该模型的档位、选强度后 `Chat.SubagentModel`/`SubagentThinking` / `settings` 选择 / 状态文件三处一致、`Inherit parent thinking` 只清强度、`Inherit parent` 清空并删文件、两个会话拿到不同路径且互不串值、关闭会话删文件；`TestConnectPassesSubagentStateToTheAgent` 用一个把 `env` 写到文件的 shell 假 agent，断言 Connect 后的进程环境里真的有 `PI_ACP_SUBAGENT_STATE=<path>`（不是只写了文件）；`internal/agent/piextension_test.go` 的 `TestWritePiSubagentState` 钉住原子写入与空值删除，安装测试还检查扩展源码里仍有 `PI_ACP_SUBAGENT_STATE` 与 `pinnedState()`。
+
 ## 流程信息如何到 GUI
 
 pi-acp 未安装的情况下没有 `src/pi-extension.ts` 那个桥，所以扩展**不依赖** `subagents:*` 事件总线，直接 append 两类 custom entry：
@@ -79,7 +112,7 @@ pi-acp 未安装的情况下没有 `src/pi-extension.ts` 那个桥，所以扩�
 | `acp:subagents` | `{id, type, description, status, task, provider?, model?, thinking?, parentTurn?, tokens?, inputTokens?, …}`，状态 `started` / `completed` / `failed` / `aborted` | 开始、结束；token 只在结束那条带 |
 | `subagents:record` | `{id, type, description, status, task, result?, error?, startedAt, completedAt, provider?, model?, thinking?, parentTurn?, tokens?, …}` | 结束（供详情弹窗、耗时与用量） |
 
-`provider` / `model` / `thinking` 是子进程实际使用的供应商、模型 id 和推理强度：`thinking` 取父会话的 `ctx.thinkingLevel`（子进程继承同一个 `--thinking`），模型优先取 `model` 参数，否则取父会话当前 `provider/model`，子进程 `message_end` 里报出真实模型时再覆盖。任一为空就不写进 entry。
+`provider` / `model` / `thinking` 是子进程实际使用的供应商、模型 id 和推理强度：模型取 composer 里钉住的选择，没有时取 `model` 参数，再退回父会话当前 `provider/model`；`thinking` 取 composer 钉住的强度，没有时继承父会话的 `ctx.thinkingLevel`（这时子进程和父进程用同一个 `--thinking`）。子进程 `message_end` 里报出真实模型时再覆盖，任一为空就不写进 entry。
 
 `tokens` 是子进程整次运行的累计总量，其余是拆开的计数器；计数器只在大于 0 时写入，行上就只画有值的段。累计来自子进程 stdout 的每条 assistant `message_end` 的 `usage`（`totalTokens` 优先，回退 `input+output+cacheRead+cacheWrite`，与 pi-ai / pi-acp 的口径一致），但**只在结束那条 entry 里上报**——运行中的行不显示用量，避免因个别 provider 的 usage 延迟归零而跳动（工具卡片里的 `onUpdate` 仍逐条流式显示子代理文本）。pi-acp 的 `mergeSubagent` 对「后来的记录缺这个字段」做保留。
 

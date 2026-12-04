@@ -596,6 +596,12 @@ type App struct {
 	// modelConfig persists AgentModelConfigs; nil when there is no data
 	// directory.
 	modelConfig *modelconfig.Store
+	// subagentDir holds one state file per pi conversation for the installed
+	// delegate extension: the model the composer pinned for its children. It
+	// is created on first use and removed on shutdown, so it holds runtime
+	// state only; settings.json remembers the pick itself.
+	subagentDirOnce sync.Once
+	subagentDir     string
 
 	logDir     string
 	logsMu     sync.Mutex
@@ -937,6 +943,9 @@ func (a *App) Shutdown() {
 		}
 		a.closeSharedProcesses()
 		a.cleanup.Wait()
+		// The delegate extensions are gone with their processes; the runtime
+		// files that carried their picks can go too.
+		a.releasePiSubagentStates()
 		a.closeLogs()
 	})
 }

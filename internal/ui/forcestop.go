@@ -63,6 +63,7 @@ func (a *App) forceStopChat(chat *Chat) {
 	chat.replayKey = ""
 	chat.ModelOpen = false
 	chat.ModeOpen = false
+	chat.SubagentOpen = false
 	chat.BranchPicker.close()
 	a.detachSubagents(chat)
 	a.cancelPermissionsFor(chat)

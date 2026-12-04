@@ -154,6 +154,7 @@ func (a *App) composer(c *mui.Context) {
 				mui.Spacer(c)
 				mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
 					a.usageChip(c, chat)
+					a.subagentModelChip(c, chat)
 					a.modelChip(c, chat)
 					a.sendButton(c, chat)
 				})
@@ -319,20 +320,24 @@ func (a *App) modelChip(c *mui.Context, chat *Chat) {
 		}
 	}
 	mui.PopoverBase(c, chip, &chat.ModelOpen, func(panel mui.Element) {
-		t := c.Theme()
-		// Style the panel as Popover does, then line its right edge up with
-		// the chip's: a wider agent/provider/model list grows to the left,
-		// away from Send.
-		panel.AttachTo(chip, mui.AnchorBottomEnd, mui.AnchorTopEnd).
-			MinWidth(chip.Bounds().W).
-			Margin(t.Space(1), 0, 0, 0).
-			Padding(t.Space(1)).
-			Radius(t.Radius+2).
-			Background(t.Background).
-			Border(1, t.Border).
-			Shadow(0, 6, 20, 0, mui.RGBA(0, 0, 0, 0.18))
+		chipPanel(c, chip, panel)
 		a.modelPanel(c, chat)
 	})
+}
+
+// chipPanel styles a composer chip's popover as Popover does, then lines its
+// right edge up with the chip's: a wide provider/model list grows to the left,
+// away from Send.
+func chipPanel(c *mui.Context, chip, panel mui.Element) {
+	t := c.Theme()
+	panel.AttachTo(chip, mui.AnchorBottomEnd, mui.AnchorTopEnd).
+		MinWidth(chip.Bounds().W).
+		Margin(t.Space(1), 0, 0, 0).
+		Padding(t.Space(1)).
+		Radius(t.Radius+2).
+		Background(t.Background).
+		Border(1, t.Border).
+		Shadow(0, 6, 20, 0, mui.RGBA(0, 0, 0, 0.18))
 }
 
 func (a *App) modelPanel(c *mui.Context, chat *Chat) {

@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,77 @@ const (
 	piSubagentPrefix   = "acp-gui-subagent"
 	piSubagentExt      = ".ts"
 )
+
+// PiSubagentStateEnv names the environment variable that points the installed
+// extension at the file holding the composer's subagent model pick. The GUI
+// sets it on each conversation's pi process, so two pi chats with different
+// picks never read one another's file.
+const PiSubagentStateEnv = "PI_ACP_SUBAGENT_STATE"
+
+// PiSubagentState is the document the installed extension reads before it
+// starts a child. Model is pi's `provider/id` pattern and Thinking a pi
+// thinking level; an absent or empty value means the child inherits that
+// setting from the parent.
+type PiSubagentState struct {
+	Model    string `json:"model,omitempty"`
+	Thinking string `json:"thinking,omitempty"`
+}
+
+// WritePiSubagentState writes the pick atomically, or removes the file when
+// both settings are "inherit the parent". The extension treats a missing file
+// as inherit, so an error here only costs the pick; the caller logs it.
+func WritePiSubagentState(path, model, thinking string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil
+	}
+	state := PiSubagentState{
+		Model:    strings.TrimSpace(model),
+		Thinking: strings.TrimSpace(thinking),
+	}
+	if state.Model == "" && state.Thinking == "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("pi subagent state: %w", err)
+		}
+		return nil
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return fmt.Errorf("pi subagent state: %w", err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("pi subagent state dir: %w", err)
+	}
+	// Same directory and rename, so a tool call that reads mid-write sees the
+	// previous pick instead of half a JSON document.
+	tmp, err := os.CreateTemp(dir, "."+piSubagentPrefix+"-state-*.json")
+	if err != nil {
+		return fmt.Errorf("pi subagent state: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return fmt.Errorf("pi subagent state: %w", err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return fmt.Errorf("pi subagent state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("pi subagent state: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("pi subagent state: %w", err)
+	}
+	return nil
+}
 
 // PiAgentDir is pi's config directory for this environment: the
 // PI_CODING_AGENT_DIR override, else $HOME/.pi/agent. The login shell's HOME

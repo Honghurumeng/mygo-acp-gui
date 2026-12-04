@@ -114,6 +114,7 @@ func (a *App) hibernateChat(chat *Chat) {
 	chat.deferredErr = nil
 	chat.ModelOpen = false
 	chat.ModeOpen = false
+	chat.SubagentOpen = false
 	chat.BranchPicker.close()
 	a.detachSubagents(chat)
 	a.closeInBackground(chat, s)

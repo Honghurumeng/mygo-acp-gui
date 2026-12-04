@@ -16,11 +16,17 @@
  *
  * The extension is inert outside ACP: pi-acp exports `PI_ACP=1` to the pi
  * process it drives, and a terminal `pi` never sets it.
+ *
+ * The GUI's composer can pin the model and reasoning effort children run with.
+ * It writes that pick to the file named by `PI_ACP_SUBAGENT_STATE` (one file
+ * per conversation, set when the process is started) and rewrites it when the
+ * pick changes, so every tool call reads the current value instead of the one
+ * the process booted with.
  */
 
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -33,6 +39,9 @@ const MAX_STREAMED_CHARS = 2_000;
 const MAX_TASK_CHARS = 8_000;
 const MAX_PANEL_RESULT_CHARS = 8_000;
 const KILL_GRACE_MS = 5_000;
+/** The GUI hands the pick over in a file, named by this variable. */
+const STATE_ENV = "PI_ACP_SUBAGENT_STATE";
+const MAX_STATE_CHARS = 4_096;
 
 /** Built-in tools a child gets when the parent does not ask for a subset. */
 const DEFAULT_TOOLS = ["read", "grep", "find", "ls", "bash"];
@@ -167,6 +176,30 @@ function splitModel(label: string): ChildModel {
 	const slash = trimmed.indexOf("/");
 	if (slash <= 0 || slash === trimmed.length - 1) return { model: trimmed };
 	return { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) };
+}
+
+/**
+ * The model and reasoning effort the ACP GUI pinned for child runs, as pi's
+ * `provider/id` pattern and a pi thinking level. The file is re-read on every
+ * call because the user can change the pick while the conversation runs; a
+ * missing, unreadable or malformed file means the child inherits both, as it
+ * did before the picker existed.
+ */
+function pinnedState(): { model: string; thinking: string } {
+	const empty = { model: "", thinking: "" };
+	const path = (process.env[STATE_ENV] ?? "").trim();
+	if (!path) return empty;
+	try {
+		const raw = readFileSync(path, "utf-8");
+		if (raw.length > MAX_STATE_CHARS) return empty;
+		const state = JSON.parse(raw) as { model?: unknown; thinking?: unknown };
+		return {
+			model: typeof state.model === "string" ? state.model.trim() : "",
+			thinking: typeof state.thinking === "string" ? state.thinking.trim() : "",
+		};
+	} catch {
+		return empty;
+	}
 }
 
 /** Keep the entry payload free of empty strings. */
@@ -317,6 +350,7 @@ export default function (pi: ExtensionAPI): void {
 			"Use it for long, independent work that would otherwise fill the parent context,",
 			"or to get a second pass from a fresh context. The child cannot ask questions,",
 			"so the task must contain everything it needs: goal, scope, constraints, done criteria.",
+			"ACP GUI may pin the child's model and reasoning effort in its composer; those picks win over the model argument.",
 		].join(" "),
 		promptSnippet:
 			"Delegate a self-contained task to an isolated child pi and receive its summary",
@@ -335,7 +369,10 @@ export default function (pi: ExtensionAPI): void {
 				}),
 			),
 			model: Type.Optional(
-				Type.String({ description: "Model pattern for the child. Default: the parent's active model." }),
+				Type.String({
+					description:
+						"Model pattern for the child. Default: the parent's active model, unless ACP GUI pinned one in its composer.",
+				}),
 			),
 		}),
 
@@ -352,9 +389,14 @@ export default function (pi: ExtensionAPI): void {
 			const startedAt = Date.now();
 			// The child inherits the parent's thinking level and model unless the
 			// caller asks for another model; report what it actually runs with so
-			// the panel can show the child's provider, model and effort.
-			const thinking = typeof ctx.thinkingLevel === "string" ? ctx.thinkingLevel : "";
-			const requestedModel = input.model?.trim() || (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
+			// the panel can show the child's provider, model and effort. A model or
+			// effort pinned in the GUI wins over both: they are the user's settings
+			// for every child, and letting a call override them would make the pick
+			// unreliable.
+			const pinned = pinnedState();
+			const thinking = pinned.thinking || (typeof ctx.thinkingLevel === "string" ? ctx.thinkingLevel : "");
+			const requestedModel =
+				pinned.model || input.model?.trim() || (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
 			const childModelInfo = (label: string): ChildModel => ({ thinking, ...splitModel(label) });
 			// Which parent round dispatched this worker, so the Agents row can
 			// say where in the conversation it came from.

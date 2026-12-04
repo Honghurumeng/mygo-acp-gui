@@ -115,10 +115,21 @@ type Chat struct {
 	ModelOpen       bool
 	ModelProvider   string
 	ModeOpen        bool
+	SubagentOpen    bool
 	MenuOpen        bool
 	JumpOpen        bool
 	AgentDetailOpen bool
 	AgentDetailKey  string
+
+	// SubagentModel and SubagentThinking are what pi's acp_gui_delegate tool
+	// starts its child pi with: a `provider/id` pattern and a pi thinking
+	// level. Empty inherits the parent's value, which is what every other
+	// agent does. The picks reach the installed extension through the state
+	// file this chat's pi process is started with. SubagentProvider is only
+	// the provider column the panel is browsing.
+	SubagentModel    string
+	SubagentThinking string
+	SubagentProvider string
 
 	// PendingConfig holds config choices made while this chat is still a
 	// draft: the composer shows the discovery cache, and Connect applies the
@@ -343,6 +354,9 @@ func (c *Chat) clearDraftConfig() {
 	c.PendingConfig = nil
 	c.PendingMode = ""
 	c.ModelProvider = ""
+	c.SubagentModel = ""
+	c.SubagentThinking = ""
+	c.SubagentProvider = ""
 }
 
 // draftMode returns the mode picked while this chat is still a draft.
@@ -596,6 +610,7 @@ func (a *App) selectChat(chat *Chat) {
 	if previous != nil {
 		previous.ModelOpen = false
 		previous.ModeOpen = false
+		previous.SubagentOpen = false
 		previous.MenuOpen = false
 		previous.JumpOpen = false
 		previous.AgentDetailOpen = false
@@ -607,6 +622,7 @@ func (a *App) selectChat(chat *Chat) {
 	chat.gitWorkspace = ""
 	chat.ModelOpen = false
 	chat.ModeOpen = false
+	chat.SubagentOpen = false
 	chat.MenuOpen = false
 	chat.JumpOpen = false
 	chat.AgentDetailOpen = false
@@ -643,6 +659,7 @@ func (a *App) removeChat(chat *Chat) {
 	chat.Closed = true
 	chat.cancelConnect()
 	chat.pendingSend = false
+	a.releasePiSubagentState(chat)
 	a.cancelPermissionsFor(chat)
 	// Deleting a tab also soft-deletes its archived session. Otherwise the
 	// next session/list sync would put it back in the sidebar.

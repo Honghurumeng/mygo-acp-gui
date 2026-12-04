@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func TestInstallPiSubagentExtensionWritesManagedFile(t *testing.T) {
 	if !bytes.Contains(data, []byte(piSubagentMarker)) {
 		t.Error("installed file has no managed marker")
 	}
-	for _, needle := range []string{"PI_ACP", "acp_gui_delegate", "acp:subagents", "subagents:record", "MAX_TASK_CHARS", "taskForPanel(task)", "childModelInfo(requestedModel)"} {
+	for _, needle := range []string{"PI_ACP", "acp_gui_delegate", "acp:subagents", "subagents:record", "MAX_TASK_CHARS", "taskForPanel(task)", "childModelInfo(requestedModel)", "PI_ACP_SUBAGENT_STATE", "pinnedState()"} {
 		if !bytes.Contains(data, []byte(needle)) {
 			t.Errorf("installed file is missing %q", needle)
 		}
@@ -174,6 +175,48 @@ func TestInstallPiSubagentExtensionRemovesStaleManagedFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("managed file missing: %v", err)
+	}
+}
+
+func TestWritePiSubagentState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "chat-1.json")
+	if err := WritePiSubagentState(path, "demo/large", "high"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var state PiSubagentState
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatalf("state is not JSON: %v (%s)", err, data)
+	}
+	if state.Model != "demo/large" || state.Thinking != "high" {
+		t.Fatalf("state = %+v, want demo/large + high", state)
+	}
+
+	// Either half can be pinned alone: an effort with the parent's model.
+	if err := WritePiSubagentState(path, "", "max"); err != nil {
+		t.Fatalf("write thinking only: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `"thinking":"max"`) {
+		t.Fatalf("thinking-only state = %s, %v", data, err)
+	}
+
+	// Both empty means inherit, so the file must disappear rather than keep
+	// the previous pick.
+	if err := WritePiSubagentState(path, "  ", ""); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("state file survived a cleared pick: %v", err)
+	}
+	if err := WritePiSubagentState(path, "", ""); err != nil {
+		t.Fatalf("clearing a missing file: %v", err)
+	}
+	if err := WritePiSubagentState("", "demo/large", "high"); err != nil {
+		t.Fatalf("empty path: %v", err)
 	}
 }
 

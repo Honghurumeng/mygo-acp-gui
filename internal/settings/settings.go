@@ -140,6 +140,12 @@ func (w Webhook) Normalize() Webhook {
 type Selection struct {
 	ConfigOptions map[string]string `json:"configOptions,omitempty"`
 	Mode          string            `json:"mode,omitempty"`
+	// SubagentModel and SubagentThinking are what the composer picked for pi's
+	// delegate tool children: a `provider/id` pattern and a pi thinking level.
+	// Empty inherits the parent's value. Only pi exposes the tool, so other
+	// agents never write them.
+	SubagentModel    string `json:"subagentModel,omitempty"`
+	SubagentThinking string `json:"subagentThinking,omitempty"`
 }
 
 // File is the on-disk settings document. Workspaces keeps every known folder

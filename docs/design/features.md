@@ -99,6 +99,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - agent 只在会话开始前可选；连接后锁定。切换 agent 后重新 Connect 才生效；切换瞬间清掉属于旧 agent 的草稿配置选择，并恢复新 agent 在 `lastSelections` 里的 model/thinking/mode。agent 本身仍由 `lastAgent` 恢复。
 - 选择 model / thinking 调用 `session/set_config_option` `{sessionId, configId, value}`；其他 select 型配置追加显示在 thinking 列。thinking 选项以 agent 当前返回的 configOptions 为准，pi fork 会按当前模型重算（如 `low/high/max`，含 `max`）；响应或 `config_option_update` 里的 `thought_level` 会整组替换，已消失的档位立即从面板和 chip 中移除。
 - 模式 chip 显示当前 mode；连接后点击调用 `session/set_mode` `{sessionId, modeId}`，草稿中点击只记录 `PendingMode`，由 Connect 在 `session/new` 之后统一应用。mode 只来自真实的 `modes`（或未来的 mode config option）；pi-acp v1 的 thinking 兼容块会被过滤，不会渲染成 mode。
+- agent 是 pi 时动作行还多一个子代理模型 chip（`Subagent: inherit` / `Subagent: provider/model · high`）：决定 `acp_gui_delegate` 启动的子 pi 用哪个模型和推理强度。面板和父模型面板一样是多列，只有 Provider / Model / Thinking 三列（子代理不换 agent）；模型列表与父模型 chip 同源，Thinking 列跟着钉住的模型走（用 `<data>/model-config.json` 的该模型快照）。两半都可单独继承，选择存在 `lastSelections.pi.subagentModel` / `subagentThinking`，并通过 `PI_ACP_SUBAGENT_STATE` 指向的每会话状态文件（`{model, thinking}`）传给扩展；改选择不需要重连，下次工具调用即生效。详见 [pi-subagent.md](pi-subagent.md#子代理模型选择器composer-chip)。
 - 两者都更新 `Info`，并接收 agent 的 `config_option_update` / `current_mode_update` 通知。pi-acp 的 `current_mode_update` 在承载 thinking level 时，如果该值属于 thinking 选项，就不写入 `CurrentModeID`；真正的 thinking 当前值以 `thought_level.currentValue` 为准。
 - 流式回合、连接中或即将切换会话时禁用，避免 agent 返回 `-32600`。
 - Command Code 的 `effort` 和 Codex 的 `reasoning_effort` 可能随模型变化；选项一律以 agent 返回为准，不硬编码。
