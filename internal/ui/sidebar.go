@@ -442,7 +442,7 @@ func (a *App) sidebarStatus(c *mui.Context) {
 					})
 					detail := strings.TrimSpace(status.Detail)
 					if detail != "" {
-						row.Tooltip(status.Name + ": " + detail)
+						row.Tooltip(agentStatusTip(status, detail))
 					}
 					if latest := strings.TrimSpace(status.LatestVersion); latest != "" {
 						mutedText(c, Tf("Update available: %s", agentVersionLabel(latest)), a.workspaceFont(9)).
@@ -480,6 +480,44 @@ func (a *App) sidebarStatus(c *mui.Context) {
 			}
 		})
 	})
+}
+
+// agentStatusTip is a sidebar agent row's tooltip: the agent's name and the
+// reason it cannot be used. Discovery writes its own reasons in English and
+// they are translated here; an agent's stderr is shown as it came.
+func agentStatusTip(status AgentStatus, detail string) string {
+	text := agentDetailText(detail)
+	name := strings.TrimSpace(status.Name)
+	// The launch errors already name their agent, in lower case ("pi:",
+	// "codex:"), so the row's name is only added when it is missing.
+	if name == "" || strings.HasPrefix(strings.ToLower(text), strings.ToLower(name)+": ") {
+		return text
+	}
+	return name + ": " + text
+}
+
+// agentDetailText translates one discovery reason. The sentences that carry
+// the version found on the machine are matched by their fixed prefix, so the
+// version itself stays data; anything else, agent stderr included, is left in
+// English and shown as written.
+func agentDetailText(detail string) string {
+	detail = strings.TrimSpace(detail)
+	if detail == "" {
+		return ""
+	}
+	if text := T(detail); text != detail {
+		return text
+	}
+	for _, prefix := range []string{
+		"pi: Node.js 22+ required, found ",
+		"codex: Node.js 22+ required, found ",
+		"command-code needs Node.js 22+, found ",
+	} {
+		if version, ok := strings.CutPrefix(detail, prefix); ok {
+			return Tf(prefix+"%s", version)
+		}
+	}
+	return detail
 }
 
 // agentVersionLabel prefixes a CLI version for the sidebar without doubling
