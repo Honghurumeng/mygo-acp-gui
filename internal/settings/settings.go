@@ -108,16 +108,32 @@ type QuickMessage struct {
 }
 
 // DefaultQuickMessages returns the prompts a new settings file starts with.
-// They are ordinary saved messages: the user can edit or delete them.
+// They are ordinary saved messages: the user can edit or delete them. The
+// list is written in Chinese because the saved text is what the agent reads,
+// not UI copy that i18n could translate per frame; the title stays a key into
+// the Chinese catalog so an English UI shows the titles in English.
 func DefaultQuickMessages() []QuickMessage {
 	return []QuickMessage{
-		{Title: "Continue", Text: "Continue from where you left off."},
-		{Title: "Summarize", Text: "Summarize what we have done so far and list the next steps."},
-		{Title: "Explain", Text: "Explain your last change in simple terms."},
-		{Title: "Review", Text: "Review the current changes for bugs, edge cases and missing tests."},
-		{Title: "Write tests", Text: "Add tests for the current change and run them."},
-		{Title: "Fix tests", Text: "Find and fix the failing tests."},
+		{Title: "Continue", Text: "从上次停下的地方继续。"},
+		{Title: "Summarize", Text: "总结一下我们目前做了哪些事情，并列出下一步计划。"},
+		{Title: "Explain", Text: "用简单的语言解释你刚才的修改。"},
+		{Title: "Review", Text: "审查当前改动中的 bug、边界情况以及缺失的测试。"},
+		{Title: "Write tests", Text: "为当前改动补充测试并运行。"},
+		{Title: "Fix tests", Text: "找出并修复失败的测试。"},
 	}
+}
+
+// legacyQuickMessages are the built-in prompts the app shipped in English,
+// before they were written in Chinese. A settings file that still carries one
+// of them saved verbatim gets the Chinese text on load; a message the user
+// edited does not match and is left alone.
+var legacyQuickMessages = map[string]string{
+	"Continue from where you left off.":                                  "从上次停下的地方继续。",
+	"Summarize what we have done so far and list the next steps.":        "总结一下我们目前做了哪些事情，并列出下一步计划。",
+	"Explain your last change in simple terms.":                          "用简单的语言解释你刚才的修改。",
+	"Review the current changes for bugs, edge cases and missing tests.": "审查当前改动中的 bug、边界情况以及缺失的测试。",
+	"Add tests for the current change and run them.":                     "为当前改动补充测试并运行。",
+	"Find and fix the failing tests.":                                    "找出并修复失败的测试。",
 }
 
 // sanitizeQuickMessages trims the entries and drops those without text. A
@@ -133,6 +149,10 @@ func sanitizeQuickMessages(messages []QuickMessage) []QuickMessage {
 		if text == "" {
 			continue
 		}
+		if translated, ok := legacyQuickMessages[text]; ok {
+			text = translated
+		}
+		// The one-line fallback title of a hand-edited entry.
 		if title == "" {
 			title = quickMessageTitle(text)
 		}

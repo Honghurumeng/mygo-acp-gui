@@ -43,6 +43,13 @@ func normalizeQuickMessageEditorHeight(height float32) float32 {
 	return clampQuickMessageEditor(height)
 }
 
+// quickMessageTitle is the title of a saved prompt as the list shows it: the
+// built-in titles are English keys of the Chinese catalog, so an English UI
+// shows "Continue" for a list whose saved titles are Chinese.
+func quickMessageTitle(title string) string {
+	return T(title)
+}
+
 // quickMessageButton is the composer's saved-prompt action. It sits right of
 // Jump and opens a list; a pick is inserted at the caret where the list was
 // opened, so the draft is extended instead of replaced.
@@ -94,7 +101,8 @@ func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) 
 						item.Background(t.Surface)
 					}
 					item.Children(func() {
-						mui.Text(c, truncate(message.Title, 30)).
+						title := quickMessageTitle(message.Title)
+						mui.Text(c, truncate(title, 30)).
 							FontSize(a.composerFont(10)).MaxWidth(180).Shrink(0).SingleLine()
 						mutedText(c, singleLine(message.Text), a.composerFont(9)).
 							Grow(1).MinWidth(0).Shrink(1).SingleLine().
@@ -245,19 +253,20 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 					row.Background(t.Surface)
 				}
 				row.Children(func() {
-					mui.Text(c, truncate(message.Title, 28)).
+					title := quickMessageTitle(message.Title)
+					mui.Text(c, truncate(title, 28)).
 						FontSize(10).Bold().MaxWidth(200).Shrink(0).SingleLine()
 					mutedText(c, singleLine(message.Text), 9).
 						Grow(1).MinWidth(0).Shrink(1).SingleLine().
 						Tooltip(message.Text)
 					edit := quietButton(c, T("Edit")).FontSize(9)
-					edit.Label(Tf("Edit quick message: %s", message.Title))
+					edit.Label(Tf("Edit quick message: %s", title))
 					if edit.Clicked() {
 						a.editQuickMessage(i)
 					}
 					remove := quietButton(c, T("Delete")).FontSize(9).
 						TextColor(t.Danger)
-					remove.Label(Tf("Delete quick message: %s", message.Title))
+					remove.Label(Tf("Delete quick message: %s", title))
 					if remove.Clicked() {
 						a.deleteQuickMessage(i)
 					}

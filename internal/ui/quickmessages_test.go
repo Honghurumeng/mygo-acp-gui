@@ -3,9 +3,11 @@ package ui
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/settings"
 )
 
@@ -208,6 +210,43 @@ func TestQuickMessagesSettingsRequireTitleAndText(t *testing.T) {
 	if !tt.HasText("Title and message are required.") {
 		t.Fatalf("validation notice missing; texts: %q", tt.Texts())
 	}
+}
+
+// TestBuiltInQuickMessagesAreChinese checks the built-in prompts: the saved
+// text an agent receives is Chinese, while the English UI still shows the
+// English titles kept in the catalog.
+func TestBuiltInQuickMessagesAreChinese(t *testing.T) {
+	messages := settings.DefaultQuickMessages()
+	if len(messages) != 6 {
+		t.Fatalf("built-in quick messages = %d, want 6", len(messages))
+	}
+	for _, message := range messages {
+		if !hasHan(message.Text) {
+			t.Errorf("%q text is not Chinese: %q", message.Title, message.Text)
+		}
+		if hasHan(message.Title) {
+			t.Errorf("%q is a catalog key and should stay English", message.Title)
+		}
+	}
+	t.Cleanup(func() { i18n.Set(i18n.English) })
+	i18n.Set(i18n.English)
+	if got := quickMessageTitle("Continue"); got != "Continue" {
+		t.Errorf("English title = %q, want the key itself", got)
+	}
+	i18n.Set(i18n.Chinese)
+	if got := quickMessageTitle("Continue"); got != "继续" {
+		t.Errorf("Chinese title = %q, want 继续", got)
+	}
+}
+
+// hasHan reports whether the text carries Chinese characters.
+func hasHan(text string) bool {
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasQuickMessage(messages []settings.QuickMessage, title, text string) bool {

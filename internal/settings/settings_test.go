@@ -656,6 +656,38 @@ func TestQuickMessagesEmptyListIsKept(t *testing.T) {
 	}
 }
 
+// A file saved before the built-in prompts were written in Chinese keeps its
+// own messages, but the built-in ones it copied verbatim follow the new text.
+func TestLegacyEnglishQuickMessagesAreUpgraded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	document := `{"version": 1, "quickMessages": [
+		{"title": "Continue", "text": "Continue from where you left off."},
+		{"title": "Custom", "text": "Find and fix the failing tests, please."},
+		{"title": "Fix tests", "text": "Find and fix the failing tests."}
+	]}`
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(path).Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []QuickMessage{
+		{Title: "Continue", Text: "从上次停下的地方继续。"},
+		// An edited message is not a built-in one: it stays as written.
+		{Title: "Custom", Text: "Find and fix the failing tests, please."},
+		{Title: "Fix tests", Text: "找出并修复失败的测试。"},
+	}
+	if !reflect.DeepEqual(got.QuickMessages, want) {
+		t.Fatalf("quickMessages = %+v, want %+v", got.QuickMessages, want)
+	}
+	for _, message := range DefaultQuickMessages() {
+		if !strings.ContainsAny(message.Text, "。，、") {
+			t.Errorf("built-in %q does not read as Chinese: %q", message.Title, message.Text)
+		}
+	}
+}
+
 func TestQuickMessagesDropBlankTextAndFillMissingTitle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	document := `{"version": 1, "quickMessages": [
