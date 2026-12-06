@@ -13,7 +13,7 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 | --- | --- |
 | agent id | `agy` |
 | 显示名 | Antigravity |
-| 启动 | `<agy> acp`；供应商开启时用 gateway 模式（`AGY_ACP_ENABLE_GATEWAY_AUTH` + `AGY_LLM_GATEWAY_*`，可选 `--env-file`） |
+| 启动 | `<agy> acp`；供应商开启时用 gateway 模式（`AGY_ACP_ENABLE_GATEWAY_AUTH` + `AGY_LLM_GATEWAY_*`，可选 `--env-file`）；非 Gemini 协议时 `AGY_LLM_GATEWAY_URL` 指向本地回环桥 |
 | 登录 | `agy acp --login`（只展示，不代登录）；供应商开启时改用 ACP `authenticate("gateway")` |
 | Node | 不需要（自带安装器发布的独立二进制） |
 | 更新检测 | 读官方 auto-updater 的纯文本 manifest（非 npm；失败在侧栏提示，见“版本与更新”） |
@@ -73,10 +73,12 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 不代登录、不内嵌终端、不读取或写入 Antigravity 的凭据文件。开启供应商时改用网关认证，
 不经过 OAuth/企业 license（见上节）。
 
-## 供应商设置（Gemini 兼容网关）
+## 供应商设置（自定义网关）
 
-设置面板的 **Antigravity provider** 让 `agy` 通过 Gemini 兼容网关运行，而不是使用
-Antigravity 自己的登录。**只设 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` 不够**：本机
+设置面板的 **Antigravity provider** 让 `agy` 通过自定义网关运行，而不是使用
+Antigravity 自己的登录。默认（Protocol = Gemini）是 Gemini 兼容网关；OpenAI / Anthropic
+协议时由本应用的本地桥翻译（见下文“协议与本地桥”）。
+**只设 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` 不够**：本机
 `agy 1.5.24` 仍会按 OAuth/企业 license 解析，`session/prompt` 返回
 `You do not have a valid license of this product ... (#3501)`。另外两条已知路线也不行：
 
@@ -128,6 +130,45 @@ Antigravity 自己的登录。**只设 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_UR
 - 这是隐藏能力：`initialize` 的 `authMethods` 不列出 `gateway`，帮助也不显示
   `AGY_ACP_ENABLE_GATEWAY_AUTH`。升级 agy 后若 gateway 认证失效，侧栏的探测会报告
   `authenticate gateway: Unsupported auth method`，需要重新验证本机版本。
+
+## 协议与本地桥（OpenAI / Anthropic 供应商）
+
+agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
+`POST <root>/v1beta/models/<model>:streamGenerateContent`。设置面板的 **Protocol** 因此有三项：
+
+| 协议 | 仓库 | 行为 |
+| --- | --- | --- |
+| Gemini（默认） | 直连 | agy 自己调用端点，应用不参与；`Streaming` / `Tools` 不生效 |
+| OpenAI | `POST <base>/chat/completions`、`GET <base>/models` | 应用起本地回环桥，`AGY_LLM_GATEWAY_URL` 指向桥 |
+| Anthropic | `POST <base>/messages` | 同上；Anthropic 无模型目录接口，agy 保留内置 3 个 gateway 模型 |
+
+桥在 `internal/agybridge`，用 `github.com/Token-360/llm-protocol-translator`（Apache-2.0，
+运行期只用标准库；agy 侧支持入站的 `GenerateContent`，另一条 `llmkit` 只做 outbound，故未选）。
+
+- 监听 `127.0.0.1:0`（临时端口），`Server.URL` 形如 `http://127.0.0.1:53421/v1beta`；只服务
+  本机，随设置变化或应用退出关闭（`App.closeAgyBridge`）。同一份配置复用同一个监听
+  （`bridgeKey`），agy 进程的 env 变量与 `agy-provider.env` 都写桥地址，两条路径一致。
+- **请求侧清洗**：agy 每次都发 `labels`（`client`、`goog-originating-*`）和
+  `generationConfig.thinkingConfig`，翻译库 strict 模式会直接报
+  `unsupported field ...`；桥只保留 `contents` / `systemInstruction` / `generationConfig` /
+  `tools` / `toolConfig` 及其白名单字段（实测 1.5.24）。
+- **工具调用 ID**：agy 不给 `functionCall` / `functionResponse` 写 `id`，靠名字+位置配对；
+  OpenAI/Anthropic 靠 id。桥在翻译前写出内容派生的稳定 id（`agycall_<sha256 前 12 字节>`），
+  同一调用跨轮次保持同一 id。
+- **非流式 → 流式**：agy 只发 `:streamGenerateContent`（实测从不发 `:generateContent`、
+  从不调 `:countTokens`）。`Streaming=always` 让桥用 `stream:false` 调端点，再把完整响应
+  按 rune 切块回放成 Gemini SSE（默认每帧 48 rune，最后一帧带 `finishReason` +
+  `usageMetadata`）；`auto` 转发端点自己的流，端点对 stream 请求返回
+  400/404/405/501 且消息含 stream 相关字样时自动重试非流式（`isStreamRefusal`）。
+- **工具策略**：`passthrough`（默认）转发 agy 的 15 个工具声明并回传 function call，由 agy
+  在自己进程里执行；`drop` 删除 `tools` / `tool_choice`，模型只能聊天。
+- **死循环防护**：实测当端点忽略 tool result 并反复要求同一工具时，agy 不报错而是不断重发，
+  一轮内 `contents` 从 2 条涨到 620 条（300+ 次上游请求）。桥在把完整响应回放成流之前检查
+  重复 `functionCall`（`name`+`args` 相同、同一响应内出现 > 1 次，且总调用数 > 3），命中就把
+  parts 换成一段说明文本并以 `STOP` 结束该轮（`breakToolLoop`）。因此在需要真实工具循环时
+  应优先用 `drop` 或直接选 Gemini 协议。
+- API key 以 `Authorization: Bearer` 发给端点（桥自己的上游请求），Extra headers 追加，
+  `Content-Type` / `Content-Length` / `Transfer-Encoding` 被忽略（由请求体决定）。
 
 ## 会话、模型与模式
 
@@ -231,6 +272,9 @@ Antigravity 自己的登录。**只设 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_UR
 - gateway 模式下 ACP 只报告 `model` 和 `mode`，没有 `thought_level`，Thinking 面板隐藏。
 - 网关必须实现 Gemini `generateContent`；没有 `GET /v1beta/models` 时模型列表回退到 3 个
   内置模型，`AGY_LLM_GATEWAY_MODELS`/`EXTRA_MODELS` 无法扩充 ACP 列表（1.5.24）。
+- OpenAI / Anthropic 协议由本地桥翻译，能力受翻译库与端点本身限制：图片/内联数据、宿主工具、
+  Responses 状态续传可能报兼容性错误；`ResponseJSON` 需要完整的终止帧，端点缺少 `finishReason`
+  时该轮会以错误结束。桥不代执行工具，也不维护跨请求会话状态。
 - `session/list` 的记录在首轮对话后才落盘，第一次列出可能看不到刚建的会话。
 - 侧栏版本来自 `agy --version`；升级由用户执行 `agy update`，本应用只提示、不安装。
   gateway 模式在 `1.5.24` 上验证；升级后需要重新验证隐藏的 gateway 认证与模型列表。
@@ -246,10 +290,10 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyProtocol -v -count=1
 覆盖 `initialize`、`session/new`、`model` / `thought_level` 读取、
 `session/set_config_option`、`session/set_mode`、`session/list`、`session/load`。
 
-供应商设置由 `internal/agyprovider`（校验、变量与 env 文件）和 `internal/agent`
-（`--env-file` 位置探测、子进程环境、`AuthMethod`）单测覆盖，不需要真实 `agy`；`internal/ui`
-另测保存后重写 spec 与 env 文件、关闭时删除文件；`internal/session` 用假 agent 验证
-`authenticate` 的调用与失败上报。
+供应商设置由 `internal/agyprovider`（协议/流式/工具枚举、校验、变量与 env 文件）和
+`internal/agent`（`--env-file` 位置探测、子进程环境、`AuthMethod`）单测覆盖，不需要真实
+`agy`；`internal/ui` 另测保存后重写 spec 与 env 文件、关闭时删除文件、桥的启停与复用；
+`internal/session` 用假 agent 验证 `authenticate` 的调用与失败上报。
 
 真实 `agy` + 本地 Gemini 兼容 mock（不访问 Google、不花额度）：
 
@@ -259,6 +303,16 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGateway -v -count=1
 
 覆盖网关启动变量、`authenticate("gateway")`、端点 `/v1beta/models` 的模型列表和一次流式
 prompt。
+
+真实 `agy` + 本地桥 + 只实现非流式接口的 OpenAI mock（不访问外网、不花额度）：
+
+```bash
+ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyOpenAIBridge -v -count=1
+```
+
+覆盖 OpenAI 协议下的桥启动、模型列表、`Streaming=always` 的完整响应回放成 SSE、
+`Tools=drop` 不把工具发给端点、`labels` 被清洗。`internal/agybridge` 单测覆盖请求/响应翻译、
+端到端（`internal/ui/agybridge_test.go`）覆盖保存后 spec/env 文件指向桥以及关掉后桥停止。
 
 手动 ACP 探测：
 
@@ -279,3 +333,8 @@ printf '%s\n' \
 5. 空闲休眠后发送：新进程用 `session/load` 重放历史，再继续对话。
 6. 侧栏历史：跑过一轮的 Antigravity 会话出现在已添加的 workspace 下。
 7. 退出应用后 `pgrep -fl 'agy acp'` 无残留。
+8. 供应商 Protocol 选 OpenAI（`Streaming=always`，端点只实现非流式）：发一条消息仍逐帧
+   进入对话流，`agy-provider.env` 里的 `AGY_LLM_GATEWAY_URL` 是 `http://127.0.0.1:<port>/v1beta`；
+   关掉供应商后该端口不再监听。
+9. 供应商 `Tools=passthrough` 且端点模拟「反复要求同一工具」：一轮内不会无限重发，
+   而是收到桥的说明文本并结束该轮。

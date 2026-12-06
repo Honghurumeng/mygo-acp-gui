@@ -416,6 +416,9 @@ type App struct {
 	AgyProvider       agyprovider.Config
 	AgyProviderDraft  agyprovider.Config
 	AgyProviderNotice string
+	// agyBridge is the loopback Gemini gateway of a provider that speaks
+	// another protocol. It starts on first use and stops with the app.
+	agyBridge agyBridge
 	// Appearance is the light/dark choice (system, light or dark). Theme
 	// names the colors (default, nord, solarized, catppuccin, claude, green,
 	// green-soft, vscode, everforest, one-dark or tokyo-night). Both are
@@ -960,6 +963,7 @@ func (a *App) Shutdown() {
 			_ = s.Close()
 		}
 		a.closeSharedProcesses()
+		a.closeAgyBridge()
 		a.cleanup.Wait()
 		// The delegate extensions are gone with their processes; the runtime
 		// files that carried their picks can go too.

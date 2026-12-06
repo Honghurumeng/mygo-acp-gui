@@ -1,5 +1,7 @@
 github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67IQOfM=
 github.com/ProtonMail/go-crypto v1.4.1/go.mod h1:e1OaTyu5SYVrO9gKOEhTc+5UcXtTUa+P3uLudwcgPqo=
+github.com/Token-360/llm-protocol-translator v0.1.1-0.20261206053037-29cc000c4336 h1:wgR1xZ5fV0nY5YvVMV9cvxxu03XhIaLxo645B0z8Ey0=
+github.com/Token-360/llm-protocol-translator v0.1.1-0.20261206053037-29cc000c4336/go.mod h1:PzIwwmB130nOTosTGi4bGyUTZBfsm6yHuq+ZbFgArD4=
 github.com/cloudflare/circl v1.6.2 h1:hL7VBpHHKzrV5WTfHCaBsgx/HGbBYlgrwvNXEVDYYsQ=
 github.com/cloudflare/circl v1.6.2/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=

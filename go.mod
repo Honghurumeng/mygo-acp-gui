@@ -5,6 +5,7 @@ go 1.27.3
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
+	github.com/Token-360/llm-protocol-translator v0.1.1-0.20261206053037-29cc000c4336
 	github.com/egoist/mygo v0.11.1
 	github.com/momaek/streameraid v0.0.0-20261114061636-42fb793a1a72
 	github.com/zkrebbekx/go-mermaid v0.1.6

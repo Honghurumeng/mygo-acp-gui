@@ -66,14 +66,68 @@ type Variable struct {
 	Value string
 }
 
+// Protocol is the wire format of the configured endpoint.
+type Protocol string
+
+const (
+	// ProtocolGemini is a Gemini-compatible endpoint that agy can call
+	// directly: GET <url>/v1beta/models and POST
+	// <url>/v1beta/models/<model>:streamGenerateContent.
+	ProtocolGemini Protocol = "gemini"
+	// ProtocolOpenAI is an OpenAI-compatible endpoint
+	// (POST <url>/chat/completions). The app runs a local Gemini gateway in
+	// front of it.
+	ProtocolOpenAI Protocol = "openai"
+	// ProtocolAnthropic is an Anthropic-compatible endpoint
+	// (POST <url>/messages). The app runs a local Gemini gateway in front of
+	// it.
+	ProtocolAnthropic Protocol = "anthropic"
+)
+
+// StreamingMode says how the bridge asks the endpoint for a turn.
+type StreamingMode string
+
+const (
+	// StreamingAuto keeps the endpoint's own mode: a streamed response is
+	// relayed frame by frame, a complete one is replayed as frames.
+	StreamingAuto StreamingMode = "auto"
+	// StreamingAlways always asks for a complete response and replays it as a
+	// Gemini SSE stream. Some endpoints only implement the non-streaming call.
+	StreamingAlways StreamingMode = "always"
+)
+
+// ToolPolicy says what the bridge does with the tools agy declares.
+type ToolPolicy string
+
+const (
+	// ToolPassthrough forwards agy's tool declarations and returns the
+	// model's function calls, so agy runs the tools in its own process. It is
+	// the default: it keeps agy's own editing, search and terminal tools.
+	ToolPassthrough ToolPolicy = "passthrough"
+	// ToolDrop hides the tool declarations from the endpoint. The model can
+	// only chat, which is the safe choice for endpoints whose tool calling
+	// does not converge.
+	ToolDrop ToolPolicy = "drop"
+)
+
 // Config is the optional Antigravity gateway provider. The zero value keeps
 // agy on the login and endpoint it uses on its own. APIKey is a credential: it
 // lives in settings.json (mode 0600) and in the generated 0600 env file, never
 // in a command line or a log.
 type Config struct {
 	Enabled bool `json:"enabled,omitempty"`
-	// BaseURL is the Gemini-compatible API root, for example
-	// https://provider.example.com/v1beta. It is required when enabled.
+	// Protocol is the endpoint's wire format. Empty means Gemini, the only
+	// format an enabled gateway has always required.
+	Protocol Protocol `json:"protocol,omitempty"`
+	// Streaming says whether the bridge always asks for a complete response
+	// and replays it as SSE. Empty means auto.
+	Streaming StreamingMode `json:"streaming,omitempty"`
+	// Tools says whether agy's tool declarations reach the endpoint. Empty
+	// means passthrough.
+	Tools ToolPolicy `json:"tools,omitempty"`
+	// BaseURL is the endpoint root: a Gemini-compatible API root such as
+	// https://provider.example.com/v1beta, or an OpenAI/Anthropic base URL
+	// such as https://api.openai.com/v1. It is required when enabled.
 	BaseURL string `json:"baseURL,omitempty"`
 	// APIKey is sent as Authorization: Bearer. Gateways that authenticate with
 	// a header can leave it empty and put that header in Headers.
@@ -88,15 +142,111 @@ type Config struct {
 	EnvFilePath string `json:"-"`
 }
 
+// NeedsBridge reports whether the endpoint speaks another protocol than agy's
+// gateway does, so the app has to run its local bridge in front of it.
+func (c Config) NeedsBridge() bool {
+	if !c.Enabled {
+		return false
+	}
+	switch c.EffectiveProtocol() {
+	case ProtocolOpenAI, ProtocolAnthropic:
+		return true
+	}
+	return false
+}
+
+// EffectiveProtocol is the configured protocol; Gemini when it was never set.
+func (c Config) EffectiveProtocol() Protocol {
+	switch Protocol(strings.TrimSpace(string(c.Protocol))) {
+	case ProtocolOpenAI:
+		return ProtocolOpenAI
+	case ProtocolAnthropic:
+		return ProtocolAnthropic
+	}
+	return ProtocolGemini
+}
+
+// EffectiveStreaming is the configured streaming mode; auto when unset.
+func (c Config) EffectiveStreaming() StreamingMode {
+	if StreamingMode(strings.TrimSpace(string(c.Streaming))) == StreamingAlways {
+		return StreamingAlways
+	}
+	return StreamingAuto
+}
+
+// EffectiveTools is the configured tool policy; passthrough when unset.
+func (c Config) EffectiveTools() ToolPolicy {
+	if ToolPolicy(strings.TrimSpace(string(c.Tools))) == ToolDrop {
+		return ToolDrop
+	}
+	return ToolPassthrough
+}
+
+// ProtocolOptions lists the protocols the settings panel offers, in display
+// order.
+func ProtocolOptions() []Protocol {
+	return []Protocol{ProtocolGemini, ProtocolOpenAI, ProtocolAnthropic}
+}
+
+// StreamingOptions lists the streaming modes the settings panel offers.
+func StreamingOptions() []StreamingMode {
+	return []StreamingMode{StreamingAuto, StreamingAlways}
+}
+
+// ToolOptions lists the tool policies the settings panel offers.
+func ToolOptions() []ToolPolicy {
+	return []ToolPolicy{ToolPassthrough, ToolDrop}
+}
+
 // Normalize trims the fields, turns CRLF into LF and drops trailing slashes
 // from the URL so a saved file is stable. It never disables an invalid entry;
-// Validate does that so the settings loader can warn about it.
+// Validate does that so the settings loader can warn about it. A protocol,
+// streaming mode or tool policy it does not recognize is cleared, which makes
+// the Effective* accessors fall back instead of failing the launch.
 func (c Config) Normalize() Config {
 	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 	c.APIKey = strings.TrimSpace(c.APIKey)
+	c.Protocol = normalizeProtocol(c.Protocol)
+	c.Streaming = normalizeStreaming(c.Streaming)
+	c.Tools = normalizeTools(c.Tools)
 	c.Headers = normalizeLines(c.Headers)
 	c.ExtraEnv = normalizeLines(c.ExtraEnv)
 	return c
+}
+
+// normalizeProtocol keeps a known protocol and clears anything else, so an
+// unset field stays unset in settings.json instead of being stamped with a
+// default.
+func normalizeProtocol(protocol Protocol) Protocol {
+	switch Protocol(strings.TrimSpace(string(protocol))) {
+	case ProtocolGemini:
+		return ProtocolGemini
+	case ProtocolOpenAI:
+		return ProtocolOpenAI
+	case ProtocolAnthropic:
+		return ProtocolAnthropic
+	}
+	return ""
+}
+
+func normalizeStreaming(mode StreamingMode) StreamingMode {
+	switch StreamingMode(strings.TrimSpace(string(mode))) {
+	case StreamingAlways:
+		return StreamingAlways
+	case StreamingAuto:
+		return StreamingAuto
+	}
+	return ""
+}
+
+func normalizeTools(policy ToolPolicy) ToolPolicy {
+	switch ToolPolicy(strings.TrimSpace(string(policy))) {
+	case ToolDrop:
+		return ToolDrop
+	case ToolPassthrough:
+		return ToolPassthrough
+	}
+	return ""
 }
 
 func normalizeLines(text string) string {

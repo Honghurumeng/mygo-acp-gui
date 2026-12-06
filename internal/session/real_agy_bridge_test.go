@@ -1,0 +1,148 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/agybridge"
+	"github.com/reed/acp-gui/internal/agyprovider"
+)
+
+// TestRealAgyOpenAIBridge is an opt-in end-to-end check of an
+// OpenAI-protocol Antigravity provider: real `agy`, the app's loopback
+// gateway, and a mock OpenAI endpoint that only implements the non-streaming
+// call.
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyOpenAIBridge -v -count=1
+//
+// It never reaches the internet and spends no quota.
+func TestRealAgyOpenAIBridge(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	var (
+		mu     sync.Mutex
+		bodies []map[string]any
+	)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"bridge-test-model","object":"model"}]}`)
+		case r.Method == http.MethodPost:
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			bodies = append(bodies, body)
+			mu.Unlock()
+			if stream, _ := body["stream"].(bool); stream {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":{"message":"stream is not supported"}}`)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"id":"chatcmpl-1","object":"chat.completion","created":0,"model":"bridge-test-model",
+			  "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
+			  "content":"bridged reply from a non-streaming endpoint"}}],
+			  "usage":{"prompt_tokens":8,"completion_tokens":6,"total_tokens":14}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer endpoint.Close()
+
+	gateway, err := agybridge.Start(agybridge.Config{
+		Protocol:  agybridge.ProtocolOpenAI,
+		Streaming: agybridge.StreamingAlways,
+		Tools:     agybridge.ToolDrop,
+		BaseURL:   endpoint.URL,
+		APIKey:    "bridge-key",
+	})
+	if err != nil {
+		t.Fatalf("start bridge: %v", err)
+	}
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+		Enabled:   true,
+		Protocol:  agyprovider.ProtocolOpenAI,
+		Streaming: agyprovider.StreamingAlways,
+		Tools:     agyprovider.ToolDrop,
+		BaseURL:   gateway.URL,
+		APIKey:    "bridge-key",
+	})
+	if err != nil {
+		t.Fatalf("agy launch spec: %v", err)
+	}
+
+	updates := make(chan Event, 256)
+	s, err := Start(ctx, Config{
+		Launch:    spec,
+		Workspace: t.TempDir(),
+		OnUpdate:  func(ev Event) { updates <- ev },
+	})
+	if err != nil {
+		t.Fatalf("start agy: %v", err)
+	}
+	defer closeSession(t, s)
+
+	model := s.Info().ConfigOption("model")
+	if model == nil {
+		t.Fatal("bridged session has no model option")
+	}
+	found := false
+	for _, option := range model.Options {
+		if option.Value == "bridge-test-model" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("model options = %+v, want bridge-test-model", model.Options)
+	}
+
+	if _, err := s.Prompt(ctx, "say hi"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	var text strings.Builder
+	deadline := time.After(10 * time.Second)
+	for !strings.Contains(text.String(), "bridged reply") {
+		select {
+		case ev := <-updates:
+			if ev.Kind == UpdateMessageChunk {
+				text.WriteString(ev.Text)
+			}
+		case <-deadline:
+			t.Fatalf("reply not streamed; text = %q", text.String())
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, body := range bodies {
+		if stream, _ := body["stream"].(bool); stream {
+			t.Errorf("the bridge forwarded stream=true to a non-streaming endpoint")
+		}
+		if _, ok := body["tools"]; ok {
+			t.Errorf("tools reached the endpoint despite the drop policy")
+		}
+		if _, ok := body["labels"]; ok {
+			t.Errorf("Google labels reached the endpoint")
+		}
+	}
+	if len(bodies) == 0 {
+		t.Fatal("the endpoint received no calls")
+	}
+}

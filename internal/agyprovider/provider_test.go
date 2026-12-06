@@ -164,3 +164,53 @@ func TestEnvFileAndSave(t *testing.T) {
 		t.Errorf("env file survived disabling the provider: %v", err)
 	}
 }
+
+func TestProtocolDefaults(t *testing.T) {
+	// A saved provider from before the protocol field existed stays Gemini: an
+	// empty value must never turn into a bridge or a different endpoint.
+	config := Config{Enabled: true, BaseURL: "https://api.example.com/v1beta"}.Normalize()
+	if config.EffectiveProtocol() != ProtocolGemini {
+		t.Errorf("protocol = %q", config.EffectiveProtocol())
+	}
+	if config.NeedsBridge() {
+		t.Errorf("a Gemini provider needs no bridge")
+	}
+	if config.EffectiveStreaming() != StreamingAuto {
+		t.Errorf("streaming = %q", config.EffectiveStreaming())
+	}
+	if config.EffectiveTools() != ToolPassthrough {
+		t.Errorf("tools = %q", config.EffectiveTools())
+	}
+	if err := config.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+}
+
+func TestProtocolBridgeAndOptions(t *testing.T) {
+	for _, protocol := range []Protocol{ProtocolOpenAI, ProtocolAnthropic} {
+		config := Config{Enabled: true, Protocol: protocol, BaseURL: "https://api.example.com/v1"}.Normalize()
+		if config.Protocol != protocol {
+			t.Errorf("protocol = %q", config.Protocol)
+		}
+		if !config.NeedsBridge() {
+			t.Errorf("%s should need the local bridge", protocol)
+		}
+	}
+	// Unknown values are cleared, so the Effective* accessors fall back while
+	// settings.json stays free of a made-up value.
+	config := Config{Enabled: true, Protocol: "grpc", Streaming: "later", Tools: "maybe"}.Normalize()
+	if config.Protocol != "" || config.Streaming != "" || config.Tools != "" {
+		t.Errorf("unknown values were kept: %+v", config)
+	}
+	if config.EffectiveProtocol() != ProtocolGemini || config.EffectiveStreaming() != StreamingAuto || config.EffectiveTools() != ToolPassthrough {
+		t.Errorf("unknown values did not fall back: %+v", config)
+	}
+	// A disabled provider never needs a bridge, even with a bridged protocol.
+	if (Config{Protocol: ProtocolOpenAI}).NeedsBridge() {
+		t.Error("a disabled provider asked for a bridge")
+	}
+	drop := Config{Enabled: true, Protocol: ProtocolOpenAI, Streaming: StreamingAlways, Tools: ToolDrop}.Normalize()
+	if drop.EffectiveStreaming() != StreamingAlways || drop.EffectiveTools() != ToolDrop {
+		t.Errorf("explicit options = %+v", drop)
+	}
+}
