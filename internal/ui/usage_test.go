@@ -2,6 +2,7 @@ package ui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/reed/acp-gui/internal/archive"
 )
@@ -28,8 +29,10 @@ func TestSessionUsageAccumulates(t *testing.T) {
 		usage.ThoughtTokens != 40 || usage.CachedReadTokens != 900 {
 		t.Errorf("session usage = %+v", usage)
 	}
-	if !tt.HasText("session 1.2k in · 900 cache read · 100 out · 40 thought") {
-		t.Errorf("session usage not rendered; texts: %q", tt.Texts())
+	// The turn reported tokens but no context window, so the chip carries
+	// the session total alone.
+	if !tt.HasText("Context usage: 2.2k") {
+		t.Errorf("context chip does not carry the session total; texts: %q", tt.Texts())
 	}
 
 	// The next turn adds to the same total instead of replacing it.
@@ -46,8 +49,8 @@ func TestSessionUsageAccumulates(t *testing.T) {
 		usage.CachedReadTokens != 1800 {
 		t.Errorf("accumulated usage = %+v", usage)
 	}
-	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out · 80 thought") {
-		t.Errorf("accumulated usage not rendered; texts: %q", tt.Texts())
+	if !tt.HasText("Context usage: 4.4k") {
+		t.Errorf("accumulated session total not on the chip; texts: %q", tt.Texts())
 	}
 
 	// A turn without a usage block leaves the total and the caption alone.
@@ -62,8 +65,8 @@ func TestSessionUsageAccumulates(t *testing.T) {
 	if usage := current(app).Tokens; usage == nil || usage.TotalTokens != 4400 {
 		t.Errorf("total changed by a turn without usage: %+v", usage)
 	}
-	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out · 80 thought") {
-		t.Errorf("caption lost after a turn without usage; texts: %q", tt.Texts())
+	if !tt.HasText("Context usage: 12% · 4.4k") {
+		t.Errorf("session total lost after a turn without usage; texts: %q", tt.Texts())
 	}
 
 	index := app.archiveIndex("fake", chat.Info.SessionID)
@@ -114,8 +117,8 @@ func TestSavedSessionRestoresSessionTokens(t *testing.T) {
 	if usage := chat.Tokens; usage == nil || usage.TotalTokens != 4400 || usage.PromptTokens() != 4200 {
 		t.Fatalf("restored tokens = %+v, want 4400 total / 4200 prompt", usage)
 	}
-	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out · 80 thought") {
-		t.Errorf("restored caption not rendered; texts: %q", tt.Texts())
+	if !tt.HasText("Context usage: 4.4k") {
+		t.Errorf("restored session total not on the chip; texts: %q", tt.Texts())
 	}
 }
 
@@ -219,8 +222,8 @@ func TestAuthoritativeSessionTokensReplaceLocalSum(t *testing.T) {
 		usage.TotalTokens != 4400 || usage.ThoughtTokens != 0 {
 		t.Fatalf("authoritative usage = %+v", usage)
 	}
-	if !tt.HasText("session 2.4k in · 1.8k cache read · 200 out") {
-		t.Errorf("authoritative caption not rendered; texts: %q", tt.Texts())
+	if !tt.HasText("30% · 4.4k") {
+		t.Errorf("authoritative session total not on the chip; texts: %q", tt.Texts())
 	}
 	index := app.archiveIndex("fake", chat.Info.SessionID)
 	if index < 0 {
@@ -241,8 +244,8 @@ func TestAuthoritativeSessionTokensReplaceLocalSum(t *testing.T) {
 	if usage.InputTokens != 5000 || usage.OutputTokens != 400 || usage.CachedReadTokens != 2400 {
 		t.Fatalf("replaced usage = %+v", usage)
 	}
-	if !tt.HasText("session 5k in · 2.4k cache read · 400 out") {
-		t.Errorf("replaced caption not rendered; texts: %q", tt.Texts())
+	if !tt.HasText("30% · 8k") {
+		t.Errorf("replaced session total not on the chip; texts: %q", tt.Texts())
 	}
 	if archived := app.Archived[app.archiveIndex("fake", chat.Info.SessionID)].Tokens; archived == nil || archived.Total != 8000 {
 		t.Fatalf("archived replaced tokens = %+v", archived)
@@ -260,5 +263,89 @@ func TestAuthoritativeSessionTokensReplaceLocalSum(t *testing.T) {
 	}
 	if persisted == nil || persisted.Total != 8000 || persisted.Input != 5000 {
 		t.Fatalf("persisted authoritative tokens = %+v", loaded.Sessions)
+	}
+}
+
+// The context chip no longer prints the counters on the composer line; they
+// live in a panel that opens once the pointer rests on the chip.
+func TestContextChipPanelListsCounters(t *testing.T) {
+	app, tt := newFakeApp(t)
+	connect(t, app, tt)
+	chat := current(app)
+	chat.Input = "/turnusage hello"
+	tt.Frame()
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool {
+		return !current(app).Streaming && current(app).Tokens != nil
+	})
+	tt.Frame()
+	for _, gone := range []string{"1.2k in · 900 cache read · 100 out", "2.4k in · 1.8k cache read · 200 out · 80 thought"} {
+		if tt.HasText(gone) {
+			t.Fatalf("counters still on the composer line: %q", gone)
+		}
+	}
+	if tt.HasText("Cache read") {
+		t.Fatal("the detail panel shows before the pointer rests on the chip")
+	}
+
+	chip, ok := tt.Find("Context usage: 2.2k")
+	if !ok {
+		t.Fatalf("context chip missing; texts: %q", tt.Texts())
+	}
+	tt.Move(chip.X+chip.W/2, chip.Y+chip.H/2)
+	tt.Advance(time.Second)
+	if !tt.HasText("Cache read") {
+		t.Fatalf("resting on the chip does not open its detail panel; texts: %q", tt.Texts())
+	}
+	for _, want := range []string{"Input", "Cache read", "Output", "Thought", "Session total"} {
+		if !tt.HasText(want) {
+			t.Errorf("panel has no %q row; texts: %q", want, tt.Texts())
+		}
+	}
+	for _, value := range []string{"1.2k", "900", "100", "40", "2.2k"} {
+		if !tt.HasText(value) {
+			t.Errorf("panel has no %q value; texts: %q", value, tt.Texts())
+		}
+	}
+	if tt.HasText("Cache write") {
+		t.Error("a counter the agent never reported is listed anyway")
+	}
+
+	// The rows line up: every label starts in the same column.
+	label, _ := tt.Find("Cache read")
+	first, _ := tt.Find("Input")
+	if label.X != first.X {
+		t.Errorf("label column ragged: Input at %v, Cache read at %v", first.X, label.X)
+	}
+
+	// Leaving the chip closes the panel.
+	tt.Move(5, 5)
+	tt.Frame()
+	if tt.HasText("Session total") {
+		t.Error("the panel stays after the pointer leaves the chip")
+	}
+}
+
+// The panel carries the context window and the spend too, under the counters.
+func TestContextChipPanelShowsContextAndSpend(t *testing.T) {
+	app, tt := newFakeApp(t)
+	connect(t, app, tt)
+	sendTo(t, app, tt, current(app), "remember the context")
+	waitFor(t, app, tt, func() bool {
+		return !current(app).Streaming && current(app).Usage != nil
+	})
+	tt.Frame()
+	chip, ok := tt.Find("Context usage: 12%")
+	if !ok {
+		t.Fatalf("context chip missing; texts: %q", tt.Texts())
+	}
+	tt.Move(chip.X+chip.W/2, chip.Y+chip.H/2)
+	tt.Advance(time.Second)
+	for _, want := range []string{"Context", "1.2k / 10k (12%)", "Spend", "0.0012 USD"} {
+		if !tt.HasText(want) {
+			t.Errorf("panel has no %q; texts: %q", want, tt.Texts())
+		}
 	}
 }

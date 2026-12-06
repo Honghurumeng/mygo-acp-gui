@@ -145,12 +145,6 @@ func (a *App) composer(c *mui.Context) {
 					a.gitBranchChip(c, chat)
 
 					a.modeChip(c, chat)
-					if text := formatSessionUsage(chat.Tokens); text != "" {
-						caption := a.composerCaption(c, text)
-						if tip := sessionUsageTooltip(chat.Tokens); tip != "" {
-							caption.Tooltip(tip)
-						}
-					}
 				})
 				mui.Spacer(c)
 				mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
@@ -520,45 +514,157 @@ func (a *App) modelItem(c *mui.Context, label string, selected, disabled bool) m
 	return item
 }
 
+// usageChip is the context ring, its share of the window and the session's
+// token total: `2% · 3.2M`. The counters behind that number are not on the
+// composer line any more; the chip's detail panel lists them while the
+// pointer rests on it. An agent that reports session tokens without a
+// context window still gets the chip, with the total alone and no ring.
 func (a *App) usageChip(c *mui.Context, chat *Chat) {
-	if chat.Usage == nil {
+	total := sessionTokenTotal(chat.Tokens)
+	if chat.Usage == nil && total == "" {
 		return
 	}
 	t := c.Theme()
 	pct, known := usagePercent(chat.Usage)
-	label := "—"
-	if known {
-		label = fmt.Sprintf("%d%%", pct)
-		// A 1M-token window with a short conversation rounds to 0%,
-		// which looks like no context at all. Mark the non-zero sliver.
-		if pct == 0 && chat.Usage.Used > 0 {
-			label = "<1%"
+	label := total
+	if chat.Usage != nil {
+		percent := "—"
+		if known {
+			percent = fmt.Sprintf("%d%%", pct)
+			// A 1M-token window with a short conversation rounds to 0%,
+			// which looks like no context at all. Mark the non-zero sliver.
+			if pct == 0 && chat.Usage.Used > 0 {
+				percent = "<1%"
+			}
+		}
+		label = percent
+		if total != "" {
+			label += " · " + total
 		}
 	}
 	chip := a.composerControl(chipBase(c).Padding(3, 7)).Label(Tf("Context usage: %s", label))
 	chip.Children(func() {
-		ring := mui.Box(c).Size(14, 14)
-		ring.Draw(func(p *mui.Painter, r mui.Rect) {
-			drawUsageRing(p, r, pct, t.Border, t.Accent)
-		})
+		if chat.Usage != nil {
+			ring := mui.Box(c).Size(14, 14)
+			ring.Draw(func(p *mui.Painter, r mui.Rect) {
+				drawUsageRing(p, r, pct, t.Border, t.Accent)
+			})
+		}
 		mui.Text(c, label).FontSize(a.composerFont(9))
 	})
-	tip := Tf("Context %s · window size not reported", formatCount(chat.Usage.Used))
-	if known {
-		tip = Tf("Context %s", formatCount(chat.Usage.Used))
-		if chat.Usage.Size > 0 {
-			tip += " / " + formatCount(chat.Usage.Size)
+	rows := usageDetailRows(chat)
+	chip.Description(usageDetailLabel(rows))
+	a.usageDetail(c, chip, rows)
+}
+
+// sessionTokenTotal is the session's total token count for the context chip,
+// or empty when no report carried one.
+func sessionTokenTotal(usage *acp.SessionUsage) string {
+	total := sessionUsageTotal(usage)
+	if total <= 0 {
+		return ""
+	}
+	return formatCount(total)
+}
+
+// usageDetailRows lists the detail panel one row per counter, always in the
+// same order: input, cache write, cache read, output, the context window and
+// the spend. A counter the agent never reported is left out instead of shown
+// as a zero, so the panel only carries numbers that mean something.
+func usageDetailRows(chat *Chat) [][2]string {
+	rows := make([][2]string, 0, 7)
+	if usage := chat.Tokens; usage != nil {
+		if usage.InputTokens > 0 {
+			rows = append(rows, [2]string{T("Input"), formatCount(usage.InputTokens)})
 		}
-		if pct == 0 && chat.Usage.Used > 0 {
-			tip += " (<1%)"
-		} else {
-			tip += fmt.Sprintf(" (%d%%)", pct)
+		if usage.CachedWriteTokens > 0 {
+			rows = append(rows, [2]string{T("Cache write"), formatCount(usage.CachedWriteTokens)})
 		}
-		if chat.Usage.Cost != nil && chat.Usage.Cost.Amount > 0 {
-			tip += " · " + formatMoney(chat.Usage.Cost)
+		if usage.CachedReadTokens > 0 {
+			rows = append(rows, [2]string{T("Cache read"), formatCount(usage.CachedReadTokens)})
+		}
+		if usage.OutputTokens > 0 {
+			rows = append(rows, [2]string{T("Output"), formatCount(usage.OutputTokens)})
+		}
+		if usage.ThoughtTokens > 0 {
+			rows = append(rows, [2]string{T("Thought"), formatCount(usage.ThoughtTokens)})
+		}
+		if total := sessionUsageTotal(usage); total > 0 {
+			rows = append(rows, [2]string{T("Session total"), formatCount(total)})
 		}
 	}
-	chip.Tooltip(tip)
+	if usage := chat.Usage; usage != nil {
+		rows = append(rows, [2]string{T("Context"), contextDetailValue(usage)})
+		if cost := usage.Cost; cost != nil && cost.Amount > 0 {
+			rows = append(rows, [2]string{T("Spend"), formatMoney(cost)})
+		}
+	}
+	return rows
+}
+
+// contextDetailValue is a usage report as `20.4k / 1M (2%)`, and just the
+// used count when the agent reported no window size.
+func contextDetailValue(usage *acp.Usage) string {
+	value := formatCount(usage.Used)
+	if usage.Size <= 0 {
+		return value
+	}
+	value += " / " + formatCount(usage.Size)
+	pct, _ := usagePercent(usage)
+	if pct == 0 && usage.Used > 0 {
+		return value + " (<1%)"
+	}
+	return value + fmt.Sprintf(" (%d%%)", pct)
+}
+
+// usageDetailLabel is the chip's accessible description: the panel's rows on
+// one line, with the chip's own title in front.
+func usageDetailLabel(rows [][2]string) string {
+	parts := make([]string, 0, len(rows))
+	for _, row := range rows {
+		parts = append(parts, row[0]+" "+row[1])
+	}
+	return Tf("Context usage: %s", strings.Join(parts, " · "))
+}
+
+// usageDetail shows the counters in a panel above the chip once the pointer
+// rests on it, as a tooltip with a look of its own: the labels and the
+// values line up in a column, which a one-line tip wrapping at the window
+// edge cannot. The panel takes no input, so it never steals a press from the
+// composer, and the chip's description carries the same lines for assistive
+// technology.
+func (a *App) usageDetail(c *mui.Context, chip mui.Element, rows [][2]string) {
+	if len(rows) == 0 {
+		return
+	}
+	labelWidth := a.usageLabelWidth(c, rows)
+	mui.TooltipBase(c, chip, func(panel mui.Element) {
+		t := c.Theme()
+		panel.Padding(8, 10).Gap(3).Radius(t.Radius+2).
+			Background(t.Background).Border(1, t.Border).
+			Shadow(0, 6, 20, 0, mui.RGBA(0, 0, 0, 0.18)).
+			AttachTo(chip, mui.AnchorTopEnd, mui.AnchorBottomEnd).
+			MarginBottom(t.Space(1))
+		panel.Children(func() {
+			for _, row := range rows {
+				mui.Row(c).FillWidth().Gap(10).AlignItems(mui.Center).Children(func() {
+					mutedText(c, row[0], a.composerFont(9)).Width(labelWidth).Shrink(0).SingleLine()
+					mui.Text(c, row[1]).FontSize(a.composerFont(9)).Grow(1).SingleLine()
+				})
+			}
+		})
+	})
+}
+
+// usageLabelWidth is the label column of the detail panel, measured from the
+// widest label so a larger composer font widens it with the text.
+func (a *App) usageLabelWidth(c *mui.Context, rows [][2]string) float32 {
+	var width float32
+	for _, row := range rows {
+		w, _ := c.MeasureText(0, mui.Span{Text: row[0], Size: a.composerFont(9)})
+		width = max(width, w)
+	}
+	return width + 2
 }
 
 func usagePercent(usage *acp.Usage) (int, bool) {

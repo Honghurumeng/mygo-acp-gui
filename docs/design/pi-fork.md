@@ -267,7 +267,7 @@ session tokens=&{TotalTokens:1609 InputTokens:1350 OutputTokens:3 ThoughtTokens:
 context=1609/1000000 turn={TotalTokens:1609 InputTokens:1350 OutputTokens:3 ThoughtTokens:0 CachedReadTokens:256 CachedWriteTokens:0}
 ```
 
-真实会话中确认会话栏出现 `context x / y` 和 `session … in · … cache read · … out`，跑一轮带工具循环的 prompt，确认 composer 的会话累计接近 pi `/session` 的 `Total`，并检查 `logs/pi.log` 里没有协议错误。
+真实会话中确认 composer 的上下文环显示 `x% · <会话合计>`，hover 后 panel 依次列出输入 / 缓存写入 / 缓存读取 / 输出 / 会话合计 / 上下文 / 额度，跑一轮带工具循环的 prompt，确认 composer 的会话累计接近 pi `/session` 的 `Total`，并检查 `logs/pi.log` 里没有协议错误。
 
 ## 4. 注意事项
 

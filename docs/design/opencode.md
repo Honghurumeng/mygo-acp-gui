@@ -82,7 +82,7 @@ mode chip；`mode` 作为普通 select 出现在模型面板里，不需要特�
 - `session/prompt` 返回 `stopReason` 和 `usage`（`inputTokens`/`outputTokens`/
   `thoughtTokens`/`cachedReadTokens`）：上下文环仍走 `usage_update`，prompt `usage`
   通过通用 `acp.PromptUsage` 路径累加进会话 `acp.SessionUsage`，显示为
-  `session … in · … cache read · … out` 并写入 `sessions.json`（OpenCode 不报告权威 session
+  上下文环的会话合计（hover panel 列出计数明细）并写入 `sessions.json`（OpenCode 不报告权威 session
   总量，因此走累计兜底；pi 有 `_meta.piAcp.sessionTokens` 时直接覆盖）。
 - 单进程多会话：一个 `opencode acp` 可以同时持有多个会话、并发 prompt，且允许不同 cwd；
   `session/cancel`（通知）和 `session/close` 都按 `sessionId` 只影响目标会话。实测细节和

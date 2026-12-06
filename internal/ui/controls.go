@@ -47,43 +47,18 @@ func formatElapsed(d time.Duration) string {
 	}
 }
 
-// formatSessionUsage is the composer caption for the session's token volume,
-// whether the agent reported it or the app summed prompt usage. Input and
-// cache reads are separate counters: "in" is the uncached prompt tokens and
-// "cache read" the part served from cache, so the two do not double count.
-// Their sum (plus cache writes) is what pi's /session calls Input.
-func formatSessionUsage(usage *acp.SessionUsage) string {
+// sessionUsageTotal is the session's token total. Agents that report their own
+// session stats send the total; the others only send the parts, so it falls
+// back to their sum.
+func sessionUsageTotal(usage *acp.SessionUsage) int {
 	if usage == nil {
-		return ""
+		return 0
 	}
-	if usage.InputTokens == 0 && usage.CachedReadTokens == 0 && usage.CachedWriteTokens == 0 && usage.OutputTokens == 0 {
-		if usage.TotalTokens > 0 {
-			return Tf("session %s tokens", formatCount(usage.TotalTokens))
-		}
-		return ""
+	if usage.TotalTokens > 0 {
+		return usage.TotalTokens
 	}
-	parts := []string{Tf("session %s in", formatCount(usage.InputTokens))}
-	if usage.CachedReadTokens > 0 {
-		parts = append(parts, Tf("%s cache read", formatCount(usage.CachedReadTokens)))
-	}
-	if usage.CachedWriteTokens > 0 {
-		parts = append(parts, Tf("%s cache write", formatCount(usage.CachedWriteTokens)))
-	}
-	parts = append(parts, Tf("%s out", formatCount(usage.OutputTokens)))
-	if usage.ThoughtTokens > 0 {
-		parts = append(parts, Tf("%s thought", formatCount(usage.ThoughtTokens)))
-	}
-	return strings.Join(parts, " · ")
-}
-
-// sessionUsageTooltip shows the full session total. pi reports it from the
-// agent's own session stats; other agents only have the app's local sum, so
-// the tooltip does not claim a source.
-func sessionUsageTooltip(usage *acp.SessionUsage) string {
-	if usage == nil || usage.TotalTokens <= 0 {
-		return ""
-	}
-	return Tf("Session total %s tokens", formatCount(usage.TotalTokens))
+	return usage.InputTokens + usage.OutputTokens + usage.ThoughtTokens +
+		usage.CachedReadTokens + usage.CachedWriteTokens
 }
 
 func formatMoney(cost *acp.Cost) string {
