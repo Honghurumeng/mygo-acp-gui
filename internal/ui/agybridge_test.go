@@ -178,8 +178,12 @@ func TestAgyBridgeConfigMapsOptions(t *testing.T) {
 	if config.BaseURL != "https://api.anthropic.com/v1" || config.APIKey != "sk-ant" || config.Headers != "x-tenant: t1" {
 		t.Fatalf("config = %+v", config)
 	}
-	if _, err := agyBridgeConfig(agyprovider.Config{Enabled: true, Protocol: agyprovider.ProtocolGemini}); err == nil {
-		t.Fatal("a Gemini protocol was accepted by the bridge")
+	gemini, err := agyBridgeConfig(agyprovider.Config{Enabled: true, Protocol: agyprovider.ProtocolGemini, Models: []string{"m"}})
+	if err != nil {
+		t.Fatalf("agyBridgeConfig: %v", err)
+	}
+	if gemini.Protocol != "gemini" {
+		t.Fatalf("gemini protocol = %q", gemini.Protocol)
 	}
 }
 
@@ -230,5 +234,146 @@ func TestSettingsAgyProviderProtocolChoices(t *testing.T) {
 	tt.Frame()
 	if app.AgyProviderDraft.EffectiveTools() != agyprovider.ToolDrop {
 		t.Fatalf("tools = %q", app.AgyProviderDraft.EffectiveTools())
+	}
+}
+
+// TestAgyProviderCuratedModelsServeAGYList checks the settings-panel list end to
+// end: saving it starts a bridge that answers agy's model route with exactly
+// those ids, even for a Gemini provider that would otherwise be used directly.
+func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
+	dataDir := t.TempDir()
+	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: dataDir})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}
+	app.Env = agent.Environment{Env: env, AgyPath: "/bin/sh", AgyVersion: "1.5.24"}
+	old := agent.LaunchSpec{ID: agent.AgyID, Name: "Antigravity", Command: "/bin/sh", Args: []string{"acp"}, Env: env}
+	app.Agents = []agent.LaunchSpec{old}
+	app.AgentIndex = 0
+	app.activeChat().Agent = old
+
+	app.AgyProviderDraft = agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolGemini,
+		BaseURL:  "https://gemini.example.com/v1beta",
+	}
+	app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{
+		{ID: "  custom-a ", Levels: []string{"low", "high", "bogus"}},
+		{ID: "custom-b"},
+		{ID: "custom-a"},
+		{ID: "   "},
+	}
+	app.saveAgyProvider()
+	app.Flush()
+
+	if notice := app.AgyProviderNotice; notice == "" || strings.HasPrefix(notice, "⚠") {
+		t.Fatalf("notice = %q", notice)
+	}
+	if got := app.AgyProvider.Models; len(got) != 2 || got[0] != "custom-a" || got[1] != "custom-b" {
+		t.Fatalf("saved models = %v", got)
+	}
+	// The thinking levels of a declared model are what the gateway forwards.
+	if levels := agyprovider.LevelsFor(app.AgyProvider.ModelEntries, "custom-a"); len(levels) != 2 || levels[0] != "low" || levels[1] != "high" {
+		t.Fatalf("levels = %v, want low,high (normalized, bogus dropped)", levels)
+	}
+	gatewayURL := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv)
+	if !strings.HasPrefix(gatewayURL, "http://127.0.0.1:") {
+		t.Fatalf("%s = %q, want the local gateway for a curated list", agyprovider.GatewayURLEnv, gatewayURL)
+	}
+
+	response, err := http.Get(gatewayURL + "/models")
+	if err != nil {
+		t.Fatalf("models: %v", err)
+	}
+	defer response.Body.Close()
+	var list struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(list.Models) != 2 || list.Models[0].Name != "models/custom-a" || list.Models[1].Name != "models/custom-b" {
+		t.Fatalf("models = %+v", list.Models)
+	}
+}
+
+// TestAgyProviderGeminiWithoutModelsStaysDirect keeps the plain Gemini path: no
+// curated list means no listener and the configured URL reaches agy unchanged.
+func TestAgyProviderGeminiWithoutModelsStaysDirect(t *testing.T) {
+	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir()})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	app.AgyProvider = agyprovider.Config{Enabled: true, BaseURL: "https://api.example.com/v1beta"}
+	got := app.agyProvider()
+	if got == nil || got.BaseURL != "https://api.example.com/v1beta" {
+		t.Fatalf("provider = %+v", got)
+	}
+	if app.agyBridge.server != nil {
+		t.Fatal("a Gemini provider without a curated list started a bridge")
+	}
+}
+
+// TestFetchAgyModelsFillsTheEditor runs the panel's Fetch button against a
+// local OpenAI-compatible endpoint.
+func TestFetchAgyModelsFillsTheEditor(t *testing.T) {
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/models") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"served-b"},{"id":"served-a"}]}`)
+	}))
+	defer endpoint.Close()
+
+	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir()})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	app.AgyProviderDraft = agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolOpenAI,
+		BaseURL:  endpoint.URL,
+	}
+	app.fetchAgyModels()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Flush()
+		if strings.TrimSpace(app.AgyProviderModelsFetch) == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	app.Flush()
+	if got := app.AgyProviderDraft.Models; len(got) != 2 || got[0] != "served-a" || got[1] != "served-b" {
+		t.Fatalf("models = %v", got)
+	}
+	if !strings.Contains(app.AgyProviderNotice, "Loaded 2 models") {
+		t.Fatalf("notice = %q", app.AgyProviderNotice)
+	}
+}
+
+func TestSettingsAgyProviderModelEditor(t *testing.T) {
+	_, tt := newSettingsApp(t, t.TempDir(), t.TempDir())
+	tt.Frame()
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Antigravity provider"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "Thinking levels"} {
+		if !tt.HasText(want) {
+			t.Errorf("provider settings missing %q; texts: %q", want, tt.Texts())
+		}
 	}
 }

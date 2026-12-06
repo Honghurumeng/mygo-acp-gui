@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 )
 
 // gateway serves agy's Gemini gateway routes from another protocol's endpoint.
 type gateway struct {
-	config Config
+	config    Config
+	reasoning atomic.Pointer[reasoningChoice]
 }
 
 // routes builds the mux. agy calls the model list at the gateway root it was
@@ -26,13 +29,17 @@ func (b *gateway) routes() http.Handler {
 	return mux
 }
 
-// handleModels answers agy's GET /v1beta/models?pageSize=1000 with the
-// endpoint's own catalog mapped to Gemini's shape. An endpoint that cannot list
-// its models yields an empty list, which makes agy fall back to its three
-// built-in gateway models.
+// handleModels answers agy's GET /v1beta/models?pageSize=1000 with the model
+// list the user edited in Settings. Only a provider with no local list asks the
+// endpoint, and any failure there yields an empty list, which makes agy fall
+// back to its three built-in gateway models.
 func (b *gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeGeminiError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if b.config.Models != nil {
+		writeJSON(w, http.StatusOK, geminiModels(b.config.Models))
 		return
 	}
 	models, err := b.listModels(r)
@@ -58,7 +65,21 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		writeGeminiError(w, http.StatusNotFound, "unknown gateway route")
 		return
 	}
-	body, err := readGeminiBody(r)
+	effort := b.reasoningFor(model)
+	if b.config.Protocol == ProtocolGemini {
+		defer r.Body.Close()
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+		if err == nil {
+			body, err = applyReasoningLevel(body, ProtocolGemini, effort)
+		}
+		if err != nil {
+			writeGeminiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		b.forwardGemini(w, r, model, action, body)
+		return
+	}
+	body, err := readGeminiBody(r, b.config.Protocol)
 	if err != nil {
 		writeGeminiError(w, http.StatusBadRequest, err.Error())
 		return
@@ -68,7 +89,7 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	// StreamingAlways trades the endpoint's stream for frames this bridge
 	// writes, which is what an endpoint with no streaming call needs.
 	upstreamStream := stream && b.config.Streaming != StreamingAlways
-	response, err := b.upstreamTurn(r, model, body, upstreamStream)
+	response, err := b.upstreamTurn(r, model, body, upstreamStream, effort)
 	if err != nil {
 		writeGeminiError(w, http.StatusBadGateway, err.Error())
 		return
@@ -76,7 +97,7 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	if response == nil {
 		// The endpoint refused to stream; ask again without the flag and
 		// replay the complete answer as frames.
-		response, err = b.upstreamTurn(r, model, body, false)
+		response, err = b.upstreamTurn(r, model, body, false, effort)
 		if err != nil {
 			writeGeminiError(w, http.StatusBadGateway, err.Error())
 			return
@@ -109,30 +130,48 @@ func parseModelPath(path string) (model, action string, ok bool) {
 	if action != generateAction && action != streamAction {
 		return "", "", false
 	}
-	if strings.ContainsAny(model, "/\\") {
+	// A model id may itself contain slashes: the settings panel accepts the
+	// same spelling an OpenAI-compatible catalog uses ("vendor/model"), and
+	// agy puts the id verbatim into the path. Dropping those turns into
+	// "unknown gateway route" for every turn. Backslashes and dot segments
+	// stay out because the id ends up in the upstream URL.
+	if strings.ContainsRune(model, '\\') || unsafeModelSegment(model) {
 		return "", "", false
 	}
 	return model, action, true
 }
 
+// unsafeModelSegment rejects the dot segments that would move the upstream URL
+// above the endpoint's own prefix. A model id is data, not filesystem input,
+// but the endpoint's router may still normalize it.
+func unsafeModelSegment(model string) bool {
+	for _, segment := range strings.Split(model, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // readGeminiBody reads and normalizes agy's request body. The sanitizing step
 // drops the fields the translation library rejects, so a newer CLI that adds
-// another one does not break every turn.
-func readGeminiBody(r *http.Request) ([]byte, error) {
+// another one does not break every turn. target is the endpoint's wire format,
+// because one control is expressible in one protocol and not in another.
+func readGeminiBody(r *http.Request, target Protocol) ([]byte, error) {
 	defer r.Body.Close()
 	decoder := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxRequestBytes))
 	var body map[string]any
 	if err := decoder.Decode(&body); err != nil {
 		return nil, fmt.Errorf("body is not a JSON object: %w", err)
 	}
-	return sanitizeGeminiRequest(body)
+	return sanitizeGeminiRequest(body, target)
 }
 
 // sanitizeGeminiRequest keeps the Gemini fields the translation understands.
 // agy sends `labels` (Google's routing hints) on every call, and a future build
 // may send more pointing at Google's own backend; none of it means anything to
 // another provider.
-func sanitizeGeminiRequest(body map[string]any) ([]byte, error) {
+func sanitizeGeminiRequest(body map[string]any, target Protocol) ([]byte, error) {
 	for name := range body {
 		switch name {
 		case "model", "contents", "systemInstruction", "generationConfig", "tools", "toolConfig":
@@ -151,8 +190,39 @@ func sanitizeGeminiRequest(body map[string]any) ([]byte, error) {
 				delete(config, name)
 			}
 		}
+		if spec, ok := config["thinkingConfig"].(map[string]any); ok {
+			switch {
+			case disabledThinking(spec):
+				// agy's gateway mode asks for no thinking on most turns; the
+				// translation would send `reasoning_effort: "none"`, which
+				// endpoints spell differently or reject outright.
+				delete(config, "thinkingConfig")
+			case target == ProtocolAnthropic:
+				// Messages can express whether reasoning text is shown, and
+				// the bridge does not add it there: the endpoint's own
+				// thinking blocks are relayed as they are.
+			default:
+				// Chat Completions cannot express the display flag, and the
+				// bridge relays the endpoint's reasoning text as a Gemini
+				// thought instead (see reasoning.go).
+				delete(spec, "includeThoughts")
+			}
+		}
 	}
 	return json.Marshal(body)
+}
+
+// disabledThinking reports whether the request asks for no thinking at all.
+func disabledThinking(spec map[string]any) bool {
+	if level, _ := spec["thinkingLevel"].(string); strings.TrimSpace(level) != "" {
+		return false
+	}
+	budget, ok := spec["thinkingBudget"].(float64)
+	if !ok {
+		return false
+	}
+	include, _ := spec["includeThoughts"].(bool)
+	return budget == 0 && !include
 }
 
 // geminiModels maps a list of model IDs to the Gemini list shape agy reads.

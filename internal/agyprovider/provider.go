@@ -125,6 +125,14 @@ type Config struct {
 	// Tools says whether agy's tool declarations reach the endpoint. Empty
 	// means passthrough.
 	Tools ToolPolicy `json:"tools,omitempty"`
+	// Models is the model list agy shows. When it is not empty agy gets exactly
+	// these ids and the endpoint's own catalog is not read, which is the way to
+	// pin a picker on an endpoint that lists nothing useful. Empty means ask
+	// the endpoint (Gemini) or the local bridge.
+	Models []string `json:"models,omitempty"`
+	// ModelEntries holds the curated model list and per-model reasoning mappings.
+	// Models stays written for tools that only understand the id list.
+	ModelEntries []ModelEntry `json:"modelEntries,omitempty"`
 	// BaseURL is the endpoint root: a Gemini-compatible API root such as
 	// https://provider.example.com/v1beta, or an OpenAI/Anthropic base URL
 	// such as https://api.openai.com/v1. It is required when enabled.
@@ -209,9 +217,118 @@ func (c Config) Normalize() Config {
 	c.Protocol = normalizeProtocol(c.Protocol)
 	c.Streaming = normalizeStreaming(c.Streaming)
 	c.Tools = normalizeTools(c.Tools)
+	c.ModelEntries = c.entriesWithLegacyIDs()
+	if len(c.ModelEntries) > 0 || c.Models != nil {
+		c.Models = ModelIDs(c.ModelEntries)
+	}
 	c.Headers = normalizeLines(c.Headers)
 	c.ExtraEnv = normalizeLines(c.ExtraEnv)
 	return c
+}
+
+// entriesWithLegacyIDs returns the model entries, adopting the plain id list
+// when the file was written before entries existed. The entries are canonical
+// once they are present, because they also carry the thinking levels.
+func (c Config) entriesWithLegacyIDs() []ModelEntry {
+	if len(c.ModelEntries) > 0 {
+		return NormalizeModelEntries(c.ModelEntries)
+	}
+	return ModelEntries(c.Models)
+}
+
+// NormalizeModels trims the ids, drops blanks and duplicates and keeps the
+// user's order, so the model picker shows the list as it was edited and a
+// saved file is stable.
+func NormalizeModels(models []string) []string {
+	return ModelIDs(ModelEntries(models))
+}
+
+// ReasoningLevels are the agy thought_level slots, in display order.
+var ReasoningLevels = [...]string{"low", "medium", "high", "xhigh"}
+
+// ReasoningLevelTitles name a level in the pickers; the wire spelling stays
+// English, so the labels are the only translated part.
+var ReasoningLevelTitles = map[string]string{
+	"low":    "Low",
+	"medium": "Medium",
+	"high":   "High",
+	"xhigh":  "XHigh",
+}
+
+// ModelEntry maps an agy level to the value the selected endpoint accepts.
+// Levels is read for compatibility with earlier configurations.
+type ModelEntry struct {
+	ID               string            `json:"id"`
+	ReasoningMapping map[string]string `json:"reasoningMapping,omitempty"`
+	Levels           []string          `json:"levels,omitempty"`
+}
+
+// NormalizeModelEntries trims the ids and levels, drops empty entries and
+// duplicates (the first entry wins, so the user's order is kept).
+func NormalizeModelEntries(entries []ModelEntry) []ModelEntry {
+	out := make([]ModelEntry, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		entry.ID = strings.TrimSpace(entry.ID)
+		if entry.ID == "" || seen[entry.ID] {
+			continue
+		}
+		seen[entry.ID] = true
+		mapping := make(map[string]string, len(entry.ReasoningMapping))
+		if entry.ReasoningMapping == nil {
+			for _, level := range entry.Levels {
+				level = strings.ToLower(strings.TrimSpace(level))
+				if _, ok := ReasoningLevelTitles[level]; ok {
+					mapping[level] = level
+				}
+			}
+		} else {
+			for _, level := range ReasoningLevels {
+				if value := strings.TrimSpace(entry.ReasoningMapping[level]); value != "" {
+					mapping[level] = value
+				}
+			}
+		}
+		entry.Levels = nil
+		entry.ReasoningMapping = mapping
+		if len(mapping) == 0 {
+			entry.ReasoningMapping = nil
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ModelEntries converts an id list into entries without levels, so a file
+// written before this field existed keeps working.
+func ModelEntries(models []string) []ModelEntry {
+	entries := make([]ModelEntry, 0, len(models))
+	for _, model := range models {
+		entries = append(entries, ModelEntry{ID: model})
+	}
+	return NormalizeModelEntries(entries)
+}
+
+// ModelIDs lists the ids of the entries, in order.
+func ModelIDs(entries []ModelEntry) []string {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+	}
+	return ids
+}
+
+// MappingFor returns the user-defined mapping for one model.
+func MappingFor(entries []ModelEntry, model string) map[string]string {
+	for _, entry := range entries {
+		if entry.ID == model {
+			return entry.ReasoningMapping
+		}
+	}
+	return nil
 }
 
 // normalizeProtocol keeps a known protocol and clears anything else, so an
@@ -321,6 +438,13 @@ func (c Config) Validate() error {
 	}
 	if _, err := c.Variables(); err != nil {
 		return err
+	}
+	for _, entry := range c.ModelEntries {
+		for _, level := range ReasoningLevels {
+			if value := entry.ReasoningMapping[level]; value != "" && !ValidReasoningValue(c.EffectiveProtocol(), value) {
+				return &ReasoningMappingError{Model: entry.ID, Level: level, Value: value}
+			}
+		}
 	}
 	return nil
 }

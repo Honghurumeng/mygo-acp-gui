@@ -39,7 +39,7 @@ const (
 // upstreamTurn translates one Gemini turn, calls the endpoint and translates
 // the answer back. A nil response with a nil error means the endpoint refused
 // to stream, so the caller retries without the streaming flag.
-func (b *gateway) upstreamTurn(r *http.Request, model string, body []byte, stream bool) (map[string]any, error) {
+func (b *gateway) upstreamTurn(r *http.Request, model string, body []byte, stream bool, effort string) (map[string]any, error) {
 	ctx := r.Context()
 	target := b.targetProtocol()
 	request := translation.RequestOptions{Model: model, Stream: &stream, DropUnsupportedParameters: true}
@@ -55,6 +55,10 @@ func (b *gateway) upstreamTurn(r *http.Request, model string, body []byte, strea
 	requestBody, err := translation.TranslateRequestWithOptions(translation.GenerateContent, target, json.RawMessage(body), request)
 	if err != nil {
 		return nil, fmt.Errorf("request: %w", err)
+	}
+	requestBody, err = applyReasoningLevel(requestBody, b.config.Protocol, effort)
+	if err != nil {
+		return nil, err
 	}
 	if b.config.Tools == ToolDrop {
 		requestBody, err = dropTools(requestBody)
@@ -89,6 +93,9 @@ func (b *gateway) upstreamTurn(r *http.Request, model string, body []byte, strea
 		if err != nil {
 			return nil, fmt.Errorf("upstream: %w", err)
 		}
+		// A provider's thinking text is an extension the translation refuses;
+		// the bridge carries it as a Gemini thought instead.
+		raw, thinking := stripResponseReasoning(raw)
 		translated, err := translation.TranslateResponseWithOptions(translation.GenerateContent, target, raw,
 			translation.ResponseOptions{Model: model, ID: responseID(model)})
 		if err != nil {
@@ -98,6 +105,7 @@ func (b *gateway) upstreamTurn(r *http.Request, model string, body []byte, strea
 		if err := json.Unmarshal(translated, &out); err != nil {
 			return nil, fmt.Errorf("response: %w", err)
 		}
+		prependThought(out, thinking)
 		return b.breakToolLoop(out), nil
 	}
 
@@ -118,7 +126,8 @@ func (b *gateway) translateStream(ctx context.Context, body io.Reader, model str
 	if err != nil {
 		return nil, fmt.Errorf("stream: %w", err)
 	}
-	if err := pumpStream(ctx, body, translation); err != nil {
+	thinking, err := pumpStream(ctx, body, translation)
+	if err != nil {
 		return nil, err
 	}
 	raw, err := translation.ResponseJSON()
@@ -129,39 +138,43 @@ func (b *gateway) translateStream(ctx context.Context, body io.Reader, model str
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("stream: %w", err)
 	}
+	prependThought(out, thinking)
 	return out, nil
 }
 
 // pumpStream feeds every SSE payload of the endpoint's reply to the
-// translation. A malformed frame is skipped: an endpoint that appends a
-// comment or a keep-alive must not fail the turn.
-func pumpStream(ctx context.Context, body io.Reader, translation *translation.StreamTranslator) error {
+// translation and returns the reasoning text it carried. A malformed frame is
+// skipped: an endpoint that appends a comment or a keep-alive must not fail the
+// turn. A frame the translation rejects is a real failure: keeping the loop
+// silent there used to turn one unsupported extension into "translation stream
+// is closed" for the whole answer.
+func pumpStream(ctx context.Context, body io.Reader, translation *translation.StreamTranslator) (string, error) {
 	reader := newSSEReader(body)
+	var thinking strings.Builder
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
 		payload, err := reader.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("stream: %w", err)
+			return "", fmt.Errorf("stream: %w", err)
 		}
 		if len(bytes.TrimSpace(payload)) == 0 {
 			continue
 		}
+		payload, reasoning := stripStreamReasoning(payload)
+		thinking.WriteString(reasoning)
 		if _, err := translation.Push(payload); err != nil {
-			// A frame the translation cannot use is dropped; a terminal
-			// problem still surfaces in Finish below.
-			continue
+			return "", fmt.Errorf("stream frame: %w", err)
 		}
 	}
-	_, err := translation.Finish()
-	if err != nil {
-		return fmt.Errorf("stream: %w", err)
+	if _, err := translation.Finish(); err != nil {
+		return "", fmt.Errorf("stream: %w", err)
 	}
-	return nil
+	return thinking.String(), nil
 }
 
 // targetProtocol maps the bridge's protocol to the translation library's.

@@ -42,9 +42,17 @@ type Session struct {
 	// totals when it reports them (pi's usage_update._meta) and otherwise the
 	// sum of the prompt usage the app has seen.
 	Tokens *Tokens `json:"tokens,omitempty"`
+	// AgyReasoning is the local gateway picker selection for this session.
+	AgyReasoning ReasoningChoice `json:"agyReasoning,omitzero"`
 	// Show is false after the user deletes the session. The record is kept
 	// so a later agent session/list cannot make it reappear.
 	Show bool `json:"show"`
+}
+
+// ReasoningChoice keeps a gateway selection bound to its model.
+type ReasoningChoice struct {
+	Model string `json:"model"`
+	Level string `json:"level"`
 }
 
 // UserTurn is the local send time and runtime of the Number-th user prompt in

@@ -794,7 +794,7 @@ func (a *App) chatConfigOptions(chat *Chat) []acp.ConfigOption {
 		return nil
 	}
 	if chat.Session != nil {
-		return chat.Info.ConfigOptions
+		return a.withAgyReasoning(chat, chat.Info.ConfigOptions)
 	}
 	cached := a.AgentConfigs[chat.Agent.ID]
 	if chat.sleeping() || len(cached) == 0 {
@@ -803,7 +803,7 @@ func (a *App) chatConfigOptions(chat *Chat) []acp.ConfigOption {
 		cached = chat.Info.ConfigOptions
 	}
 	if len(cached) == 0 {
-		return chat.Info.ConfigOptions
+		return a.withAgyReasoning(chat, chat.Info.ConfigOptions)
 	}
 	model := acp.ModelOption(cached)
 	modelValue := ""
@@ -819,7 +819,7 @@ func (a *App) chatConfigOptions(chat *Chat) []acp.ConfigOption {
 	// levels otherwise.
 	staleThinking := model != nil && modelValue != "" && modelValue != model.CurrentValue
 	if len(chat.PendingConfig) == 0 && !staleThinking {
-		return cached
+		return a.withAgyReasoning(chat, cached)
 	}
 	out := copyConfigOptions(cached)
 	if staleThinking {
@@ -835,7 +835,7 @@ func (a *App) chatConfigOptions(chat *Chat) []acp.ConfigOption {
 			out[i].CurrentValue = value
 		}
 	}
-	return out
+	return a.withAgyReasoning(chat, out)
 }
 
 func configHasChoice(option acp.ConfigOption, value string) bool {

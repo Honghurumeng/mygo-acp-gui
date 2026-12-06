@@ -13,13 +13,28 @@ import (
 	"strings"
 )
 
+// ListModels reads the endpoint's catalog for the settings panel, so the user
+// can start from what the endpoint serves and then edit the list. It uses the
+// same code path the bridge uses when it has no curated list. It needs no
+// listener: the settings panel calls the endpoint once, with its own timeout.
+func ListModels(config Config) ([]string, error) {
+	normalized, err := normalizeConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	normalized.Models = nil
+	return (&gateway{config: normalized}).listModels(nil)
+}
+
 // listModels reads the endpoint's catalog and returns the model IDs. OpenAI
-// lists GET <base>/models; Anthropic's API has no catalog call, so a name the
-// user typed in the base URL is the only source there — the settings panel
-// therefore suggests entering a model name for Anthropic endpoints, and an
-// empty list keeps agy's built-in fallback.
+// lists GET <base>/models; Anthropic's API has no catalog call, so the panel
+// suggests typing the ids there and an empty list keeps agy's built-in
+// fallback.
 func (b *gateway) listModels(r *http.Request) ([]string, error) {
-	ctx := r.Context()
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
 	switch b.config.Protocol {
 	case ProtocolAnthropic:
 		return b.anthropicModels(ctx)

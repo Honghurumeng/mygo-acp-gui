@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/settings"
 )
 
@@ -21,8 +22,13 @@ func (a *App) restoreSelection(chat *Chat) {
 	if len(selection.ConfigOptions) > 0 {
 		chat.PendingConfig = make(map[string]string, len(selection.ConfigOptions))
 		for id, value := range selection.ConfigOptions {
-			chat.PendingConfig[id] = value
+			if id != agyReasoningID {
+				chat.PendingConfig[id] = value
+			}
 		}
+	}
+	if chat.Agent.ID == agent.AgyID {
+		chat.agyReasoning = archive.ReasoningChoice{Model: selection.ConfigOptions["model"], Level: selection.ConfigOptions[agyReasoningID]}
 	}
 	if selection.Mode != "" {
 		chat.PendingMode = selection.Mode
@@ -67,6 +73,15 @@ func (a *App) rememberSelection(chat *Chat) {
 			}
 		}
 		selection.Mode = chat.PendingMode
+	}
+	if chat.Agent.ID == agent.AgyID {
+		if thinking := acp.ThinkingOption(a.chatConfigOptions(chat)); thinking != nil && thinking.ID == agyReasoningID && thinking.CurrentValue != agyReasoningDefault {
+			if selection.ConfigOptions == nil {
+				selection.ConfigOptions = make(map[string]string)
+			}
+			selection.ConfigOptions["model"] = chat.agyReasoning.Model
+			selection.ConfigOptions[agyReasoningID] = thinking.CurrentValue
+		}
 	}
 	if chat.Agent.ID == agent.PiID {
 		selection.SubagentModel = chat.SubagentModel

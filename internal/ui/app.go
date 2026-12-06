@@ -409,13 +409,18 @@ type App struct {
 	CodexProviderCompactPercentText string
 	CodexProviderEfforts            map[string]bool
 	CodexProviderNotice             string
-	// AgyProvider is the saved Gemini-compatible gateway for Antigravity;
-	// AgyProviderDraft is the panel's editable copy. The app writes the
-	// values to <data>/agy-provider.env and gives them only to new agy
-	// processes. An already connected session keeps its own environment.
-	AgyProvider       agyprovider.Config
-	AgyProviderDraft  agyprovider.Config
-	AgyProviderNotice string
+	// AgyProvider is the saved gateway for Antigravity; AgyProviderDraft is
+	// the panel's editable copy. The model list is a real list, so the panel
+	// edits entries (one id plus its thinking levels) instead of text; the
+	// draft's add field is what "Add model" reads. The app writes the values to
+	// <data>/agy-provider.env and gives them only to new agy processes. An
+	// already connected session keeps its own environment.
+	AgyProvider              agyprovider.Config
+	AgyProviderDraft         agyprovider.Config
+	AgyProviderModelEditing  int
+	AgyProviderModelInput    string
+	AgyProviderModelsFetch   string
+	AgyProviderNotice        string
 	// agyBridge is the loopback Gemini gateway of a provider that speaks
 	// another protocol. It starts on first use and stops with the app.
 	agyBridge agyBridge

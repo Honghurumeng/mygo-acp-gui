@@ -36,6 +36,9 @@ import (
 type Protocol string
 
 const (
+	// ProtocolGemini forwards Gemini requests and responses, with an optional
+	// override for the selected model's thinking settings.
+	ProtocolGemini    Protocol = "gemini"
 	ProtocolOpenAI    Protocol = "openai"
 	ProtocolAnthropic Protocol = "anthropic"
 )
@@ -61,8 +64,9 @@ const (
 
 // Config describes the endpoint the bridge talks to.
 type Config struct {
-	// Protocol is the endpoint's wire format. Only OpenAI and Anthropic are
-	// bridged; a Gemini endpoint is used directly by agy.
+	// Protocol is the endpoint's wire format. OpenAI and Anthropic are
+	// translated; Gemini is forwarded as is, which is only worth a listener
+	// when the settings panel serves a local model list.
 	Protocol Protocol
 	// Streaming is the streaming mode; empty means Auto.
 	Streaming StreamingMode
@@ -74,6 +78,11 @@ type Config struct {
 	APIKey string
 	// Headers are extra request headers, one "Name: Value" per line.
 	Headers string
+	// Models is the list the settings panel edits. When it is not nil the
+	// bridge serves exactly these ids and never calls the endpoint's catalog,
+	// so a gateway that cannot list its models (or lists the wrong ones) still
+	// gives the CLI a usable picker. Nil means read the endpoint's catalog.
+	Models []string
 	// HTTPClient sends the upstream requests. Nil uses a client with a
 	// 10-minute timeout so a long turn still finishes.
 	HTTPClient *http.Client
@@ -81,7 +90,7 @@ type Config struct {
 
 // Server is a running bridge. Close stops it.
 type Server struct {
-	listener net.Listener
+	gateway  *gateway
 	server   *http.Server
 	// URL is the Gemini gateway root agy has to be pointed at, for example
 	// http://127.0.0.1:53421/v1beta.
@@ -102,7 +111,7 @@ func Start(config Config) (*Server, error) {
 		return nil, fmt.Errorf("agybridge: listen: %w", err)
 	}
 	server := &Server{
-		listener: listener,
+		gateway: b,
 		server:   &http.Server{Handler: b.routes(), ReadHeaderTimeout: requestTimeout},
 		URL:      "http://" + listener.Addr().String() + "/v1beta",
 	}
@@ -124,7 +133,7 @@ func (s *Server) Close() error {
 
 func normalizeConfig(config Config) (Config, error) {
 	switch config.Protocol {
-	case ProtocolOpenAI, ProtocolAnthropic:
+	case ProtocolGemini, ProtocolOpenAI, ProtocolAnthropic:
 	default:
 		return Config{}, fmt.Errorf("agybridge: unsupported protocol %q", config.Protocol)
 	}
@@ -152,6 +161,7 @@ func normalizeConfig(config Config) (Config, error) {
 	}
 	config.BaseURL = base
 	config.APIKey = strings.TrimSpace(config.APIKey)
+	config.Models = normalizeModels(config.Models)
 	if config.HTTPClient == nil {
 		config.HTTPClient = &http.Client{Timeout: requestTimeout}
 	}
@@ -159,4 +169,23 @@ func normalizeConfig(config Config) (Config, error) {
 		return Config{}, err
 	}
 	return config, nil
+}
+
+// normalizeModels trims the ids, drops blanks and duplicates and keeps the
+// user's order, so the picker shows the list as it was edited.
+func normalizeModels(models []string) []string {
+	if models == nil {
+		return nil
+	}
+	out := make([]string, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	for _, model := range models {
+		model = strings.TrimSpace(model)
+		if model == "" || seen[model] {
+			continue
+		}
+		seen[model] = true
+		out = append(out, model)
+	}
+	return out
 }

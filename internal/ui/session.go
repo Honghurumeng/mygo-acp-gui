@@ -522,6 +522,19 @@ func (a *App) connectChat(chat *Chat) {
 		return
 	}
 	chat.Workspace = workspace
+	gateway, err := a.startAgyChatGateway(spec)
+	if err != nil {
+		chat.ConnectError = Tf("The local gateway did not start: %s", err.Error())
+		chat.clearPendingSession()
+		chat.pendingSend = false
+		if chat.onConnect != nil {
+			chat.onConnect(err)
+		}
+		return
+	}
+	if gateway != nil {
+		spec = agent.WithAgyGatewayURL(spec, gateway.server.URL)
+	}
 	// The pi delegate extension reads the composer's child model from a file
 	// this process is started with, so one conversation's pick never reaches
 	// another's agent. The copy keeps the catalog's Env slice untouched.
@@ -584,6 +597,9 @@ func (a *App) connectChat(chat *Chat) {
 			a.appendAgentLog(spec.ID, []byte("[protocol] "+err.Error()+"\n"))
 		}
 		cfg.OnExit = func(exit session.Exit) {
+			if gateway != nil {
+				_ = gateway.server.Close()
+			}
 			// The process is already gone and its descendants have been
 			// signalled; it no longer needs shutdown tracking.
 			a.appendAgentLog(spec.ID, []byte(fmt.Sprintf("[exit] expected=%t err=%v\n\n", exit.Expected, exit.Err)))
@@ -599,6 +615,9 @@ func (a *App) connectChat(chat *Chat) {
 			s, err = session.Start(ctx, cfg)
 		}
 		if err != nil {
+			if gateway != nil {
+				_ = gateway.server.Close()
+			}
 			a.appendAgentLog(spec.ID, []byte("connect failed: "+err.Error()+"\n"))
 			a.Post(func() {
 				if a.closed.Load() || !a.connectIsCurrent(chat, gen) {
@@ -647,6 +666,10 @@ func (a *App) connectChat(chat *Chat) {
 			default:
 			}
 			chat.Session = s
+			chat.agyGateway = gateway
+			if action == "load" && !wake {
+				chat.agyReasoning = a.archivedAgyReasoning(chat, sessionID)
+			}
 			chat.Info = s.Info()
 			a.cacheAgentConfigs(spec.ID, chat.Info.ConfigOptions)
 			a.cacheAgentModes(spec.ID, chat.Info.Modes, chat.Info.CurrentModeID)
@@ -679,6 +702,7 @@ func (a *App) connectChat(chat *Chat) {
 				chat.Title = title
 			}
 			a.rememberArchivedSession(chat)
+			a.rememberAgyReasoning(chat)
 			if name := a.archivedShowName(chat.Agent.ID, chat.Info.SessionID); name != "" {
 				chat.Title = name
 			}
@@ -1005,6 +1029,7 @@ func (a *App) sendChat(chat *Chat) bool {
 	// @ mentions already sit in the text as @workspace/path. The agent reads
 	// those files itself, so no resource or resource_link blocks are sent.
 
+	a.prepareAgyReasoning(chat)
 	go func() {
 		res, err := s.PromptContent(context.Background(), blocks)
 		a.Post(func() {
@@ -1038,6 +1063,10 @@ func (a *App) stop() {
 func (a *App) setConfigOption(id, value string) {
 	chat := a.activeChat()
 	if chat == nil || chat.taskActive || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" {
+		return
+	}
+	if chat.Agent.ID == agent.AgyID && id == agyReasoningID {
+		a.setAgyReasoning(chat, value)
 		return
 	}
 	if chat.Session == nil {
@@ -1166,6 +1195,7 @@ func (a *App) newSession() {
 			a.cacheAgentModes(chat.Agent.ID, info.Modes, info.CurrentModeID)
 			a.rememberSelection(chat)
 			a.rememberArchivedSession(chat)
+			a.rememberAgyReasoning(chat)
 		})
 	}()
 }
@@ -1244,6 +1274,7 @@ func (a *App) loadHistory(sessionID, title, cwd string) {
 				return
 			}
 			chat.Info = newInfo
+			chat.agyReasoning = a.archivedAgyReasoning(chat, sessionID)
 			a.cacheAgentConfigs(chat.Agent.ID, newInfo.ConfigOptions)
 			a.cacheAgentModes(chat.Agent.ID, newInfo.Modes, newInfo.CurrentModeID)
 			if cwd != "" {

@@ -135,7 +135,7 @@ func TestStartRejectsBadConfig(t *testing.T) {
 		config Config
 		want   string
 	}{
-		{"protocol", Config{Protocol: "gemini", BaseURL: "https://api.example.com"}, "unsupported protocol"},
+		{"protocol", Config{Protocol: "grpc", BaseURL: "https://api.example.com"}, "unsupported protocol"},
 		{"streaming", Config{Protocol: ProtocolOpenAI, Streaming: "sometimes", BaseURL: "https://api.example.com"}, "unsupported streaming mode"},
 		{"tools", Config{Protocol: ProtocolOpenAI, Tools: "maybe", BaseURL: "https://api.example.com"}, "unsupported tool policy"},
 		{"no url", Config{Protocol: ProtocolOpenAI}, "base URL is required"},
@@ -690,6 +690,61 @@ func TestBridgeServesAnthropicEndpoint(t *testing.T) {
 	}
 }
 
+func TestBridgeServesSlashedModelID(t *testing.T) {
+	// An OpenAI-compatible catalog spells model names as "vendor/model", and
+	// agy puts the picked name verbatim into its path. Rejecting the slash made
+	// every turn of such a model answer "unknown gateway route".
+	endpoint := newFakeEndpoint(t)
+	endpoint.reply = func(recordedRequest) (int, string) {
+		return http.StatusOK, `{"id":"chatcmpl-1","object":"chat.completion","created":0,"model":"deepseek/deepseek-v4.1-flash",
+		  "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
+		  "content":"slashed model reply"}}],
+		  "usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`
+	}
+	server := startBridge(t, Config{
+		BaseURL:   endpoint.server.URL,
+		Streaming: StreamingAlways,
+		Models:    []string{"deepseek/deepseek-v4.1-flash"},
+	})
+
+	response, err := http.Post(server.URL+"/models/deepseek/deepseek-v4.1-flash:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(geminiTurn("say hi")))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("status = %d: %s", response.StatusCode, body)
+	}
+	var text strings.Builder
+	for _, frame := range readStream(t, response.Body) {
+		candidates, _ := frame["candidates"].([]any)
+		for _, raw := range candidates {
+			candidate, _ := raw.(map[string]any)
+			content, _ := candidate["content"].(map[string]any)
+			parts, _ := content["parts"].([]any)
+			for _, rawPart := range parts {
+				part, _ := rawPart.(map[string]any)
+				if value, ok := part["text"].(string); ok {
+					text.WriteString(value)
+				}
+			}
+		}
+	}
+	if text.String() != "slashed model reply" {
+		t.Fatalf("text = %q", text.String())
+	}
+	// The upstream request must carry the whole id, not just its last segment.
+	requests := endpoint.recorded()
+	if len(requests) != 1 {
+		t.Fatalf("endpoint calls = %d", len(requests))
+	}
+	if model, _ := requests[0].body["model"].(string); model != "deepseek/deepseek-v4.1-flash" {
+		t.Errorf("upstream model = %q", model)
+	}
+}
+
 func TestParseModelPath(t *testing.T) {
 	for _, tc := range []struct {
 		path   string
@@ -699,9 +754,16 @@ func TestParseModelPath(t *testing.T) {
 	}{
 		{"/v1beta/models/gemini-1:streamGenerateContent", "gemini-1", streamAction, true},
 		{"/v1beta/models/gemini-1:generateContent", "gemini-1", generateAction, true},
-		{"/v1/models/models/gemini-1:generateContent", "models/gemini-1", generateAction, false},
-		{"/v1beta/models/:generateContent", "", generateAction, false},
-		{"/v1beta/models/a/b:generateContent", "", "", false},
+		// A model id may carry slashes: agy puts the id from the model list
+		// verbatim into the path, and OpenAI-compatible catalogs spell names
+		// as "vendor/model".
+		{"/v1beta/models/deepseek/deepseek-v4.1-flash:streamGenerateContent", "deepseek/deepseek-v4.1-flash", streamAction, true},
+		{"/v1/models/models/gemini-1:generateContent", "models/gemini-1", generateAction, true},
+		{"/v1beta/models/:generateContent", "", "", false},
+		{"/v1beta/models/a//b:generateContent", "", "", false},
+		{"/v1beta/models/a/../b:generateContent", "", "", false},
+		{"/v1beta/models/..:generateContent", "", "", false},
+		{"/v1beta/models/a\\b:generateContent", "", "", false},
 		{"/v1beta/models/a:countTokens", "", "", false},
 		{"/v1beta/other", "", "", false},
 	} {
@@ -736,5 +798,257 @@ func TestBridgeStopsWithClose(t *testing.T) {
 	// The port is closed: the request must fail instead of reaching the fake.
 	if _, err := client.Get(url + "/models"); err == nil {
 		t.Fatal("the bridge still listens after Close")
+	}
+}
+
+func TestBridgeServesCuratedModels(t *testing.T) {
+	// A curated list wins over the endpoint's catalog: agy gets exactly these
+	// ids and no upstream model call happens at all.
+	endpoint := newFakeEndpoint(t)
+	endpoint.models = []string{"from-endpoint-1", "from-endpoint-2"}
+	server := startBridge(t, Config{BaseURL: endpoint.server.URL, Models: []string{" curated-a ", "curated-b", "curated-a", ""}})
+
+	response, err := http.Get(server.URL + "/models?pageSize=1000")
+	if err != nil {
+		t.Fatalf("models: %v", err)
+	}
+	defer response.Body.Close()
+	var list struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(list.Models) != 2 || list.Models[0].Name != "models/curated-a" || list.Models[1].Name != "models/curated-b" {
+		t.Fatalf("models = %+v", list.Models)
+	}
+	if requests := endpoint.recorded(); len(requests) != 0 {
+		t.Fatalf("the bridge called the endpoint's catalog: %+v", requests)
+	}
+}
+
+func TestBridgeEmptyCuratedListServesNothing(t *testing.T) {
+	// An explicitly empty list is a decision, not a fallback: agy must see no
+	// models instead of the endpoint's catalog.
+	endpoint := newFakeEndpoint(t)
+	endpoint.models = []string{"from-endpoint"}
+	server := startBridge(t, Config{BaseURL: endpoint.server.URL, Models: []string{}})
+
+	response, err := http.Get(server.URL + "/models")
+	if err != nil {
+		t.Fatalf("models: %v", err)
+	}
+	defer response.Body.Close()
+	var list struct {
+		Models []any `json:"models"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(list.Models) != 0 {
+		t.Fatalf("models = %+v", list.Models)
+	}
+	if requests := endpoint.recorded(); len(requests) != 0 {
+		t.Fatalf("the bridge called the endpoint's catalog: %+v", requests)
+	}
+}
+
+func TestBridgeForwardsGeminiTurnsUnchanged(t *testing.T) {
+	// The Gemini protocol exists for the curated list; the turn itself must
+	// reach the endpoint as agy wrote it and come back unchanged.
+	var (
+		mu     sync.Mutex
+		seen   []recordedRequest
+		hits   = 0
+		stream string
+	)
+	stream = "data: " + `{"candidates":[{"content":{"parts":[{"text":"native gemini"}]},"finishReason":"STOP","index":0}]}` + "\n\n"
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, recordedRequest{method: r.Method, path: r.URL.Path, raw: string(raw), header: r.Header.Clone()})
+		hits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))
+	defer endpoint.Close()
+
+	server := startBridge(t, Config{Protocol: ProtocolGemini, BaseURL: endpoint.URL, Models: []string{"gemini-curated"}})
+	response, err := http.Post(server.URL+"/models/gemini-curated:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	if !strings.Contains(string(body), "native gemini") {
+		t.Fatalf("body = %q", body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 1 {
+		t.Fatalf("endpoint hits = %d", hits)
+	}
+	if seen[0].path != "/models/gemini-curated:streamGenerateContent" {
+		t.Fatalf("path = %q", seen[0].path)
+	}
+	if !strings.Contains(seen[0].raw, `"contents"`) {
+		t.Fatalf("body = %q", seen[0].raw)
+	}
+}
+
+func TestListModelsReadsEndpointCatalog(t *testing.T) {
+	endpoint := newFakeEndpoint(t)
+	endpoint.models = []string{"zeta", "alpha"}
+	models, err := ListModels(Config{Protocol: ProtocolOpenAI, BaseURL: endpoint.server.URL})
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 || models[0] != "alpha" || models[1] != "zeta" {
+		t.Fatalf("models = %v", models)
+	}
+}
+
+// TestBridgeRelaysReasoningContent covers an OpenAI-compatible endpoint that
+// reports its thinking in `reasoning_content`. The translation library treats
+// that field as an unsupported extension and refuses the whole turn, which used
+// to end every answer with "translation stream is closed".
+func TestBridgeRelaysReasoningContent(t *testing.T) {
+	endpoint := newFakeEndpoint(t)
+	endpoint.reply = func(request recordedRequest) (int, string) {
+		if stream, _ := request.body["stream"].(bool); stream {
+			return http.StatusOK, "data: " + `{"id":"c","object":"chat.completion.chunk","created":0,"model":"test-alpha","choices":[{"index":0,"delta":{"reasoning_content":"thinking it over"}}]}` + "\n\n" +
+				"data: " + `{"id":"c","object":"chat.completion.chunk","created":0,"model":"test-alpha","choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}` + "\n\n"
+		}
+		return http.StatusOK, `{"id":"chatcmpl-1","object":"chat.completion","created":0,"model":"test-alpha",
+		  "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"pong",
+		  "reasoning_content":"thinking it over"}}],
+		  "usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}`
+	}
+
+	for _, mode := range []StreamingMode{StreamingAuto, StreamingAlways} {
+		server := startBridge(t, Config{BaseURL: endpoint.server.URL, Streaming: mode})
+		response, err := http.Post(server.URL+"/models/test-alpha:streamGenerateContent?alt=sse",
+			"application/json", strings.NewReader(geminiTurn("say hi")))
+		if err != nil {
+			t.Fatalf("turn: %v", err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			raw, _ := io.ReadAll(response.Body)
+			t.Fatalf("mode %s: status = %d body = %s", mode, response.StatusCode, raw)
+		}
+		var text, thought strings.Builder
+		for _, frame := range readStream(t, response.Body) {
+			candidates, _ := frame["candidates"].([]any)
+			for _, raw := range candidates {
+				candidate, _ := raw.(map[string]any)
+				content, _ := candidate["content"].(map[string]any)
+				parts, _ := content["parts"].([]any)
+				for _, rawPart := range parts {
+					part, _ := rawPart.(map[string]any)
+					value, _ := part["text"].(string)
+					if isThought, _ := part["thought"].(bool); isThought {
+						thought.WriteString(value)
+						continue
+					}
+					text.WriteString(value)
+				}
+			}
+		}
+		if text.String() != "pong" {
+			t.Errorf("mode %s: text = %q", mode, text.String())
+		}
+		if thought.String() != "thinking it over" {
+			t.Errorf("mode %s: thought = %q", mode, thought.String())
+		}
+	}
+}
+
+// TestBridgeDropsDisabledThinking covers the gateway mode's
+// `thinkingConfig.thinkingBudget = 0`: the translation turns it into
+// `reasoning_effort: "none"`, a value endpoints spell differently or reject, so
+// the bridge leaves the control out.
+func TestBridgeDropsDisabledThinking(t *testing.T) {
+	endpoint := newFakeEndpoint(t)
+	server := startBridge(t, Config{BaseURL: endpoint.server.URL, Streaming: StreamingAlways})
+
+	response, err := http.Post(server.URL+"/models/test-alpha:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(geminiTurn("say hi")))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	readStream(t, response.Body)
+	requests := endpoint.recorded()
+	if len(requests) != 1 {
+		t.Fatalf("upstream calls = %d", len(requests))
+	}
+	if effort, ok := requests[0].body["reasoning_effort"]; ok {
+		t.Errorf("reasoning_effort reached the endpoint: %v", effort)
+	}
+	if reasoning, ok := requests[0].body["reasoning"]; ok {
+		t.Errorf("reasoning control reached the endpoint: %v", reasoning)
+	}
+
+	// A real thinking level still has to reach the endpoint.
+	picked := geminiTurn("say hi")
+	picked = strings.Replace(picked, `{"includeThoughts":false,"thinkingBudget":0}`, `{"includeThoughts":true,"thinkingLevel":"HIGH"}`, 1)
+	response, err = http.Post(server.URL+"/models/test-alpha:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(picked))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	readStream(t, response.Body)
+	requests = endpoint.recorded()
+	if len(requests) != 2 {
+		t.Fatalf("upstream calls = %d", len(requests))
+	}
+	if requests[1].body["reasoning_effort"] != "high" {
+		t.Errorf("reasoning_effort = %v, want high", requests[1].body["reasoning_effort"])
+	}
+}
+
+// TestBridgeKeepsIncludeThoughtsForMessages covers the one target that can
+// express whether reasoning text is shown. Chat Completions cannot, so there it
+// is dropped and the endpoint's reasoning is relayed as a Gemini thought; for
+// Messages the flag reaches the endpoint unchanged.
+func TestBridgeKeepsIncludeThoughtsForMessages(t *testing.T) {
+	endpoint := newFakeEndpoint(t)
+	endpoint.reply = func(recordedRequest) (int, string) {
+		return http.StatusOK, `{"id":"msg_1","type":"message","role":"assistant","model":"test-alpha",
+		  "content":[{"type":"text","text":"hello from messages"}],"stop_reason":"end_turn",
+		  "usage":{"input_tokens":3,"output_tokens":2}}`
+	}
+	server := startBridge(t, Config{Protocol: ProtocolAnthropic, BaseURL: endpoint.server.URL, Streaming: StreamingAlways})
+
+	// A disabled budget is dropped for every target; a display flag without a
+	// budget is the one control Messages can carry.
+	turn := `{"contents":[{"role":"user","parts":[{"text":"say hi"}]}],
+	  "generationConfig":{"maxOutputTokens":256,"thinkingConfig":{"includeThoughts":false}}}`
+	response, err := http.Post(server.URL+"/models/test-alpha:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(turn))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	readStream(t, response.Body)
+	requests := endpoint.recorded()
+	if len(requests) != 1 {
+		t.Fatalf("upstream calls = %d", len(requests))
+	}
+	thinking, _ := requests[0].body["thinking"].(map[string]any)
+	if requests[0].body["thinking"] == nil {
+		t.Fatalf("thinking control missing: %+v", requests[0].body)
+	}
+	if thinking["display"] != "omitted" {
+		t.Errorf("thinking = %+v, want display omitted for includeThoughts=false", thinking)
+	}
+	if _, ok := requests[0].body["reasoning_effort"]; ok {
+		t.Errorf("Chat control leaked into Messages: %+v", requests[0].body)
 	}
 }

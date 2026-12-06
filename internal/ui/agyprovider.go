@@ -14,9 +14,10 @@ const settingsSectionAgyProvider = "agy-provider"
 // agyProvider returns the saved provider when it is enabled and valid. A
 // disabled or broken entry keeps agy on its own login and endpoint.
 //
-// An endpoint that speaks another protocol than agy's gateway gets a loopback
-// bridge: the returned config carries the bridge's URL, so the launch spec, the
-// generated env file and the discovery probe all point agy at it.
+// An endpoint that speaks another protocol than agy's gateway, or one whose
+// model list the panel curates, gets a loopback bridge: the returned config
+// carries the bridge's URL, so the launch spec, the generated env file and the
+// discovery probe all point agy at it.
 func (a *App) agyProvider() *agyprovider.Config {
 	if !a.AgyProvider.HasOverrides() {
 		return nil
@@ -25,7 +26,7 @@ func (a *App) agyProvider() *agyprovider.Config {
 	if err := config.Validate(); err != nil {
 		return nil
 	}
-	if config.NeedsBridge() {
+	if needsAgyBridge(config) {
 		url, err := a.agyGatewayURL(config)
 		if err != nil {
 			return nil
@@ -60,7 +61,7 @@ func (a *App) refreshAgyEnvFile() error {
 		return nil
 	}
 	config := a.AgyProvider.Normalize()
-	if config.NeedsBridge() {
+	if needsAgyBridge(config) {
 		url, err := a.agyGatewayURL(config)
 		if err != nil {
 			return err
@@ -74,6 +75,9 @@ func (a *App) refreshAgyEnvFile() error {
 // Closing and reopening the panel therefore discards unsaved edits.
 func (a *App) loadAgyProviderDraft() {
 	a.AgyProviderDraft = a.AgyProvider.Normalize()
+	a.AgyProviderModelEditing = -1
+	a.AgyProviderModelInput = ""
+	a.AgyProviderModelsFetch = ""
 	a.AgyProviderNotice = ""
 }
 
@@ -82,6 +86,8 @@ func (a *App) loadAgyProviderDraft() {
 // already connected session keeps the environment it started with.
 func (a *App) saveAgyProvider() {
 	draft := a.AgyProviderDraft.Normalize()
+	// The editor owns the entries; Models is derived from them.
+	draft.Models = agyprovider.ModelIDs(draft.ModelEntries)
 	if err := draft.Validate(); err != nil {
 		a.AgyProviderNotice = "⚠ " + err.Error()
 		return
@@ -89,7 +95,7 @@ func (a *App) saveAgyProvider() {
 	// A provider that newly needs a bridge starts one before the settings are
 	// saved, so a broken base URL or header is reported here instead of at the
 	// next launch. The bridge is reused when nothing relevant changed.
-	if draft.NeedsBridge() {
+	if needsAgyBridge(draft) {
 		if _, err := a.agyGatewayURL(draft); err != nil {
 			a.AgyProviderNotice = "⚠ " + Tf("The local gateway did not start: %s", err.Error())
 			return
@@ -204,15 +210,18 @@ func (a *App) agyProviderBasePlaceholder() string {
 	return "https://your-custom-provider.com/v1beta"
 }
 
-// agyProviderModelNote explains where the model list comes from.
+// agyProviderModelNote explains where an empty model list comes from.
 func (a *App) agyProviderModelNote() string {
+	if len(a.agyDraftModels()) > 0 {
+		return T("agy is served exactly this list. The endpoint's own catalog is not read, so a model that is not here cannot be picked.")
+	}
 	switch a.AgyProviderDraft.EffectiveProtocol() {
 	case agyprovider.ProtocolOpenAI:
-		return T("Model list: the bridge reads GET <base>/models and hands it to agy. If that call fails, agy keeps its three built-in gateway models, so name a model the endpoint serves.")
+		return T("Model list: with the editor empty, the local gateway reads GET <base>/models and hands it to agy. If that call fails, agy keeps its three built-in gateway models, so fetching or typing the ids here is the reliable choice.")
 	case agyprovider.ProtocolAnthropic:
-		return T("Model list: Anthropic's API has no catalog call, so agy keeps its three built-in gateway models. Add the model id in agy's own model picker after the session starts.")
+		return T("Model list: Anthropic's API has no catalog call, so type the model ids here. With the editor empty agy keeps its three built-in gateway models.")
 	}
-	return T("Model list: the endpoint's GET /v1beta/models (or /v1/models). If it is unavailable, agy offers three built-in gateway models.")
+	return T("Model list: with the editor empty, agy reads GET <base>/models itself. Fetching here fills the editor from the same endpoint, and saving serves that list instead. If the endpoint lists nothing, agy offers three built-in gateway models.")
 }
 
 func agyProviderProtocolLabel(protocol agyprovider.Protocol) string {
@@ -296,7 +305,30 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 		if base.Changed() {
 			a.AgyProviderNotice = ""
 		}
-		mutedText(c, a.agyProviderModelNote(), 9)
+
+		mui.Column(c).Gap(4).Children(func() {
+			settingsHeading(c, T("Models"), T("The list agy shows in its model picker. When it is not empty, agy gets exactly these ids and this endpoint's own catalog is not read; when it is empty, agy asks the endpoint (Gemini) or the local gateway (OpenAI, Anthropic). Fetch fills the list from the endpoint once, so you can start from what it serves and then remove entries."))
+			a.agyProviderModelList(c)
+			mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
+				fetching := a.fetchingAgyModels()
+				fetch := quietButton(c, T("Fetch models"))
+				fetch.Disabled(fetching)
+				if fetch.Clicked() && !fetching {
+					a.fetchAgyModels()
+				}
+				clear := quietButton(c, T("Clear list"))
+				clear.Disabled(len(a.AgyProviderDraft.ModelEntries) == 0)
+				if clear.Clicked() {
+					a.setAgyDraftModels(nil)
+					a.AgyProviderModelEditing = -1
+					a.AgyProviderNotice = ""
+				}
+				if status := a.agyModelFetchStatus(); status != "" {
+					caption(c, status)
+				}
+			})
+			mutedText(c, a.agyProviderModelNote(), 9)
+		})
 
 		settingsHeading(c, T("API key"), T("Sent as Authorization: Bearer. Optional when the gateway authenticates with a header instead. It is stored in settings.json (mode 0600) and in the generated env file, never in a command line."))
 		key := mui.TextInput(c, &a.AgyProviderDraft.APIKey).
@@ -354,4 +386,126 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			}
 		}
 	})
+}
+
+// agyProviderModelList draws the model list as rows: the id, a levels line and
+// per-row actions. A row expands into the thinking levels the model accepts,
+// which are what the bridge forwards as the endpoint's reasoning effort.
+func (a *App) agyProviderModelList(c *mui.Context) {
+	t := c.Theme()
+	entries := a.AgyProviderDraft.ModelEntries
+	mui.Column(c).Gap(1).Children(func() {
+		if len(entries) == 0 {
+			mutedText(c, T("No models yet. Add one below, or fetch the endpoint's catalog."), 9)
+		}
+		for i, entry := range entries {
+			i, entry := i, entry
+			row := mui.Column(c).Gap(2).FillWidth().Padding(6, 8).Radius(6)
+			if i == a.AgyProviderModelEditing {
+				row.Background(t.Surface)
+			}
+			row.Children(func() {
+				mui.Row(c).FillWidth().Gap(8).AlignItems(mui.Center).Children(func() {
+					mui.Text(c, entry.ID).
+						FontSize(10).Bold().Grow(1).MinWidth(0).Shrink(1).SingleLine().
+						Tooltip(entry.ID)
+					levels := quietButton(c, T("Thinking levels")).FontSize(9)
+					levels.Label(Tf("Edit thinking levels for %s", entry.ID))
+					if len(entry.Levels) > 0 {
+						levels.Border(1, t.Accent)
+					} else {
+						levels.Border(1, t.Border)
+					}
+					if levels.Clicked() {
+						if a.AgyProviderModelEditing == i {
+							a.AgyProviderModelEditing = -1
+						} else {
+							a.AgyProviderModelEditing = i
+						}
+					}
+					remove := quietButton(c, T("Remove")).FontSize(9).TextColor(t.Danger)
+					remove.Label(Tf("Remove %s from the model list", entry.ID))
+					if remove.Clicked() {
+						a.agyRemoveModel(i)
+					}
+				})
+				mutedText(c, agyModelLevelsLabel(entry), 9)
+				if i == a.AgyProviderModelEditing {
+					a.agyProviderModelLevels(c, i, entry)
+				}
+			})
+		}
+	})
+	mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
+		input := mui.TextInput(c, &a.AgyProviderModelInput).
+			Label(T("Model id")).
+			Placeholder("vendor/model-id")
+		if input.Changed() {
+			a.AgyProviderNotice = ""
+		}
+		if input.Submitted() && strings.TrimSpace(a.AgyProviderModelInput) != "" {
+			a.agyAddModel()
+		}
+		add := quietButton(c, T("Add model"))
+		add.Disabled(strings.TrimSpace(a.AgyProviderModelInput) == "")
+		if add.Clicked() {
+			a.agyAddModel()
+		}
+	})
+}
+
+// agyProviderModelLevels draws one model's thinking levels as toggles. An empty
+// selection means the endpoint decides, which is what a model the endpoint does
+// not report levels for needs.
+func (a *App) agyProviderModelLevels(c *mui.Context, index int, entry agyprovider.ModelEntry) {
+	t := c.Theme()
+	mui.Row(c).Gap(6).Wrap().AlignItems(mui.Center).Children(func() {
+		for _, level := range agyprovider.ReasoningLevels {
+			level := level
+			selected := containsLevel(entry.Levels, level)
+			choice := quietButton(c, agyReasoningTitle(level)).FontSize(9).Role(mui.RoleCheckBox).AccessSelected(selected)
+			if selected {
+				choice.Background(t.Accent).TextColor(t.AccentText)
+			} else {
+				choice.Border(1, t.Border)
+			}
+			if choice.Clicked() {
+				a.agyToggleModelLevel(index, level)
+			}
+		}
+	})
+	mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
+		all := quietButton(c, T("Use for every model")).FontSize(9)
+		all.Disabled(len(a.AgyProviderDraft.ModelEntries) == 0)
+		if all.Clicked() {
+			a.agySetAllModelLevels(entry.Levels)
+		}
+		clear := quietButton(c, T("Endpoint default")).FontSize(9)
+		clear.Disabled(len(entry.Levels) == 0)
+		if clear.Clicked() {
+			a.agySetModelLevels(index, nil)
+		}
+		caption(c, T("The picked level is what the endpoint receives as its reasoning effort."))
+	})
+}
+
+// agySetModelLevels replaces one model's level list.
+func (a *App) agySetModelLevels(index int, levels []string) {
+	entries := append([]agyprovider.ModelEntry(nil), a.AgyProviderDraft.ModelEntries...)
+	if index < 0 || index >= len(entries) {
+		return
+	}
+	entries[index].Levels = agyprovider.NormalizeReasons(levels)
+	a.setAgyDraftModels(entries)
+	a.AgyProviderNotice = ""
+}
+
+// containsLevel reports whether one level list already holds a level.
+func containsLevel(levels []string, want string) bool {
+	for _, level := range levels {
+		if level == want {
+			return true
+		}
+	}
+	return false
 }

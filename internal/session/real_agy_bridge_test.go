@@ -146,3 +146,65 @@ func TestRealAgyOpenAIBridge(t *testing.T) {
 		t.Fatal("the endpoint received no calls")
 	}
 }
+
+// TestRealAgyCuratedModels is an opt-in check that agy's model picker follows
+// the list the settings panel edits, including for a Gemini-protocol provider
+// that would otherwise be called directly.
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyCuratedModels -v -count=1
+func TestRealAgyCuratedModels(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	var hits int
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"gemini reply"}]},"finishReason":"STOP","index":0}]}`+"\r\n\r\n")
+	}))
+	defer endpoint.Close()
+
+	gateway, err := agybridge.Start(agybridge.Config{
+		Protocol: agybridge.ProtocolGemini,
+		BaseURL:  endpoint.URL,
+		Models:   []string{"curated-one", "curated-two"},
+	})
+	if err != nil {
+		t.Fatalf("start bridge: %v", err)
+	}
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolGemini,
+		BaseURL:  gateway.URL,
+		Models:   []string{"curated-one", "curated-two"},
+	})
+	if err != nil {
+		t.Fatalf("launch spec: %v", err)
+	}
+	s, err := Start(ctx, Config{Launch: spec, Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatalf("start agy: %v", err)
+	}
+	defer closeSession(t, s)
+
+	model := s.Info().ConfigOption("model")
+	if model == nil {
+		t.Fatal("no model option")
+	}
+	var got []string
+	for _, option := range model.Options {
+		got = append(got, option.Value)
+	}
+	want := []string{"curated-one", "curated-two"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("models = %v, want %v", got, want)
+	}
+	if hits != 0 {
+		t.Fatalf("the bridge queried the endpoint's catalog %d times", hits)
+	}
+}
