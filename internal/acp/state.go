@@ -47,15 +47,21 @@ func ThinkingOption(options []ConfigOption) *ConfigOption {
 		}
 	}
 	for i := range options {
-		option := &options[i]
-		category := strings.ToLower(option.Category)
-		id := strings.ToLower(option.ID)
-		if strings.Contains(category, "thought") || strings.Contains(category, "reason") ||
-			strings.Contains(id, "thought") || strings.Contains(id, "reason") || strings.Contains(id, "effort") {
-			return option
+		if IsThinkingOption(options[i]) {
+			return &options[i]
 		}
 	}
 	return nil
+}
+
+// IsThinkingOption reports whether an option carries reasoning effort, using
+// the same id and category matches as ThinkingOption. Callers that render
+// choices use it to treat an effort label differently from a model label.
+func IsThinkingOption(option ConfigOption) bool {
+	category := strings.ToLower(option.Category)
+	id := strings.ToLower(option.ID)
+	return strings.Contains(category, "thought") || strings.Contains(category, "reason") ||
+		strings.Contains(id, "thought") || strings.Contains(id, "reason") || strings.Contains(id, "effort")
 }
 
 // Mode is one permission/session mode an agent offers.

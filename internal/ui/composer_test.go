@@ -862,6 +862,108 @@ func TestDraftModelUsesCachedThinkingLevels(t *testing.T) {
 	}
 }
 
+// pi-acp names its thought_level choices "Thinking: high", so the panel would
+// draw a column that already says Thinking with every row repeating it, and a
+// chip reading "provider/model · Thinking: high". The prefix is stripped for
+// effort options only, and an agent that sends a bare level or its own casing
+// is left alone.
+func TestThinkingChoicesDropRepeatedPrefix(t *testing.T) {
+	cases := []struct {
+		name   string
+		option acp.ConfigOption
+		label  string
+		value  string
+		want   string
+	}{
+		{
+			name:   "pi-acp prefix",
+			option: acp.ConfigOption{ID: "thought_level", Category: "thought_level"},
+			label:  "Thinking: high",
+			value:  "high",
+			want:   "high",
+		},
+		{
+			name:   "codex capitalized level",
+			option: acp.ConfigOption{ID: "reasoning_effort", Category: "thought_level"},
+			label:  "High",
+			value:  "high",
+			want:   "High",
+		},
+		{
+			name:   "prefixed model stays",
+			option: acp.ConfigOption{ID: "model", Category: "model"},
+			label:  "Thinking: demo/small",
+			value:  "demo/small",
+			want:   "Thinking: demo/small",
+		},
+	}
+	for _, tc := range cases {
+		option := tc.option
+		option.Type = "select"
+		option.CurrentValue = tc.value
+		option.Options = []acp.ConfigOptionValue{{Value: tc.value, Name: tc.label}}
+		if got := configChoiceName(&option, tc.value); got != tc.want {
+			t.Errorf("%s: label = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// thinkingChoiceLabel only rewrites the repeating prefix; a label made of
+// nothing but the prefix falls back to the value it names.
+func TestThinkingChoiceLabelEdgeCases(t *testing.T) {
+	cases := []struct{ label, value, want string }{
+		{"Thinking: xhigh", "xhigh", "xhigh"},
+		{"thinking: low", "low", "low"},
+		{"Thinking:", "high", "high"},
+		{"", "high", ""},
+		{"Think harder", "high", "Think harder"},
+	}
+	for _, tc := range cases {
+		if got := thinkingChoiceLabel(tc.label, tc.value); got != tc.want {
+			t.Errorf("thinkingChoiceLabel(%q) = %q, want %q", tc.label, got, tc.want)
+		}
+	}
+}
+
+// The pi-acp shaped labels must not leak into the chip either: the panel row
+// and the chip both read the stripped level, while the value sent back to the
+// agent stays the id it advertised.
+func TestPrefixedThinkingLevelsRenderBareInPanelAndChip(t *testing.T) {
+	app, tt := newFakeApp(t)
+	chat := current(app)
+	app.AgentConfigs["fake"] = []acp.ConfigOption{
+		{
+			ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: "demo/small",
+			Options: []acp.ConfigOptionValue{{Value: "demo/small", Name: "demo/small"}},
+		},
+		{
+			ID: "thought_level", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "high",
+			Options: []acp.ConfigOptionValue{
+				{Value: "low", Name: "Thinking: low"},
+				{Value: "high", Name: "Thinking: high"},
+				{Value: "max", Name: "Thinking: max"},
+			},
+		},
+	}
+	chat.ModelOpen = true
+	tt.Frame()
+
+	if tt.HasText("Thinking: high") {
+		t.Errorf("panel repeats the Thinking prefix; texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Agent and model: demo/small · high"); !ok {
+		t.Errorf("chip keeps the prefix; texts: %q", tt.Texts())
+	}
+
+	if err := tt.Click("max"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := chat.PendingConfig["thought_level"]; got != "max" {
+		t.Errorf("pending thinking = %q, want max", got)
+	}
+}
+
 // Startup compares the agent's model list with model-config.json: known models
 // are not switched again, new ones are read and persisted for the next run.
 func TestConfigProbeSweepsOnlyNewModels(t *testing.T) {

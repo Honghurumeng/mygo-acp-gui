@@ -825,15 +825,46 @@ func providerOf(value string) string {
 	return ""
 }
 
+// configChoiceName is the label of one choice. pi-acp names its thought_level
+// choices "Thinking: high", which repeats the column the client draws them in
+// and the chip that already reads "model · high"; the redundant prefix is
+// stripped here so pi lines up with the agents that send a bare "High". An
+// option that carries nothing but the prefix falls back to the raw value.
 func configChoiceName(option *acp.ConfigOption, value string) string {
-	if option != nil {
-		for _, choice := range option.Options {
-			if choice.Value == value {
-				return firstNonEmpty(choice.Name, choice.Value)
+	if option == nil {
+		return value
+	}
+	for _, choice := range option.Options {
+		if choice.Value == value {
+			name := firstNonEmpty(choice.Name, choice.Value)
+			if acp.IsThinkingOption(*option) {
+				name = thinkingChoiceLabel(name, value)
 			}
+			return name
 		}
 	}
 	return value
+}
+
+// thinkingChoiceLabel drops the "Thinking:" / "Thinking " prefix an agent put
+// in front of a reasoning level. Only a real separator counts, so a level that
+// happens to start with the same letters is kept as is. A label that carries
+// nothing but the prefix falls back to the value it names.
+func thinkingChoiceLabel(name, value string) string {
+	const prefix = "thinking"
+	trimmed := strings.TrimSpace(name)
+	if len(trimmed) <= len(prefix) || !strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		return name
+	}
+	rest := trimmed[len(prefix):]
+	if rest[0] != ':' && rest[0] != ' ' {
+		return name
+	}
+	rest = strings.TrimSpace(strings.TrimPrefix(rest, ":"))
+	if rest == "" {
+		return value
+	}
+	return rest
 }
 
 func configOptionLabel(option acp.ConfigOption) string {
