@@ -475,11 +475,15 @@ type App struct {
 	QuickMessages []settings.QuickMessage
 	// The settings editor's draft. QuickMessageEditing marks an edit of
 	// QuickMessageEditIndex; otherwise Save appends a new message.
-	QuickMessageTitle     string
-	QuickMessageText      string
-	QuickMessageEditing   bool
-	QuickMessageEditIndex int
-	QuickMessageNotice    string
+	// QuickMessageEditorHeight is how tall the message box is in DIPs, which
+	// the user drags by the grip above it. Zero keeps its built-in height; the
+	// value is persisted with the other quick message settings.
+	QuickMessageTitle        string
+	QuickMessageText         string
+	QuickMessageEditorHeight float32
+	QuickMessageEditing      bool
+	QuickMessageEditIndex    int
+	QuickMessageNotice       string
 
 	SavedLoading  bool
 	SavedError    string
@@ -808,6 +812,7 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.Webhook = file.Webhook.Normalize()
 	a.OneOff = file.OneOff.Normalize()
 	a.QuickMessages = file.QuickMessages
+	a.QuickMessageEditorHeight = normalizeQuickMessageEditorHeight(file.QuickMessageEditorHeight)
 	for _, workspace := range file.Workspaces {
 		a.ensureWorkspace(workspace)
 	}

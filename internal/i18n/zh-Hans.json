@@ -604,7 +604,7 @@
  "The task is removed from the queue. This cannot be undone.": "任务将从队列中移除，且无法撤销。",
  "The task was removed while it was running.": "任务在运行期间被删除。",
  "The task workspace is no longer available.": "任务的工作区已不可用。",
- "The text inserted into the message box at the cursor.": "插入到输入框光标处的文本。",
+ "The text inserted into the message box at the cursor. Drag the bar above the box to make it taller or shorter; double click it to reset.": "插入到输入框光标处的文本。拖动输入框上方的小横条可以加高或变矮，双击恢复默认高度。",
  "The tool reported no image.": "工具未提供图片。",
  "The workspace is no longer available.": "工作区已不可用。",
  "Theme": "主题",

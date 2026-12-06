@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"strings"
 	"unicode"
 
@@ -12,7 +13,35 @@ const (
 	settingsSectionQuickMessages = "quickMessages"
 	quickMessagePanelWidth       = 380
 	quickMessagePanelHeight      = 300
+	// The settings editor's message box: as high as these many lines of its
+	// 10px text by default, and as high as the user drags it within these
+	// bounds. The grip above it is what changes the height.
+	quickMessageEditorDefaultHeight = 62
+	quickMessageEditorMinHeight     = 46
+	quickMessageEditorMaxHeight     = 288
 )
+
+// quickMessageEditorHeight is the message box's height in DIPs, floored to the
+// built-in height when it was never dragged.
+func quickMessageEditorHeight(height float32) float32 {
+	if height <= 0 {
+		return quickMessageEditorDefaultHeight
+	}
+	return clampQuickMessageEditor(height)
+}
+
+func clampQuickMessageEditor(height float32) float32 {
+	return min(max(height, quickMessageEditorMinHeight), quickMessageEditorMaxHeight)
+}
+
+// normalizeQuickMessageEditorHeight accepts a persisted height, or returns 0
+// for the built-in one. The render clamps it again to the bounds above.
+func normalizeQuickMessageEditorHeight(height float32) float32 {
+	if height < quickMessageEditorMinHeight || math.IsNaN(float64(height)) || math.IsInf(float64(height), 0) {
+		return 0
+	}
+	return clampQuickMessageEditor(height)
+}
 
 // quickMessageButton is the composer's saved-prompt action. It sits right of
 // Jump and opens a list; a pick is inserted at the caret where the list was
@@ -140,11 +169,41 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 						Placeholder(T("Summarize the change"))
 				})
 				mui.Column(c).Gap(2).Children(func() {
-					settingsHeading(c, T("Message"), T("The text inserted into the message box at the cursor."))
+					// The message box is the one field that needs room to write
+					// a prompt, so its height is the user's: the grip above it
+					// drags it taller or shorter, and the double click brings
+					// back the built-in height.
+					settingsHeading(c, T("Message"), T("The text inserted into the message box at the cursor. Drag the bar above the box to make it taller or shorter; double click it to reset."))
+					grip := mui.Box(c).FillWidth().Height(5).Cursor(mui.CursorResizeNS).
+						Role(mui.RoleNone)
+					grip.Draw(func(p *mui.Painter, r mui.Rect) {
+						// The same thin bar as the composer's grip: visible at rest so
+						// the field reads as resizable, accent while it is used.
+						color := t.Border
+						if grip.Hovered() || grip.Dragging() {
+							color = t.Accent
+						}
+						w := min(float32(40), r.W)
+						p.Fill(mui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + 1, W: w, H: 2}, color, 1)
+					})
+					if grip.DoubleClicked() {
+						a.QuickMessageEditorHeight = quickMessageEditorDefaultHeight
+						a.persistSettings()
+					}
+					if _, dy, held := grip.Dragged(); held && dy != 0 {
+						height := quickMessageEditorHeight(a.QuickMessageEditorHeight) + dy
+						a.QuickMessageEditorHeight = clampQuickMessageEditor(height)
+					}
+					if _, _, ok := grip.DragEnded(); ok {
+						a.persistSettings()
+					}
+					// Lines stays short so the box takes the height given here
+					// instead of growing line by line.
 					mui.TextAreaBase(c, &a.QuickMessageText).
 						Label(T("Quick message text")).
 						Placeholder(T("What should be added to the draft?")).
-						Lines(2, 5).Padding(6, 8).FontSize(10).
+						Lines(2, 5).Height(quickMessageEditorHeight(a.QuickMessageEditorHeight)).
+						Padding(6, 8).FontSize(10).
 						Radius(t.Radius).Border(1, t.Border).
 						Background(t.Background)
 				})

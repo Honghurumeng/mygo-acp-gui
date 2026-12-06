@@ -263,6 +263,10 @@ type File struct {
 	// An empty list is a real choice; a file without the field gets the
 	// built-in messages.
 	QuickMessages []QuickMessage `json:"quickMessages"`
+	// QuickMessageEditorHeight is the height in DIPs the user dragged the
+	// settings editor's message box to. Zero keeps its built-in height, so
+	// older files keep the old form.
+	QuickMessageEditorHeight float32 `json:"quickMessageEditorHeight,omitempty"`
 	// Webhook, when enabled, posts notification events to a Feishu custom bot.
 	// It is independent of the desktop switches above.
 	Webhook Webhook `json:"webhook,omitzero"`
@@ -415,7 +419,10 @@ type rawFile struct {
 	// QuickMessages stays raw so an absent field (old file) can differ from
 	// an empty list (the user deleted every message).
 	QuickMessages json.RawMessage `json:"quickMessages"`
-	Webhook       *Webhook        `json:"webhook"`
+	// QuickMessageEditorHeight is the dragged message box height; zero in an
+	// older file keeps the built-in height.
+	QuickMessageEditorHeight float32  `json:"quickMessageEditorHeight"`
+	Webhook                  *Webhook `json:"webhook"`
 }
 
 func decode(data []byte) (File, error) {
@@ -465,6 +472,9 @@ func decode(data []byte) (File, error) {
 		file.OneOff = raw.OneOff.Normalize()
 	}
 	file.QuickMessages = decodeQuickMessages(raw.QuickMessages, &problems)
+	if raw.QuickMessageEditorHeight > 0 {
+		file.QuickMessageEditorHeight = raw.QuickMessageEditorHeight
+	}
 	if raw.CodexProvider != nil {
 		provider := raw.CodexProvider.Normalize()
 		if err := provider.Validate(); err != nil {

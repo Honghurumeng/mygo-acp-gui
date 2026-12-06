@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mui "github.com/egoist/mygo/ui"
+	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/settings"
 )
 
@@ -216,4 +217,102 @@ func hasQuickMessage(messages []settings.QuickMessage, title, text string) bool 
 		}
 	}
 	return false
+}
+
+func TestQuickMessageEditorHeightClamp(t *testing.T) {
+	if got := quickMessageEditorHeight(0); got != quickMessageEditorDefaultHeight {
+		t.Errorf("unset height = %v, want the built-in %v", got, quickMessageEditorDefaultHeight)
+	}
+	if got := quickMessageEditorHeight(10); got != quickMessageEditorMinHeight {
+		t.Errorf("low height = %v, want %v", got, quickMessageEditorMinHeight)
+	}
+	if got := quickMessageEditorHeight(5000); got != quickMessageEditorMaxHeight {
+		t.Errorf("high height = %v, want %v", got, quickMessageEditorMaxHeight)
+	}
+	if got := quickMessageEditorHeight(120); got != 120 {
+		t.Errorf("middle height = %v, want 120", got)
+	}
+	for _, height := range []float32{-10, 1, 20} {
+		if got := normalizeQuickMessageEditorHeight(height); got != 0 {
+			t.Errorf("normalizeQuickMessageEditorHeight(%v) = %v, want 0", height, got)
+		}
+	}
+	if got := normalizeQuickMessageEditorHeight(120); got != 120 {
+		t.Errorf("persisted height = %v, want 120", got)
+	}
+	if got := normalizeQuickMessageEditorHeight(1000); got != quickMessageEditorMaxHeight {
+		t.Errorf("tall persisted height = %v, want %v", got, quickMessageEditorMaxHeight)
+	}
+}
+
+// TestQuickMessageEditorDragsHeight drags the grip above the settings message
+// box: the box grows with the pointer, the grip's double click restores the
+// built-in height, and the height survives a restart.
+func TestQuickMessageEditorDragsHeight(t *testing.T) {
+	dataDir := t.TempDir()
+	app, tt := newSettingsApp(t, dataDir, t.TempDir())
+	tt.Frame()
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Quick messages"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	box, ok := tt.Find("Quick message text")
+	if !ok {
+		t.Fatalf("message box missing; texts: %q", tt.Texts())
+	}
+	if box.H != quickMessageEditorDefaultHeight {
+		t.Fatalf("message box height = %v, want the built-in %v", box.H, quickMessageEditorDefaultHeight)
+	}
+
+	gripX, gripY := box.X+box.W/2, box.Y-3
+	tt.Press(gripX, gripY)
+	tt.Move(gripX, gripY+10)
+	tt.Frame()
+	tt.Move(gripX, gripY+60)
+	tt.Frame()
+	tt.Release(gripX, gripY+60)
+	tt.Frame()
+
+	if app.QuickMessageEditorHeight <= quickMessageEditorDefaultHeight+30 {
+		t.Fatalf("dragging the grip down left the height at %v", app.QuickMessageEditorHeight)
+	}
+	grown, ok := tt.Find("Quick message text")
+	if !ok {
+		t.Fatalf("message box missing after the drag; texts: %q", tt.Texts())
+	}
+	if grown.H < box.H+30 {
+		t.Fatalf("message box height = %v, want at least %v", grown.H, box.H+30)
+	}
+	if file := loadPersistedSettings(t, dataDir); file.QuickMessageEditorHeight != app.QuickMessageEditorHeight {
+		t.Fatalf("persisted height = %v, want %v", file.QuickMessageEditorHeight, app.QuickMessageEditorHeight)
+	}
+
+	// The double click on the grip restores the built-in height.
+	tt.Press(gripX, grown.Y-3)
+	tt.Release(gripX, grown.Y-3)
+	tt.Press(gripX, grown.Y-3)
+	tt.Release(gripX, grown.Y-3)
+	tt.Frame()
+	if app.QuickMessageEditorHeight != quickMessageEditorDefaultHeight {
+		t.Fatalf("double click left the height at %v", app.QuickMessageEditorHeight)
+	}
+
+	// A restarted app restores the dragged height.
+	app.QuickMessageEditorHeight = 180
+	app.persistSettings()
+	restarted := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		DataDir:   dataDir,
+		Agents:    []agent.LaunchSpec{},
+	})
+	t.Cleanup(func() { restarted.Shutdown(); restarted.Flush() })
+	if restarted.QuickMessageEditorHeight != 180 {
+		t.Fatalf("restored height = %v, want 180", restarted.QuickMessageEditorHeight)
+	}
 }

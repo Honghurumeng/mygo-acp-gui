@@ -24,14 +24,15 @@ func (a *App) persistSettings() {
 		ViewerWidth:  normalizeViewerWidth(a.ViewerWidth),
 		SidebarWidth: normalizeSidebarWidth(a.SidebarWidth),
 		// The right column keeps its built-in width when it was never dragged.
-		RightPanelWidth: normalizeRightPanelWidth(a.RightPanelWidth),
-		Notifications:   a.NotificationsEnabled,
-		DockBadge:       a.DockBadgeEnabled,
-		Webhook:         a.Webhook.Normalize(),
-		OneOff:          a.OneOff.Normalize(),
-		QuickMessages:   a.QuickMessages,
-		CodexProvider:   a.CodexProvider.Normalize(),
-		AgyProvider:     a.AgyProvider.Normalize(),
+		RightPanelWidth:          normalizeRightPanelWidth(a.RightPanelWidth),
+		Notifications:            a.NotificationsEnabled,
+		DockBadge:                a.DockBadgeEnabled,
+		Webhook:                  a.Webhook.Normalize(),
+		OneOff:                   a.OneOff.Normalize(),
+		QuickMessages:            a.QuickMessages,
+		QuickMessageEditorHeight: normalizeQuickMessageEditorHeight(a.QuickMessageEditorHeight),
+		CodexProvider:            a.CodexProvider.Normalize(),
+		AgyProvider:              a.AgyProvider.Normalize(),
 	}
 	if len(a.lastSelections) > 0 {
 		file.LastSelections = make(map[string]settings.Selection, len(a.lastSelections))

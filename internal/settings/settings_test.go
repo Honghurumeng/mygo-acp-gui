@@ -620,6 +620,23 @@ func TestQuickMessagesDefaultForOlderFilesAndRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(file.QuickMessages, want) {
 		t.Fatalf("quickMessages did not round trip: %+v", file.QuickMessages)
 	}
+	if file.QuickMessageEditorHeight != 0 {
+		t.Fatalf("an untouched editor height = %v, want the built-in 0", file.QuickMessageEditorHeight)
+	}
+
+	// The settings editor's dragged height is its own field, so it survives
+	// with the prompts; a file without it keeps the built-in height.
+	file.QuickMessageEditorHeight = 180
+	if err := Open(path).Save(file); err != nil {
+		t.Fatal(err)
+	}
+	file, err = Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.QuickMessageEditorHeight != 180 {
+		t.Fatalf("quickMessageEditorHeight did not round trip: %v", file.QuickMessageEditorHeight)
+	}
 }
 
 // An explicit empty list is the user deleting every saved prompt. It must not
