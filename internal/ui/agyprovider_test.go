@@ -170,3 +170,13 @@ func TestSaveAgyProviderRejectsBrokenExtraEnv(t *testing.T) {
 		t.Errorf("notice = %q, want an extra-variables error", app.AgyProviderNotice)
 	}
 }
+
+func envEntry(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return entry[len(prefix):]
+		}
+	}
+	return ""
+}

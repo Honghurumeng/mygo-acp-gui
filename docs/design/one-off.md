@@ -21,7 +21,7 @@
 - 字段只 trim，不校验目录：模型可能被移除或未登录，错误在点击任务时展示，不让旧设置阻塞设置页。
 - `persistSettings` 每次选择立即写入；`Use pi's default` 清空两个字段。
 
-设置分类叫 **One-off tasks**（`settingsSectionOneOff`），位置在 Notifications 和 Codex provider 之间。
+设置分类叫 **One-off tasks**（`settingsSectionOneOff`），位置在 Notifications 和 Quick messages 之间。
 
 ## 模型选择器
 

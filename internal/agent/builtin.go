@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/reed/acp-gui/internal/agyprovider"
-	"github.com/reed/acp-gui/internal/codexprovider"
 )
 
 // BuiltinAgent is the hand-maintained agent table. Adding an agent is a code
@@ -113,7 +112,7 @@ func (r LaunchResult) UpdatePackage() string {
 
 // BuiltinLaunchResults resolves every builtin agent independently. A
 // missing or invalid agent does not hide the others.
-func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *codexprovider.Config, agyProvider *agyprovider.Config) []LaunchResult {
+func BuiltinLaunchResults(resourcesDir string, env Environment, agyProvider *agyprovider.Config) []LaunchResult {
 	results := make([]LaunchResult, 0, len(Builtins))
 	for _, builtin := range Builtins {
 		var spec LaunchSpec
@@ -124,7 +123,7 @@ func BuiltinLaunchResults(resourcesDir string, env Environment, codexProvider *c
 		case CommandCodeID:
 			spec, err = CommandCodeLaunchSpec(env)
 		case CodexID:
-			spec, err = CodexLaunchSpec(resourcesDir, env, codexProvider)
+			spec, err = CodexLaunchSpec(resourcesDir, env)
 		case OpenCodeID:
 			spec, err = OpenCodeLaunchSpec(env)
 		case AgyID:

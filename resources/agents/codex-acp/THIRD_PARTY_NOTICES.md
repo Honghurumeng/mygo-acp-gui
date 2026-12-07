@@ -2,8 +2,7 @@
 
 This directory contains `codex-acp.bundle.mjs`, the single-file
 bundle of @agentclientprotocol/codex-acp@2.6.0 (Apache-2.0).
-It was built from a locally patched source tree; see
-`docs/design/codex.md` for the patch set.
+It was vendored from a local package archive.
 Do not edit the bundle by hand; rebuild it with:
 
 ```bash
@@ -17,10 +16,10 @@ adapter starts `codex app-server` from the resolved absolute path.
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
-| @agentclientprotocol/codex-acp | 2.6.0 | Apache-2.0 | local patched source (codex-acp-main) |
+| @agentclientprotocol/codex-acp | 2.6.0 | Apache-2.0 | local source (codex-acp-main) |
 | @agentclientprotocol/sdk | 2.6.0 | Apache-2.0 | https://www.npmjs.com/package/@agentclientprotocol/sdk/v/2.6.0 |
 | bundle-name | 4.1.1 | MIT | https://www.npmjs.com/package/bundle-name/v/4.1.1 |
-| cross-spawn | 7.0.6 | MIT | https://www.npmjs.com/package/cross-spawn/v/7.0.6 |
+| cross-spawn | 7.1.2 | MIT | https://www.npmjs.com/package/cross-spawn/v/7.1.2 |
 | default-browser | 5.5.1 | MIT | https://www.npmjs.com/package/default-browser/v/5.5.1 |
 | default-browser-id | 5.0.1 | MIT | https://www.npmjs.com/package/default-browser-id/v/5.0.1 |
 | define-lazy-prop | 3.0.0 | MIT | https://www.npmjs.com/package/define-lazy-prop/v/3.0.0 |

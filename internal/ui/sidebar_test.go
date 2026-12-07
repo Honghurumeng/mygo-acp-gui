@@ -60,7 +60,7 @@ func TestNotInstalledReasonsAreTranslated(t *testing.T) {
 	resources, resolve, _ := fakeDiscoveryEnvironment(t,
 		"node", "pi", "command-code", "codex", "opencode", "agy")
 	env := agent.ResolveEnvironment(context.Background(), resolve)
-	results := agent.BuiltinLaunchResults(resources, env, nil, nil)
+	results := agent.BuiltinLaunchResults(resources, env, nil)
 
 	t.Cleanup(func() { i18n.Set(i18n.English) })
 	i18n.Set(i18n.Chinese)

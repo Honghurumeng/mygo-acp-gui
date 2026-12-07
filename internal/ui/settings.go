@@ -24,7 +24,6 @@ func (a *App) openSettings() {
 	a.NotificationTestNotice = ""
 	a.WebhookNotice = ""
 	a.resetQuickMessageDraft()
-	a.loadCodexProviderDraft()
 	a.loadAgyProviderDraft()
 	a.SettingsOpen = true
 }
@@ -49,7 +48,6 @@ func (a *App) settingsDialog(c *mui.Context) {
 						a.settingsCategory(c, settingsSectionNotifications, T("Notifications"))
 						a.settingsCategory(c, settingsSectionOneOff, T("One-off tasks"))
 						a.settingsCategory(c, settingsSectionQuickMessages, T("Quick messages"))
-						a.settingsCategory(c, settingsSectionCodexProvider, T("Codex provider"))
 						a.settingsCategory(c, settingsSectionAgyProvider, T("Antigravity provider"))
 					})
 				mui.Column(c).Grow(1).FillHeight().Children(func() {
@@ -69,8 +67,6 @@ func (a *App) settingsDialog(c *mui.Context) {
 							a.oneOffSettings(c)
 						case settingsSectionQuickMessages:
 							a.quickMessageSettings(c)
-						case settingsSectionCodexProvider:
-							a.codexProviderSettings(c)
 						case settingsSectionAgyProvider:
 							a.agyProviderSettings(c)
 						}
@@ -361,4 +357,23 @@ func (a *App) webhookSettings(c *mui.Context) {
 			mutedText(c, notice, 10).Selectable()
 		}
 	}
+}
+
+// settingsHeading is the small heading above one input or selection. Its
+// explanation lives in the tip of the question mark, so the form reads as
+// labelled controls instead of a paragraph under every field.
+func settingsHeading(c *mui.Context, title, note string) {
+	t := c.Theme()
+	mui.Row(c).Gap(4).AlignItems(mui.Center).Children(func() {
+		mui.Text(c, title).FontSize(12).Bold()
+		help := mui.ButtonBase(c).Size(14, 14).Center().Radius(7).
+			Border(1, t.Border).Label(Tf("Explain %s", title))
+		if help.Hovered() {
+			help.Background(t.SurfaceHover)
+		}
+		help.Children(func() {
+			mui.Text(c, "?").FontSize(9).Bold().TextColor(t.TextMuted)
+		})
+		help.Tooltip(note)
+	})
 }

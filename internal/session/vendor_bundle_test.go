@@ -63,7 +63,7 @@ func TestVendoredCodexBundleInitializes(t *testing.T) {
 		t.Skip("node or codex is not installed")
 	}
 	resources := filepath.Join(repoRoot(t), "resources")
-	spec, err := agent.CodexLaunchSpec(resources, env, nil)
+	spec, err := agent.CodexLaunchSpec(resources, env)
 	if err != nil {
 		t.Fatalf("codex launch spec: %v", err)
 	}

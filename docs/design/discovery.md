@@ -41,7 +41,7 @@ type BuiltinAgent struct {
 | `opencode` | `opencode` | `acp` | `--version` | 以官方安装文档为准；不需要 Node；见 opencode.md |
 | `agy` | `agy` | `acp`（可选 `--env-file`） | `--version` | 安装 Antigravity CLI，然后 `agy acp --login`；不需要 Node；供应商走 gateway 模式；见 agy.md |
 
-pi / codex 是特例：命令由解析后的 `node` + 各自的 vendored bundle 拼成，不使用 `Command` 字段；codex 还要把系统 `codex` 的绝对路径写进 `CODEX_PATH`。若设置了 Codex 自定义供应商，`CodexLaunchSpec` 还会追加 `CODEX_CONFIG`/`MODEL_PROVIDER`/`CODEX_ACP_*`，发现阶段的配置探测因此也能看到自定义模型（见 [codex-provider.md](codex-provider.md)）。若设置了 Antigravity 供应商，`AgyLaunchSpec` 会注入 gateway 变量、设置 `AuthMethod: "gateway"`（initialize 后调用 ACP `authenticate`），并在安装的 CLI 帮助列出 `--env-file` 时附上生成的 env 文件；探测顺序不变，仍是先 initialize（见 [agy.md](agy.md)）。Node/pi 的定位与版本要求见 [pi.md](pi.md)，Codex 见 [codex.md](codex.md)。
+pi / codex 是特例：命令由解析后的 `node` + 各自的 vendored bundle 拼成，不使用 `Command` 字段；codex 还要把系统 `codex` 的绝对路径写进 `CODEX_PATH`。Codex 的供应商和模型元数据使用 CLI 自己的配置，应用不注入自定义覆盖。若设置了 Antigravity 供应商，`AgyLaunchSpec` 会注入 gateway 变量、设置 `AuthMethod: "gateway"`（initialize 后调用 ACP `authenticate`），并在安装的 CLI 帮助列出 `--env-file` 时附上生成的 env 文件；探测顺序不变，仍是先 initialize（见 [agy.md](agy.md)）。Node/pi 的定位与版本要求见 [pi.md](pi.md)，Codex 见 [codex.md](codex.md)。
 
 只有五个 agent，所以表保持手写、可读；不引入 JSON 目录、registry 解析或 catalog 包。
 

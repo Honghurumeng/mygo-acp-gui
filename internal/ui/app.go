@@ -24,7 +24,6 @@ import (
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/archive"
-	"github.com/reed/acp-gui/internal/codexprovider"
 	"github.com/reed/acp-gui/internal/feishu"
 	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/logs"
@@ -291,8 +290,7 @@ type Subagent struct {
 type App struct {
 	Version   string
 	Resources string
-	// DataDir is the persistent app directory, empty for in-memory runs. It
-	// is also where the generated Codex model catalog is written.
+	// DataDir is the persistent app directory, empty for in-memory runs.
 	DataDir       string
 	Agents        []agent.LaunchSpec
 	AgentIndex    int
@@ -396,19 +394,6 @@ type App struct {
 	// category in its left column.
 	SettingsOpen    bool
 	SettingsSection string
-	// CodexProvider is the saved custom provider for Codex. CodexProviderDraft
-	// is the panel's editable copy; CodexProviderModelsText is its one-model-
-	// per-line editor and CodexProviderEfforts holds the checked reasoning
-	// levels. The context and compact fields stay as text while edited so an
-	// incomplete number is visible instead of being silently replaced. Saving
-	// validates and applies the draft to new Codex processes.
-	CodexProvider                   codexprovider.Config
-	CodexProviderDraft              codexprovider.Config
-	CodexProviderModelsText         string
-	CodexProviderContextWindowText  string
-	CodexProviderCompactPercentText string
-	CodexProviderEfforts            map[string]bool
-	CodexProviderNotice             string
 	// AgyProvider is the saved gateway for Antigravity; AgyProviderDraft is
 	// the panel's editable copy. The model list is a real list, so the panel
 	// edits entries (one id plus its free-text reasoning effort) instead of
@@ -800,10 +785,6 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	}
 	a.settingsPaths = file.Paths
 	a.preferredAgentID = file.LastAgent
-	a.CodexProvider = file.CodexProvider
-	if err := a.refreshCodexCatalog(); err != nil {
-		a.SettingsWarning = strings.TrimSpace(strings.Join([]string{a.SettingsWarning, err.Error()}, "\n"))
-	}
 	a.AgyProvider = file.AgyProvider
 	if err := a.refreshAgyEnvFile(); err != nil {
 		a.SettingsWarning = strings.TrimSpace(strings.Join([]string{a.SettingsWarning, err.Error()}, "\n"))

@@ -81,7 +81,8 @@ TARBALL_NAME="$(
 echo "==> vendor $TARBALL_NAME"
 CODEX_ACP_PACKAGE="$PACKAGE_NAME" \
 CODEX_ACP_SOURCE="$TMP/$TARBALL_NAME" \
-CODEX_ACP_SOURCE_LABEL="local patched source (codex-acp-main)" \
+CODEX_ACP_SOURCE_LABEL="local source (codex-acp-main)" \
+CODEX_ACP_REBUILD_COMMAND="scripts/vendor-codex-acp-local.sh" \
   "$ROOT/scripts/vendor-codex-acp.sh" "$VERSION"
 
 echo

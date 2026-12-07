@@ -18,8 +18,7 @@
 - `docs/design/pi-subagent.md`：内置 pi 子代理扩展（写入扩展目录、PI_ACP 门禁、composer 子代理模型/推理强度选择器与状态文件、Agents 面板 custom entry、子进程约束）。
 - `docs/design/one-off.md`：设置里的一次性任务模型、pi 单次调用、思考块总结与不持久化。
 - `docs/design/command-code.md`：Command Code 启动、已验证 ACP 流程、权限/取消、测试。
-- `docs/design/codex.md`：codex-acp 本地补丁 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
-- `docs/design/codex-provider.md`：设置里的 Codex 自定义供应商、自定义模型、标题模型、安全与测试。
+- `docs/design/codex.md`：codex-acp 本地源码构建的 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
 - `docs/design/agy.md`：Antigravity CLI（`agy acp`）的 ACP 实测、登录、供应商（Gemini 直连 / OpenAI / Anthropic 本地桥、`.env`）设置、手动推理档位、模型/模式、每会话进程、路径与更新策略。
 - `docs/design/features.md`：多会话、发现探测、配置/模式、历史、图片、用户消息复制、MCP、命令面板、消息跳转、计划/用量。
@@ -44,7 +43,7 @@
 - 不代登录、不内嵌终端、不捆绑 Node；Node 与模型凭据由用户自备，登录只展示 agent 的 `authMethods`/命令。
 - 退出清理 agent 进程组；initialize 探测 5 秒超时，配置探测异步执行，失败不阻塞启动。
 - 不做 registry 全量发现/在线目录/自动安装；只支持内置表，新 agent 走代码 + 发版。
-- pi / codex 不走 npx；直接用 `resources/agents/{pi-acp,codex-acp}/*.bundle.mjs`，不在启动时打包；pi 重打走 `scripts/vendor-pi-acp-local.sh` 或 `scripts/vendor-pi-acp.sh`，codex 重打走 `scripts/vendor-codex-acp-local.sh`（本地补丁源码，`CODEX_PATH` 指向系统 codex）。
+- pi / codex 不走 npx；直接用 `resources/agents/{pi-acp,codex-acp}/*.bundle.mjs`，不在启动时打包；pi 重打走 `scripts/vendor-pi-acp-local.sh` 或 `scripts/vendor-pi-acp.sh`，codex 重打走 `scripts/vendor-codex-acp-local.sh`（本地源码，`CODEX_PATH` 指向系统 codex）。
 - opencode / agy 直接用用户安装的 `opencode acp` / `agy acp`（不捆绑、不需要 Node）；OpenCode 的会话共享一个 agent 进程（`session.Shared`，按 sessionId 路由与 detach），agy 每会话独立进程，更新检查读官方纯文本 manifest（失败在侧栏提示）；OpenCode 自己的 `opencode serve --service` 后台守护进程不由本应用启动或清理。
 - 每次打包发版前先升级 `mygo.json` 的 `version`（semver，当前从 0.4.0 起），并同步 `docs/design/architecture.md` 的版本号，再执行 `go tool mygo build`。
 - 对页面UI进行修改时，需要同步修改i18n。

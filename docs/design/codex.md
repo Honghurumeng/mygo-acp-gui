@@ -1,13 +1,13 @@
 # Codex 集成
 
-## 结论：本地补丁版 codex-acp bundle + 系统 Codex CLI
+## 结论：本地源码构建的 codex-acp bundle + 系统 Codex CLI
 
-Codex 使用 [agentclientprotocol/codex-acp](https://github.com/agentclientprotocol/codex-acp)（npm：`@agentclientprotocol/codex-acp`，Apache-2.0）。不自己实现适配器，也不走 npx：以官方 2.6.0 源码为基础，应用本仓库的最小补丁（自定义模型、可配置标题模型、自定义供应商），用 `scripts/vendor-codex-acp-local.sh` 打成单文件 bundle，启动时直接用绝对路径的 Node 执行。
+Codex 使用 [agentclientprotocol/codex-acp](https://github.com/agentclientprotocol/codex-acp)（npm：`@agentclientprotocol/codex-acp`，Apache-2.0）。`codex-acp-main` 保存官方 2.6.0 源码，用 `scripts/vendor-codex-acp-local.sh` 构建并 vendor 单文件 bundle，方便后续修改；启动时直接用绝对路径的 Node 执行。
 
 ```
 resources/agents/codex-acp/
-  codex-acp.bundle.mjs   本地补丁源码构建的 dist/index.js（~2.1 MiB）
-  VERSION                2.6.0（上游基线，补丁不改变包版本）
+  codex-acp.bundle.mjs   本地源码构建的 dist/index.js（~2.1 MiB）
+  VERSION                2.6.0（上游版本）
   LICENSE                codex-acp 的 Apache-2.0
   licenses/              bundle 内 JS 依赖的 LICENSE
   THIRD_PARTY_NOTICES.md
@@ -22,30 +22,22 @@ resources/agents/codex-acp/
 | `@agentclientprotocol/sdk` | `2.6.0` | Apache-2.0 |
 | `zod` | `4.6.7` | MIT |
 | `diff` | `9.0.0` | BSD-3-Clause |
-| Codex CLI（外部，不打包） | `0.169.0` 已实测 | Apache-2.0 |
+| Codex CLI（外部，不打包） | `0.174.0` 已验证 initialize 与真实对话 | Apache-2.0 |
 
 `codex-acp.bundle.mjs` 的 sha256：
-`3abb599baf83ff9332a47898037c8f059c68f6a06da564cbf891067f6359c614`
+`04cc641a737588e424c118e7d2f946f1d8b9684bbe0f7393302fed14308e8ded`
 
-上游 npm 包已经发布单文件 ESM bundle，但本仓库需要几处上游没有的行为，所以 `codex-acp-main` 保存了基于 2.6.0 的源码，`scripts/vendor-codex-acp-local.sh` 先 `npm ci` / `npm run build`，再用 `npm pack` 交给 `scripts/vendor-codex-acp.sh` 做校验、许可证归档和原子替换。升级上游时先更新源码树，再重跑本地脚本；不与 npm 上的 bundle 做逐字节比较。`codex-acp-main` 由 `.gitignore` 忽略，只随本地工作区保留；仓库只提交构建出的 bundle 和元数据。
+`codex-acp-main` 是本地工作区源码，由 `.gitignore` 排除；仓库提交构建出的 bundle、许可证和元数据。本地构建使用源码的 `package-lock.json`，产物不要求与 npm 发布 bundle 逐字节相同。
 
 ## 运行时要求
 
 - **Node.js 22+**：启动前校验 `node --version`。
 - **Codex CLI 已安装并在 PATH 上**：应用用登录 shell 解析绝对路径，然后把 `CODEX_PATH` 传给 bundle。适配器内部执行 `codex app-server`。
-- Codex CLI 需要支持 `app-server`；本仓库用 `codex-cli 0.169.0` 实测通过。官方 2.6.0 的 npm 依赖声明是 `@openai/codex ^0.166.0`。
-- 用户自己的 Codex 登录/配置（默认 `~/.codex/`）：应用不读取、不复制、不代登录。设置里的自定义供应商只通过子进程环境传入，不写 `~/.codex/config.toml`。
+- Codex CLI 需要支持 `app-server`；本仓库用 `codex-cli 0.174.0` 验证 initialize 通过。官方 2.6.0 的 npm 依赖声明是 `@openai/codex ^0.166.0`。
+- 用户自己的 Codex 登录/配置（默认 `~/.codex/`）：由 Codex CLI 自己加载；GUI 不读取、不复制凭据、不代登录，也不修改 `~/.codex/config.toml`。
 - 启动发现后只查询 npm 包 `@openai/codex` 的 `latest`，与本机 `codex --version` 比较；有新版本时在侧栏提示，不下载、不安装、不更新 bundle（见 [discovery.md](discovery.md#更新检测只提示)）。
 
-### 本地补丁
-
-补丁只动适配器，不碰 Codex CLI：
-
-1. **自定义模型**：`CODEX_ACP_MODELS`（JSON 数组或逗号/换行列表）把 provider 自己的 model id 追加到 `model/list` 之后；Codex 不认识的模型仍会出现在 ACP `model` 选项里，也能用 `session/set_config_option` 切换。`src/CustomModels.ts` 生成最小 `Model` 元数据（text、非默认）；`CODEX_ACP_REASONING_EFFORTS` 声明这些模型的 Thinking 档位，缺失时退回单一的 medium；会话从 Codex 配置带入的档位不在声明列表时，回退到该模型的默认档位，避免出现当前值不在选项里的 ACP 配置。provider 开启且目标是 DeepSeek（provider 名称、Base URL 或模型 id 含 deepseek）时，Go 侧还会生成 `<data>/codex-models.json` 并把路径放进 `CODEX_CONFIG.model_catalog_json`；catalog 使用 DeepSeek Flash/Pro 的工具和推理档位元数据，`contextWindow`/`autoCompactPercent` 覆盖默认 1M/90% 的上下文和自动压缩阈值，slug 用设置里的模型 id（不是脚本里的 `deepseek-flash`），因此 Codex 不再打印 fallback metadata warning（见 [codex-provider.md](codex-provider.md)）。
-2. **可配置标题模型**：`CODEX_ACP_TITLE_MODEL` 优先；未设置时使用会话当前模型，最后才回退到 `gpt-5.6-luna`。这样自定义 provider 不会因为标题生成固定请求一个不存在的模型而失败。
-3. **自定义供应商**：复用上游已有的 `CODEX_CONFIG` / `MODEL_PROVIDER` 支持，由 `internal/codexprovider` 生成 `model_providers.acp-gui`、`base_url`、`wire_api=responses`、`requires_openai_auth=false`，API key 走 `env_key` 指向的环境变量，不出现在命令行。供应商开关只控制路由；`model_context_window`、`model_auto_compact_token_limit`、`CODEX_ACP_MODELS`、`CODEX_ACP_REASONING_EFFORTS` / `CODEX_ACP_TITLE_MODEL` 在开关关闭时也可单独生效，便于扩展现有 Codex provider。
-
-设置界面与字段见 [codex-provider.md](codex-provider.md)。
+供应商、额外模型、模型元数据、上下文/压缩限制和标题生成策略由 Codex CLI 与官方适配器管理。GUI 只展示 agent 返回的模型、Thinking 和模式选项。旧版 `settings.json` 中的 `codexProvider` 会被忽略，并在下次保存时移除；旧的 `codex-models.json` 不再被引用。
 
 ### 为什么不 vendor `@openai/codex`
 
@@ -70,10 +62,10 @@ CODEX_PATH=/absolute/path/to/codex node resources/agents/codex-acp/codex-acp.bun
 
 ## ACP 行为
 
-已用本地补丁 bundle + 本机 Codex CLI 验证：
+本地源码 bundle 的 ACP 接入沿用通用客户端：
 
 - `initialize`：`agentInfo.name = "@agentclientprotocol/codex-acp"`、`title = "Codex"`、`version = 适配器版本`；`authMethods` 包含 `api-key` / `chat-gpt`；`agentCapabilities.promptCapabilities` 支持 `image`、`embeddedContext`，`loadSession=true`。
-- `session/new` 返回 `sessionId`、`configOptions`（`mode`、`collaboration_mode`、`model`、`reasoning_effort`、`fast-mode`）、真实 `modes` 和旧式 `models`。启用自定义供应商后，`CODEX_ACP_MODELS` 里的模型会追加到 `model` 选项，当前模型来自 `CODEX_CONFIG.model`；切到自定义模型时 `reasoning_effort` 的选项来自 `CODEX_ACP_REASONING_EFFORTS`。
+- `session/new` 返回 `sessionId`、`configOptions`（`mode`、`collaboration_mode`、`model`、`reasoning_effort`、`fast-mode`）、真实 `modes` 和旧式 `models`。
 - `reasoning_effort` 以 `category: thought_level` 暴露，GUI 的 Thinking 列直接使用；model、mode 等选项全部以 agent 返回为准，不硬编码。
 - session mode 使用 `session/set_mode`（`read-only` / `workspace-write` / `agent` / `agent-full-access`）；`mode` config option 与服务端 `modes` 是同一语义，GUI 的 mode chip 走 `modes`。
 - `session/prompt` 流式返回 text/thought/tool call；`session/cancel`、权限请求走现有 ACP 客户端。
@@ -92,7 +84,7 @@ bundle 的 AIR 私有扩展、steering、goal 等能力没有在 GUI 里实现�
 
 - `initialize` 返回 `authMethods`：API Key、ChatGPT。连接要求认证时只展示名称、描述和可复制命令。
 - 登录提示固定为 `codex login`，由用户在外部终端执行；应用不代跑、不轮询、不打开终端。
-- 也可由用户在外部设置 `CODEX_API_KEY` / `OPENAI_API_KEY`；应用只在用户主动保存自定义供应商设置时保存其填写的 key（仅 provider 开关开启时传给 Codex），且只通过子进程环境传递。
+- 也可由用户在外部设置 `CODEX_API_KEY` / `OPENAI_API_KEY`；GUI 不保存 Codex API key。
 - `codex-acp` 会打开浏览器完成 ChatGPT 登录，但那需要客户端主动调用 `authenticate`；本应用不调用，保持“只展示”。
 
 ## 日志
@@ -102,26 +94,38 @@ Codex CLI / 适配器的 stderr 由会话收集，写入 `<data>/logs/codex.log`
 ## 构建 / 升级
 
 ```bash
-scripts/vendor-codex-acp-local.sh          # 本仓库补丁源码，日常重打
+scripts/vendor-codex-acp-local.sh          # 从 codex-acp-main 安装依赖、构建并 vendor
 CODEX_ACP_SKIP_INSTALL=1 scripts/vendor-codex-acp-local.sh  # 复用 node_modules
-scripts/vendor-codex-acp.sh                # 官方 2.6.0，不含补丁
+scripts/vendor-codex-acp.sh                # 可选：直接 vendor 官方 2.6.0 bundle
 scripts/vendor-codex-acp.sh 2.6.1          # 指定官方版本
 CODEX_ACP_SOURCE=/path/to/pkg.tgz scripts/vendor-codex-acp.sh
 node scripts/codex-acp-smoke.mjs           # initialize（需要 codex，不调用模型）
 ```
 
-本地脚本流程：`npm ci` → `npm run build` → `npm pack` → 官方 vendor 脚本的临时目录 `npm install --omit=optional` → 校验 package/version → `node --check` bundle → `node bundle --version` → 验证仍支持 `CODEX_PATH` → 原子替换 `resources/agents/codex-acp/` → 生成 `licenses/`、`THIRD_PARTY_NOTICES.md`、`SHA256SUMS`。任何一步失败都保留旧 bundle。
+本地脚本执行 `npm ci` → `npm run build` → `npm pack`，再把本地 tarball 交给 `scripts/vendor-codex-acp.sh`。后者在临时目录安装该包（`--omit=optional` 不下载 Codex 原生二进制），校验包名/版本、执行 `node --check` 和 bundle `--version`、验证 `CODEX_PATH` 支持，再更新 bundle、许可证、`THIRD_PARTY_NOTICES.md` 和 `SHA256SUMS`。源码路径可用 `CODEX_ACP_SRC` 或脚本首个参数覆盖。
 
 升级步骤：
 
-1. 更新 `codex-acp-main` 到目标上游版本，保留本地补丁并跑 `npm test` / `npm run typecheck`。
-2. `scripts/vendor-codex-acp-local.sh`。
-3. `node scripts/codex-acp-smoke.mjs`。
-4. 真实 Codex 冒烟：`ACP_REAL_CODEX=1 go test ./internal/session -run TestRealCodex -v -count=1`（会调用模型、消耗额度）。
-5. 更新本文的版本表、sha256 和 [discovery.md](discovery.md)。
-6. 提交 bundle 和元数据。
+1. 将 `codex-acp-main` 同步到目标上游源码，执行 `npm ci`、`npm run typecheck`、`npm test`。
+2. `scripts/vendor-codex-acp-local.sh`（已安装依赖时可用 `CODEX_ACP_SKIP_INSTALL=1`）。
+3. `node scripts/codex-acp-smoke.mjs`（只做 initialize，不调用模型）。
+4. `go test ./internal/agent ./internal/session`。如需真实模型冒烟：`ACP_REAL_CODEX=1 go test ./internal/session -run TestRealCodex -v -count=1`（会消耗额度）。本地源码自己的真实事件测试见 `.agents/skills/run-codex/SKILL.md`。
+5. 更新本文的版本表、sha256 和 [discovery.md](discovery.md)，提交 bundle 和元数据。
 
 不要在启动时 `npm install` / `npx` / 重新 bundle。
+
+## 本地源码验证（2026-12-07）
+
+Node `24.16.0`，本地 codex-acp `2.6.0`、SDK `2.6.0`。类型检查、本地构建、bundle 与 `dist/index.js` 的逐字节校验、`SHA256SUMS`、Go `internal/agent` / `internal/session` 回归全部通过。系统 Codex CLI `0.174.0` 的 initialize 和 `TestRealCodex` 通过：收到 `ok`，stop reason 为 `end_turn`。源码的 `run-codex` 脚本也正常完成并收到消息、token 用量与回合结束事件；该脚本使用锁文件安装的 Codex CLI `0.166.0`。
+
+源码测试未全部通过：
+
+| 检查 | 结果 | 失败位置与实际差异 |
+| --- | --- | --- |
+| `npm test` | 2510 通过、2 失败、39 跳过 | `standard-subagent-live.test.ts`：恢复子代理时，`capabilities`、`cwd`、`state` 更新顺序与快照不同；重新附加父会话后，终端输出 delta 与完成状态合并在一个更新中，快照预期两条更新。两项均可单独复现。 |
+| `npm run test:integration` | 18 通过、1 失败 | `shell-approval.test.ts` 的允许执行用例要求完成事件包含 `shell-ok`；实际输出已由独立的 output delta 发送，完成事件只带状态和退出码。Codex 日志显示命令正常输出 `shell-ok` 并以退出码 0 完成。 |
+
+文件监听测试在沙箱内超时，在沙箱外通过；上表是沙箱外的完整测试结果。保留源码及快照作为基线，未为消除这些失败修改源码或更新快照。
 
 ## 常见错误
 
@@ -136,4 +140,4 @@ node scripts/codex-acp-smoke.mjs           # initialize（需要 codex，不调�
 - 官方适配器：https://github.com/agentclientprotocol/codex-acp
 - npm：`@agentclientprotocol/codex-acp@2.6.0`（Apache-2.0）
 - Codex CLI：https://github.com/openai/codex（Apache-2.0）
-- 本仓库 bundle 由 `scripts/vendor-codex-acp-local.sh` 从本地补丁源码 `codex-acp-main` 构建；补丁清单见上文，构建过程不在启动时执行。
+- 本仓库 bundle 由 `scripts/vendor-codex-acp-local.sh` 从本地 `codex-acp-main` 构建，运行时不安装依赖或重新构建。

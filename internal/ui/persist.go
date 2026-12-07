@@ -31,7 +31,6 @@ func (a *App) persistSettings() {
 		OneOff:                   a.OneOff.Normalize(),
 		QuickMessages:            a.QuickMessages,
 		QuickMessageEditorHeight: normalizeQuickMessageEditorHeight(a.QuickMessageEditorHeight),
-		CodexProvider:            a.CodexProvider.Normalize(),
 		AgyProvider:              a.AgyProvider.Normalize(),
 	}
 	if len(a.lastSelections) > 0 {

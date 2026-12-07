@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/reed/acp-gui/internal/agyprovider"
-	"github.com/reed/acp-gui/internal/codexprovider"
 )
 
 func TestLoadMissingFileReturnsDefaults(t *testing.T) {
@@ -54,17 +53,6 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		Notifications:       true,
 		DockBadge:           true,
 		OneOff:              OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"},
-		CodexProvider: codexprovider.Config{
-			Enabled:            true,
-			Name:               "DeepSeek",
-			BaseURL:            "https://api.example.com/v1",
-			APIKey:             "sk-test",
-			Models:             []string{"deepseek-chat", "deepseek-reasoner"},
-			ContextWindow:      262_144,
-			AutoCompactPercent: 75,
-			ReasoningEfforts:   []string{"low", "medium", "high"},
-			TitleModel:         "deepseek-chat",
-		},
 		AgyProvider: agyprovider.Config{
 			Enabled:  true,
 			APIKey:   "key-123",
@@ -129,9 +117,6 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if got.OneOff != want.OneOff {
 		t.Errorf("oneOff = %+v, want %+v", got.OneOff, want.OneOff)
 	}
-	if !reflect.DeepEqual(got.CodexProvider, want.CodexProvider) {
-		t.Errorf("codexProvider = %+v, want %+v", got.CodexProvider, want.CodexProvider)
-	}
 	if !reflect.DeepEqual(got.AgyProvider, want.AgyProvider) {
 		t.Errorf("agyProvider = %+v, want %+v", got.AgyProvider, want.AgyProvider)
 	}
@@ -153,32 +138,33 @@ func TestOneOffNormalizesWhitespace(t *testing.T) {
 	}
 }
 
-func TestCodexProviderInvalidEntryIsDisabledWithWarning(t *testing.T) {
+func TestLoadDropsLegacyCodexProvider(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	document, err := json.Marshal(map[string]any{
-		"version": CurrentVersion,
-		"codexProvider": map[string]any{
-			"enabled": true,
-			"baseURL": "api.example.com",
-			"models":  []string{"deepseek-chat"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	document := []byte(`{"version": 1, "lastAgent": "codex", "theme": "nord", "codexProvider": {"enabled": true, "baseURL": "https://api.example.com/v1", "apiKey": "old-key", "models": ["custom-model"], "contextWindow": 262144, "autoCompactPercent": 75, "reasoningEfforts": ["high"], "titleModel": "custom-title"}}`)
 	if err := os.WriteFile(path, document, 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	file, err := Open(path).Load()
-	if err == nil || !strings.Contains(err.Error(), "codexProvider") {
-		t.Fatalf("Load error = %v, want a codexProvider warning", err)
+	store := Open(path)
+	file, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if file.CodexProvider.Enabled {
-		t.Fatal("invalid provider stayed enabled")
+	if file.LastAgent != "codex" || file.Theme != "nord" {
+		t.Fatalf("unrelated settings were lost: agent=%q theme=%q", file.LastAgent, file.Theme)
 	}
-	if file.CodexProvider.BaseURL != "api.example.com" {
-		t.Errorf("provider fields were lost: %+v", file.CodexProvider)
+	if err := store.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(saved, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["codexProvider"]; ok {
+		t.Fatal("removed Codex provider settings survived saving")
 	}
 }
 

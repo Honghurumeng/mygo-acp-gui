@@ -16,7 +16,6 @@ import (
 	"sync"
 
 	"github.com/reed/acp-gui/internal/agyprovider"
-	"github.com/reed/acp-gui/internal/codexprovider"
 	"github.com/reed/acp-gui/internal/feishu"
 )
 
@@ -268,10 +267,6 @@ type File struct {
 	// last used with it, so a new draft opens with the same model, thinking
 	// level and mode instead of the agent's defaults.
 	LastSelections map[string]Selection `json:"lastSelections,omitempty"`
-	// CodexProvider is the optional custom OpenAI-compatible provider the app
-	// gives to Codex. It is applied to child processes only; ~/.codex is not
-	// read or written.
-	CodexProvider codexprovider.Config `json:"codexProvider,omitzero"`
 	// AgyProvider is the optional Gemini-compatible gateway the app gives to
 	// Antigravity. Its values are written to the app's own env file and are
 	// applied to agy child processes only.
@@ -355,7 +350,6 @@ func (s *Store) Save(file File) error {
 	}
 	file.Fonts = file.Fonts.withDefaults()
 	file.LastSelections = sanitizeSelections(file.LastSelections)
-	file.CodexProvider = file.CodexProvider.Normalize()
 	file.AgyProvider = file.AgyProvider.Normalize()
 	file.OneOff = file.OneOff.Normalize()
 	file.QuickMessages = sanitizeQuickMessages(file.QuickMessages)
@@ -431,11 +425,9 @@ type rawFile struct {
 	RightPanelWidth float32 `json:"rightPanelWidth"`
 	// Raw keeps one malformed selection from discarding the other fields.
 	LastSelections json.RawMessage `json:"lastSelections"`
-	// CodexProvider and AgyProvider are pointers so a missing object keeps
-	// the zero value.
-	CodexProvider *codexprovider.Config `json:"codexProvider"`
-	AgyProvider   *agyprovider.Config   `json:"agyProvider"`
-	OneOff        *OneOff               `json:"oneOff"`
+	// AgyProvider is a pointer so a missing object keeps the zero value.
+	AgyProvider *agyprovider.Config `json:"agyProvider"`
+	OneOff      *OneOff             `json:"oneOff"`
 	// QuickMessages stays raw so an absent field (old file) can differ from
 	// an empty list (the user deleted every message).
 	QuickMessages json.RawMessage `json:"quickMessages"`
@@ -494,14 +486,6 @@ func decode(data []byte) (File, error) {
 	file.QuickMessages = decodeQuickMessages(raw.QuickMessages, &problems)
 	if raw.QuickMessageEditorHeight > 0 {
 		file.QuickMessageEditorHeight = raw.QuickMessageEditorHeight
-	}
-	if raw.CodexProvider != nil {
-		provider := raw.CodexProvider.Normalize()
-		if err := provider.Validate(); err != nil {
-			problems = append(problems, fmt.Errorf("settings: ignoring codexProvider: %w", err))
-			provider.Enabled = false
-		}
-		file.CodexProvider = provider
 	}
 	if raw.AgyProvider != nil {
 		provider := raw.AgyProvider.Normalize()

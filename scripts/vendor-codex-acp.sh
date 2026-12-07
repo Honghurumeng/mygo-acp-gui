@@ -2,8 +2,8 @@
 #
 # Vendor the official codex-acp adapter as a single-file bundle.
 #
-# For this repository's patched bundle, use scripts/vendor-codex-acp-local.sh:
-# it builds codex-acp-main with the local patches and then calls this script.
+# To build this workspace's source, use scripts/vendor-codex-acp-local.sh.
+# It builds codex-acp-main and passes its package archive to this script.
 #
 # Usage:
 #   scripts/vendor-codex-acp.sh [version]
@@ -101,8 +101,9 @@ fi
 
 REBUILD_COMMAND="scripts/vendor-codex-acp.sh $RESOLVED_VERSION"
 if (( SOURCE_IS_LOCAL )); then
-  REBUILD_COMMAND="scripts/vendor-codex-acp-local.sh"
+  REBUILD_COMMAND="CODEX_ACP_SOURCE=/path/to/codex-acp.tgz scripts/vendor-codex-acp.sh $RESOLVED_VERSION"
 fi
+REBUILD_COMMAND="${CODEX_ACP_REBUILD_COMMAND:-$REBUILD_COMMAND}"
 
 echo "==> checking bundle"
 cp "$PKG_DIR/dist/index.js" "$TMP/$BUNDLE_NAME"
@@ -198,8 +199,7 @@ lines.push("");
 lines.push("This directory contains `codex-acp.bundle.mjs`, the single-file");
 lines.push(`bundle of ${adapterName}@${adapterVersion} (${adapterLicense}).`);
 if (localSource === "1") {
-  lines.push("It was built from a locally patched source tree; see");
-  lines.push("`docs/design/codex.md` for the patch set.");
+  lines.push("It was vendored from a local package archive.");
 }
 lines.push("Do not edit the bundle by hand; rebuild it with:");
 lines.push("");

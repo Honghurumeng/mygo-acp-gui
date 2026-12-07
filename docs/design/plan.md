@@ -127,8 +127,8 @@ go tool mygo build -skip-dmg   # 本地快速打包
 node scripts/pi-acp-smoke.mjs        # vendored pi-acp 冒烟
 node scripts/codex-acp-smoke.mjs     # vendored codex-acp 冒烟
 scripts/vendor-pi-acp.sh             # 仅在升级 pi-acp 时运行
-scripts/vendor-codex-acp-local.sh    # 重打本地补丁 codex-acp（日常）
-scripts/vendor-codex-acp.sh          # 官方 codex-acp，不含补丁
+scripts/vendor-codex-acp-local.sh    # 构建本地 codex-acp 源码并 vendor
+scripts/vendor-codex-acp.sh          # 可选：vendor 官方 npm bundle
 ```
 
 ## MVP
@@ -151,7 +151,7 @@ scripts/vendor-codex-acp.sh          # 官方 codex-acp，不含补丁
 - [x] codex-acp 官方单文件 bundle vendored（`resources/agents/codex-acp/`）+ 系统 Codex CLI（`CODEX_PATH`）
 - [x] 系统 Node / pi / command-code / codex / opencode / agy 定位（登录 shell + 绝对路径覆盖）+ 登录指引（只展示，不代登录）
 - [x] Command Code 启动与完整聊天流程：initialize、session/new、流式、权限、取消、退出清理
-- [x] Codex 启动与完整聊天流程：本地补丁 codex-acp bundle + 系统 codex、initialize、session/new、流式、取消、ACP v1 draft 子代理、退出清理
+- [x] Codex 启动与完整聊天流程：本地源码构建的 codex-acp bundle + 系统 codex、initialize、session/new、流式、取消、ACP v1 draft 子代理、退出清理
 - [x] OpenCode 启动与聊天流程：`opencode acp`、initialize、session/new、模型 `configOptions`、session/load、退出清理（见 [opencode.md](opencode.md)）
 - [x] Antigravity 启动与协议流程：`agy acp`、initialize、session/new、模型/thinking/mode、session/list、session/load、退出清理（见 [agy.md](agy.md)）
 - [x] 退出清理（Setpgid + 进程组 SIGTERM/SIGKILL）
