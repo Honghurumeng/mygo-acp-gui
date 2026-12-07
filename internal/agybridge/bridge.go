@@ -19,8 +19,7 @@
 //     calling does not converge cannot trap the CLI in a call/tool-result loop.
 //
 // The bridge never executes tools, never keeps credentials beyond its own
-// process and never listens beyond 127.0.0.1. It stops with the agy process it
-// was started for.
+// process and never listens beyond 127.0.0.1. The caller closes it on shutdown.
 package agybridge
 
 import (
@@ -30,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 // Protocol names the endpoint's wire format.
@@ -65,8 +65,7 @@ const (
 // Config describes the endpoint the bridge talks to.
 type Config struct {
 	// Protocol is the endpoint's wire format. OpenAI and Anthropic are
-	// translated; Gemini is forwarded as is, which is only worth a listener
-	// when the settings panel serves a local model list.
+	// translated; Gemini is forwarded with any configured reasoning override.
 	Protocol Protocol
 	// Streaming is the streaming mode; empty means Auto.
 	Streaming StreamingMode
@@ -83,6 +82,11 @@ type Config struct {
 	// so a gateway that cannot list its models (or lists the wrong ones) still
 	// gives the CLI a usable picker. Nil means read the endpoint's catalog.
 	Models []string
+	// Reasoning is the effort the bridge forces on each model's turns, keyed by
+	// model id. A model that is not here keeps agy's own thinking controls: the
+	// bridge only overrides what the settings panel configured, because agy
+	// never transmits the selected thought_level in gateway mode.
+	Reasoning map[string]string
 	// HTTPClient sends the upstream requests. Nil uses a client with a
 	// 10-minute timeout so a long turn still finishes.
 	HTTPClient *http.Client
@@ -90,8 +94,8 @@ type Config struct {
 
 // Server is a running bridge. Close stops it.
 type Server struct {
-	gateway  *gateway
-	server   *http.Server
+	handler atomic.Value // http.Handler; each request retains its configuration.
+	server  *http.Server
 	// URL is the Gemini gateway root agy has to be pointed at, for example
 	// http://127.0.0.1:53421/v1beta.
 	URL string
@@ -101,19 +105,20 @@ type Server struct {
 // calls from the configured endpoint. It binds an ephemeral port, so several
 // agy processes can each have their own bridge.
 func Start(config Config) (*Server, error) {
-	normalized, err := normalizeConfig(config)
-	if err != nil {
+	server := &Server{}
+	if err := server.Update(config); err != nil {
 		return nil, err
 	}
-	b := &gateway{config: normalized}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("agybridge: listen: %w", err)
 	}
-	server := &Server{
-		gateway: b,
-		server:   &http.Server{Handler: b.routes(), ReadHeaderTimeout: requestTimeout},
-		URL:      "http://" + listener.Addr().String() + "/v1beta",
+	server.URL = "http://" + listener.Addr().String() + "/v1beta"
+	server.server = &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server.handler.Load().(http.Handler).ServeHTTP(w, r)
+		}),
+		ReadHeaderTimeout: requestTimeout,
 	}
 	go func() {
 		// Serve returns when Close closes the listener; no other error is
@@ -123,7 +128,20 @@ func Start(config Config) (*Server, error) {
 	return server, nil
 }
 
-// Close stops the listener and drains the requests in flight.
+// Update atomically replaces the configuration for subsequent requests without
+// changing the listener or interrupting requests already in flight. Invalid
+// configurations leave the previous one active.
+func (s *Server) Update(config Config) error {
+	normalized, err := normalizeConfig(config)
+	if err != nil {
+		return err
+	}
+	b := &gateway{config: normalized}
+	s.handler.Store(b.routes())
+	return nil
+}
+
+// Close stops the listener and closes requests in flight.
 func (s *Server) Close() error {
 	if s == nil || s.server == nil {
 		return nil
@@ -162,6 +180,7 @@ func normalizeConfig(config Config) (Config, error) {
 	config.BaseURL = base
 	config.APIKey = strings.TrimSpace(config.APIKey)
 	config.Models = normalizeModels(config.Models)
+	config.Reasoning = normalizeReasoning(config.Reasoning)
 	if config.HTTPClient == nil {
 		config.HTTPClient = &http.Client{Timeout: requestTimeout}
 	}
@@ -186,6 +205,29 @@ func normalizeModels(models []string) []string {
 		}
 		seen[model] = true
 		out = append(out, model)
+	}
+	return out
+}
+
+// normalizeReasoning trims the forced efforts and drops the entries that carry
+// no value. A model outside a curated list keeps its entry: that list can be
+// nil, which means the endpoint's own catalog, and the model may still be one
+// the settings panel names.
+func normalizeReasoning(reasoning map[string]string) map[string]string {
+	if len(reasoning) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(reasoning))
+	for model, effort := range reasoning {
+		model = strings.TrimSpace(model)
+		effort = strings.TrimSpace(effort)
+		if model == "" || effort == "" {
+			continue
+		}
+		out[model] = effort
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

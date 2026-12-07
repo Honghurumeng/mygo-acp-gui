@@ -77,15 +77,6 @@ func AgyLaunchSpec(env Environment, provider *agyprovider.Config) (LaunchSpec, e
 	return spec, nil
 }
 
-// WithAgyGatewayURL points a single launch at its conversation's bridge.
-// The launch already contains the provider variables, so drop the shared
-// env file to keep it from replacing the conversation-specific URL.
-func WithAgyGatewayURL(spec LaunchSpec, gatewayURL string) LaunchSpec {
-	spec.Env = setEnv(append([]string(nil), spec.Env...), agyprovider.GatewayURLEnv, gatewayURL)
-	spec.Args = []string{"acp"}
-	return spec
-}
-
 // EnvFileMode says where an agy build accepts the --env-file flag. The flag is
 // not in every release (1.5.24 rejects it and exits with its usage), so the
 // app asks the installed binary once per version instead of breaking its

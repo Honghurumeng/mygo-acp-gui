@@ -214,3 +214,104 @@ func TestProtocolBridgeAndOptions(t *testing.T) {
 		t.Errorf("explicit options = %+v", drop)
 	}
 }
+
+func TestModelEntryReasoningIsFreeText(t *testing.T) {
+	// The value is whatever the user typed, kept verbatim: no level list, no
+	// mapping. Trimming is the only normalization.
+	entry := ModelEntry{ID: "m"}.WithReasoning("  HIGH  ")
+	if entry.Reasoning != "HIGH" {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if got, ok := ReasoningFor([]ModelEntry{entry}, "m"); !ok || got != "HIGH" {
+		t.Fatalf("ReasoningFor = %q, %v", got, ok)
+	}
+	// An endpoint-specific spelling survives a save and reload untouched.
+	normalized := NormalizeModelEntries([]ModelEntry{entry})
+	if got, ok := ReasoningFor(normalized, "m"); !ok || got != "HIGH" {
+		t.Fatalf("after normalization = %q, %v", got, ok)
+	}
+	// Clearing disarms the override so the endpoint decides again.
+	if cleared := entry.WithReasoning("   "); cleared.Reasoning != "" {
+		t.Fatalf("cleared entry = %+v", cleared)
+	}
+	if _, ok := ReasoningFor([]ModelEntry{{ID: "m"}}, "m"); ok {
+		t.Error("a model without a value reported a forced effort")
+	}
+}
+
+func TestNormalizeModelEntriesAdoptsLegacyMappings(t *testing.T) {
+	// A mapping written by the level picker becomes the single forced value;
+	// the retrieval order is the display order of the levels.
+	entries := NormalizeModelEntries([]ModelEntry{
+		{ID: "a", ReasoningMapping: map[string]string{"high": "high", "low": "low"}},
+		{ID: "b", Levels: []string{"xhigh"}},
+		{ID: " c ", Reasoning: "max"},
+		{ID: "c"},
+		{ID: "d", ReasoningMapping: map[string]string{"bogus": "x"}},
+		{ID: "e", Reasoning: "ultra", ReasoningMapping: map[string]string{"low": "low"}},
+	})
+	if len(entries) != 5 {
+		t.Fatalf("entries = %+v", entries)
+	}
+	for i, want := range []struct {
+		id        string
+		reasoning string
+	}{
+		{"a", "low"},
+		{"b", "xhigh"},
+		{"c", "max"},
+		{"d", ""},
+		{"e", "ultra"},
+	} {
+		if entries[i].ID != want.id || entries[i].Reasoning != want.reasoning {
+			t.Errorf("entry %d = %+v, want %s/%q", i, entries[i], want.id, want.reasoning)
+		}
+	}
+	if entries[3].Reasoning != "" {
+		t.Error("an unmapped entry came out with a value")
+	}
+	if entries[0].ReasoningMapping != nil || entries[0].Levels != nil {
+		t.Errorf("legacy fields survived normalization: %+v", entries[0])
+	}
+}
+
+func TestForcedCount(t *testing.T) {
+	entries := []ModelEntry{
+		{ID: "a", Reasoning: "high"},
+		{ID: "b"},
+		{ID: "c", Reasoning: "max"},
+	}
+	if got := ForcedCount(entries); got != 2 {
+		t.Fatalf("ForcedCount = %d, want 2", got)
+	}
+}
+
+func TestValidReasoningValueFollowsTheProtocol(t *testing.T) {
+	// Model-specific names are supplied by the user, not a fixed list.
+	for _, protocol := range []Protocol{ProtocolGemini, ProtocolOpenAI, ProtocolAnthropic} {
+		for _, level := range []string{"low", "medium", "high", "xhigh", "ultra", "vendor-effort_2"} {
+			if !ValidReasoningValue(protocol, level) {
+				t.Errorf("%s rejects user effort %q", protocol, level)
+			}
+		}
+	}
+	// Each protocol also takes the spellings only it understands, so a value
+	// that works on one endpoint does not become an error on save.
+	for _, value := range []string{"off", "max", "HIGH", "MINIMAL", "2048", "-1"} {
+		if !ValidReasoningValue(ProtocolGemini, value) {
+			t.Errorf("Gemini rejected %q", value)
+		}
+	}
+	if !ValidReasoningValue(ProtocolAnthropic, "max") || !ValidReasoningValue(ProtocolAnthropic, "off") {
+		t.Error("Anthropic rejected a documented value")
+	}
+	if ValidReasoningValue(ProtocolGemini, "-2") {
+		t.Error("Gemini accepted a budget below -1")
+	}
+	// A value that would break the request is rejected everywhere.
+	for _, protocol := range []Protocol{ProtocolGemini, ProtocolOpenAI, ProtocolAnthropic} {
+		if ValidReasoningValue(protocol, "  ") || ValidReasoningValue(protocol, "a b") {
+			t.Errorf("%s accepted a blank or spaced value", protocol)
+		}
+	}
+}

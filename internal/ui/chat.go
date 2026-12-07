@@ -9,7 +9,6 @@ import (
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
-	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/session"
 )
 
@@ -135,10 +134,6 @@ type Chat struct {
 	SubagentModel    string
 	SubagentThinking string
 	SubagentProvider string
-
-	// Gateway-only reasoning uses the selection associated with this model.
-	agyReasoning archive.ReasoningChoice
-	agyGateway   *agyChatGateway
 
 	// PendingConfig holds config choices made while this chat is still a
 	// draft: the composer shows the discovery cache, and Connect applies the

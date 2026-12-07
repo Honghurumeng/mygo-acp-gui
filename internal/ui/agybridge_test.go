@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bufio"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/agyprovider"
 )
@@ -123,7 +125,8 @@ func TestAgyProviderBridgePointsAgyAtLocalGateway(t *testing.T) {
 		t.Errorf("streaming mode Always sent stream=true")
 	}
 
-	// Turning the provider off stops the gateway and removes the URL.
+	// Disabling changes new launches. Existing gateway URLs keep working
+	// until shutdown, since connected child environments cannot be replaced.
 	app.AgyProviderDraft.Enabled = false
 	app.saveAgyProvider()
 	app.Flush()
@@ -131,8 +134,15 @@ func TestAgyProviderBridgePointsAgyAtLocalGateway(t *testing.T) {
 		t.Errorf("disabled provider exports %s=%q", agyprovider.GatewayURLEnv, got)
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
-	if _, err := client.Get(gatewayURL + "/models"); err == nil {
-		t.Error("the gateway still answers after the provider was disabled")
+	response, err = client.Get(gatewayURL + "/models")
+	if err != nil {
+		t.Fatalf("disabled provider broke an existing gateway URL: %v", err)
+	}
+	response.Body.Close()
+	app.Shutdown()
+	if response, err := client.Get(gatewayURL + "/models"); err == nil {
+		response.Body.Close()
+		t.Error("the gateway still answers after shutdown")
 	}
 }
 
@@ -260,7 +270,7 @@ func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
 		BaseURL:  "https://gemini.example.com/v1beta",
 	}
 	app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{
-		{ID: "  custom-a ", Levels: []string{"low", "high", "bogus"}},
+		{ID: "  custom-a ", Reasoning: " HIGH "},
 		{ID: "custom-b"},
 		{ID: "custom-a"},
 		{ID: "   "},
@@ -274,9 +284,13 @@ func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
 	if got := app.AgyProvider.Models; len(got) != 2 || got[0] != "custom-a" || got[1] != "custom-b" {
 		t.Fatalf("saved models = %v", got)
 	}
-	// The thinking levels of a declared model are what the gateway forwards.
-	if levels := agyprovider.LevelsFor(app.AgyProvider.ModelEntries, "custom-a"); len(levels) != 2 || levels[0] != "low" || levels[1] != "high" {
-		t.Fatalf("levels = %v, want low,high (normalized, bogus dropped)", levels)
+	// The forced effort of a declared model is what the bridge sends on its
+	// turns, kept verbatim apart from the trim.
+	if reasoning, ok := agyprovider.ReasoningFor(app.AgyProvider.ModelEntries, "custom-a"); !ok || reasoning != "HIGH" {
+		t.Fatalf("reasoning = %q, %v", reasoning, ok)
+	}
+	if _, ok := agyprovider.ReasoningFor(app.AgyProvider.ModelEntries, "custom-b"); ok {
+		t.Fatal("a model without a value came out armed")
 	}
 	gatewayURL := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv)
 	if !strings.HasPrefix(gatewayURL, "http://127.0.0.1:") {
@@ -361,7 +375,18 @@ func TestFetchAgyModelsFillsTheEditor(t *testing.T) {
 }
 
 func TestSettingsAgyProviderModelEditor(t *testing.T) {
-	_, tt := newSettingsApp(t, t.TempDir(), t.TempDir())
+	app, tt := newSettingsApp(t, t.TempDir(), t.TempDir())
+	// A saved model is what gives the panel a row: the reasoning field belongs
+	// to a model, not to the section.
+	app.AgyProvider = agyprovider.Config{
+		Enabled:      true,
+		Protocol:     agyprovider.ProtocolOpenAI,
+		BaseURL:      "https://api.example.com/v1",
+		Models:       []string{"vendor/model"},
+		ModelEntries: []agyprovider.ModelEntry{{ID: "vendor/model", Reasoning: "HIGH"}},
+	}
+	app.saveArchive()
+	app.persistSettings()
 	tt.Frame()
 	if err := tt.Click("Settings"); err != nil {
 		t.Fatal(err)
@@ -371,9 +396,280 @@ func TestSettingsAgyProviderModelEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "Thinking levels"} {
+	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "vendor/model", "Reasoning effort", "Use for every model", "Endpoint default"} {
 		if !tt.HasText(want) {
 			t.Errorf("provider settings missing %q; texts: %q", want, tt.Texts())
 		}
+	}
+	// A text field's contents are its accessibility value, not drawn labels,
+	// so the saved effort is read from there.
+	info, ok := tt.AccessByRole(mui.RoleTextField, "Reasoning effort")
+	if !ok {
+		t.Fatalf("no Reasoning effort field; texts: %q", tt.Texts())
+	}
+	if info.Value != "HIGH" {
+		t.Errorf("Reasoning effort = %q, want HIGH", info.Value)
+	}
+	if app.AgyProviderReasoning["vendor/model"] != "HIGH" {
+		t.Errorf("editor text = %q", app.AgyProviderReasoning["vendor/model"])
+	}
+	for _, level := range []string{"Low", "Medium", "High", "XHigh", "Thinking levels"} {
+		if tt.HasText(level) {
+			t.Errorf("manual reasoning editor still shows %q", level)
+		}
+	}
+	// Exercise real keyboard input, not just the draft setter, and verify
+	// that normalization and subsequent frames retain the complete value.
+	for step := 0; step < 20 && (info.Offscreen || info.Bounds.H < 15); step++ {
+		tt.Scroll(650, 400, 0, 80)
+		tt.Frame()
+		info, _ = tt.AccessByRole(mui.RoleTextField, "Reasoning effort")
+	}
+	if err := tt.Click("Reasoning effort"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(mui.Cmd, mui.KeyA)
+	tt.Type("vendor-effort_2")
+	tt.Frame()
+	if got := app.AgyProviderDraft.ModelEntries[0].Reasoning; got != "vendor-effort_2" {
+		t.Fatalf("typed reasoning = %q", got)
+	}
+	tt.Scroll(650, 400, 0, 10000)
+	tt.Frame()
+	if err := tt.Click("Save provider"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	app.loadAgyProviderDraft()
+	tt.Frame()
+	info, ok = tt.AccessByRole(mui.RoleTextField, "Reasoning effort")
+	if !ok || info.Value != "vendor-effort_2" {
+		t.Fatalf("reloaded reasoning field = %+v, found %v", info, ok)
+	}
+}
+
+// TestAgyProviderReasoningIsFreeText keeps the editor's field and the stored
+// entry in step. The value is whatever the user typed, sent verbatim, so a
+// spelling the app does not know survives a save and reload.
+func TestAgyProviderReasoningIsFreeText(t *testing.T) {
+	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir()})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	app.AgyProviderDraft = agyprovider.Config{
+		Enabled:      true,
+		Protocol:     agyprovider.ProtocolOpenAI,
+		BaseURL:      "https://api.example.com/v1",
+		ModelEntries: []agyprovider.ModelEntry{{ID: "a"}, {ID: "b"}},
+	}
+	setAgyDraftModelEntries(t, app, app.AgyProviderDraft.ModelEntries)
+
+	// An endpoint-specific spelling reaches the entry unchanged.
+	app.agySetModelReasoning(0, "  XHIGH ")
+	app.agySetModelReasoning(0, "ultra")
+	if got, ok := agyprovider.ReasoningFor(app.AgyProviderDraft.ModelEntries, "a"); !ok || got != "ultra" {
+		t.Fatalf("reasoning = %q, %v", got, ok)
+	}
+	// The other model is untouched: the value belongs to one model.
+	if _, ok := agyprovider.ReasoningFor(app.AgyProviderDraft.ModelEntries, "b"); ok {
+		t.Fatal("model b picked up a value")
+	}
+
+	// "Use for every model" copies it to every row.
+	app.agySetAllModelReasoning("ultra")
+	app.syncAgyProviderReasoningText()
+	for _, model := range []string{"a", "b"} {
+		if got, ok := agyprovider.ReasoningFor(app.AgyProviderDraft.ModelEntries, model); !ok || got != "ultra" {
+			t.Fatalf("model %s reasoning = %q, %v", model, got, ok)
+		}
+		if app.AgyProviderReasoning[model] != "ultra" {
+			t.Errorf("editor text for %s = %q, want ultra", model, app.AgyProviderReasoning[model])
+		}
+	}
+
+	// Clearing goes back to the endpoint's default for that one model.
+	app.agySetModelReasoning(1, "")
+	if _, ok := agyprovider.ReasoningFor(app.AgyProviderDraft.ModelEntries, "b"); ok {
+		t.Fatal("cleared model still forces an effort")
+	}
+	if entry := app.AgyProviderDraft.ModelEntries[1]; entry.Reasoning != "" || entry.ReasoningMapping != nil || entry.Levels != nil {
+		t.Fatalf("cleared entry = %+v", entry)
+	}
+
+	// Saving persists exactly what the editor holds.
+	app.saveAgyProvider()
+	app.Flush()
+	if got, ok := agyprovider.ReasoningFor(app.AgyProvider.ModelEntries, "a"); !ok || got != "ultra" {
+		t.Fatalf("saved reasoning = %q, %v", got, ok)
+	}
+}
+
+// setAgyDraftModelEntries installs a draft list the same way the panel does, so
+// the test starts from a normalized editor state.
+func setAgyDraftModelEntries(t *testing.T, app *App, entries []agyprovider.ModelEntry) {
+	t.Helper()
+	app.setAgyDraftModels(entries)
+	if len(app.AgyProviderDraft.ModelEntries) != len(entries) {
+		t.Fatalf("draft entries = %+v, want %d", app.AgyProviderDraft.ModelEntries, len(entries))
+	}
+}
+
+// TestAgyProviderGeminiForcedReasoningNeedsBridge covers the one case where a
+// Gemini endpoint cannot be called directly: a model with a forced effort. agy
+// picks the effort itself in gateway mode, so without a listener in between the
+// configured value would never reach the endpoint.
+func TestAgyProviderGeminiForcedReasoningNeedsBridge(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		requests []map[string]any
+	)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var parsed map[string]any
+		_ = json.Unmarshal(raw, &parsed)
+		mu.Lock()
+		requests = append(requests, parsed)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: "+`{"candidates":[{"content":{"parts":[{"text":"gemini ok"}]},"finishReason":"STOP","index":0}]}`+"\r\n\r\n")
+		// A Gemini stream ends with the body; without this the client waits
+		// for a connection the mock endpoint never closes.
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}))
+	defer endpoint.Close()
+
+	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir()})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}
+	old := agent.LaunchSpec{ID: agent.AgyID, Name: "Antigravity", Command: "/bin/sh", Args: []string{"acp"}, Env: env}
+	app.Env = agent.Environment{Env: env, AgyPath: "/bin/sh", AgyVersion: "1.5.24"}
+	app.Agents = []agent.LaunchSpec{old}
+	app.AgentIndex = 0
+	app.activeChat().Agent = old
+
+	app.AgyProviderDraft = agyprovider.Config{
+		Enabled:      true,
+		Protocol:     agyprovider.ProtocolGemini,
+		BaseURL:      endpoint.URL,
+		ModelEntries: []agyprovider.ModelEntry{{ID: "gemini-model", Reasoning: "xhigh"}},
+		Models:       []string{"gemini-model"},
+	}
+	app.saveAgyProvider()
+	app.Flush()
+	if notice := app.AgyProviderNotice; notice == "" || strings.HasPrefix(notice, "⚠") {
+		t.Fatalf("notice = %q", notice)
+	}
+	gatewayURL := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv)
+	if !strings.HasPrefix(gatewayURL, "http://127.0.0.1:") {
+		t.Fatalf("%s = %q, want the local gateway for a forced effort", agyprovider.GatewayURLEnv, gatewayURL)
+	}
+
+	// A turn the way agy sends it: no thought_level of its own.
+	response, err := http.Post(gatewayURL+"/models/gemini-model:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+		  "generationConfig":{"maxOutputTokens":256,"thinkingConfig":{"includeThoughts":false,"thinkingBudget":0}}}`))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	readAgyStream(t, response.Body)
+	mu.Lock()
+	calls := len(requests)
+	first := requests[0]
+	mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("endpoint calls = %d", calls)
+	}
+	config, _ := first["generationConfig"].(map[string]any)
+	thinking, _ := config["thinkingConfig"].(map[string]any)
+	if thinking["thinkingLevel"] != "XHIGH" {
+		t.Errorf("thinkingConfig = %+v, want the configured XHIGH", thinking)
+	}
+
+	// Saving changes the next request even when a connected process keeps
+	// the original URL. It must neither replace nor close the listener.
+	app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{{ID: "gemini-model", Reasoning: "high"}}
+	app.saveAgyProvider()
+	app.Flush()
+	if current := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv); current != gatewayURL {
+		t.Fatalf("save replaced the gateway URL: %q -> %q", gatewayURL, current)
+	}
+	response, err = http.Post(gatewayURL+"/models/gemini-model:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+		  "generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`))
+	if err != nil {
+		t.Fatalf("turn through the original URL: %v", err)
+	}
+	defer response.Body.Close()
+	readAgyStream(t, response.Body)
+	mu.Lock()
+	updated := requests[len(requests)-1]
+	mu.Unlock()
+	config, _ = updated["generationConfig"].(map[string]any)
+	thinking, _ = config["thinkingConfig"].(map[string]any)
+	if thinking["thinkingLevel"] != "HIGH" {
+		t.Errorf("saved effort was not applied through the original URL: %+v", thinking)
+	}
+
+	// Clearing the value removes the forced effort from the next request.
+	app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{{ID: "gemini-model"}}
+	app.saveAgyProvider()
+	app.Flush()
+	if reasoning, ok := agyprovider.ReasoningFor(app.AgyProvider.ModelEntries, "gemini-model"); ok {
+		t.Fatalf("reasoning = %q, want none", reasoning)
+	}
+	current := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv)
+	if !strings.HasPrefix(current, "http://127.0.0.1:") {
+		t.Fatalf("%s = %q, want the bridge to keep serving the list", agyprovider.GatewayURLEnv, current)
+	}
+	response, err = http.Post(current+"/models/gemini-model:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+		  "generationConfig":{"thinkingConfig":{"includeThoughts":false,"thinkingBudget":0}}}`))
+	if err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	defer response.Body.Close()
+	readAgyStream(t, response.Body)
+	mu.Lock()
+	last := requests[len(requests)-1]
+	mu.Unlock()
+	config, _ = last["generationConfig"].(map[string]any)
+	thinking, _ = config["thinkingConfig"].(map[string]any)
+	if thinking["thinkingLevel"] != nil {
+		t.Errorf("cleared model still forces %+v", thinking)
+	}
+
+	// Clearing the list switches new processes back to direct Gemini, while
+	// the bridge remains available to already connected ones until shutdown.
+	app.AgyProviderDraft.ModelEntries = nil
+	app.AgyProviderDraft.Models = nil
+	app.saveAgyProvider()
+	app.Flush()
+	if got := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv); got != endpoint.URL {
+		t.Errorf("%s = %q, want the endpoint itself", agyprovider.GatewayURLEnv, got)
+	}
+	response, err = http.Post(gatewayURL+"/models/gemini-model:streamGenerateContent?alt=sse",
+		"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	if err != nil {
+		t.Fatalf("clearing the list broke an existing gateway URL: %v", err)
+	}
+	defer response.Body.Close()
+	readAgyStream(t, response.Body)
+}
+
+// readAgyStream reads one Gemini SSE frame, which is all these turn checks need:
+// the mock endpoint keeps the connection open like a real stream does.
+func readAgyStream(t *testing.T, body io.Reader) {
+	t.Helper()
+	reader := bufio.NewReader(body)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("stream: %v", err)
 	}
 }

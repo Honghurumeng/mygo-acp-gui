@@ -8,30 +8,11 @@ import (
 	"strings"
 )
 
-type reasoningChoice struct {
-	model  string
-	effort string
-}
-
-// SetReasoning sets the endpoint value for subsequent requests of this model.
-// The caller binds this server to one agy process and updates it before each
-// prompt. An empty effort clears the override.
-func (s *Server) SetReasoning(model, effort string) {
-	if s == nil {
-		return
-	}
-	if model == "" || effort == "" {
-		s.gateway.reasoning.Store(nil)
-		return
-	}
-	s.gateway.reasoning.Store(&reasoningChoice{model: model, effort: effort})
-}
-
+// reasoningFor is the effort the settings panel forces on this model's turns.
+// An empty result leaves the request to agy and the endpoint, which is what a
+// model with no configured value gets.
 func (b *gateway) reasoningFor(model string) string {
-	if choice := b.reasoning.Load(); choice != nil && choice.model == model {
-		return choice.effort
-	}
-	return ""
+	return b.config.Reasoning[model]
 }
 
 func applyReasoningLevel(body []byte, protocol Protocol, effort string) ([]byte, error) {

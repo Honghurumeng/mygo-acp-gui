@@ -7,13 +7,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync/atomic"
 )
 
 // gateway serves agy's Gemini gateway routes from another protocol's endpoint.
 type gateway struct {
-	config    Config
-	reasoning atomic.Pointer[reasoningChoice]
+	config Config
 }
 
 // routes builds the mux. agy calls the model list at the gateway root it was
@@ -79,7 +77,7 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		b.forwardGemini(w, r, model, action, body)
 		return
 	}
-	body, err := readGeminiBody(r, b.config.Protocol)
+	body, err := readGeminiBody(r, b.config.Protocol, effort != "")
 	if err != nil {
 		writeGeminiError(w, http.StatusBadRequest, err.Error())
 		return
@@ -157,12 +155,20 @@ func unsafeModelSegment(model string) bool {
 // drops the fields the translation library rejects, so a newer CLI that adds
 // another one does not break every turn. target is the endpoint's wire format,
 // because one control is expressible in one protocol and not in another.
-func readGeminiBody(r *http.Request, target Protocol) ([]byte, error) {
+func readGeminiBody(r *http.Request, target Protocol, overrideReasoning bool) ([]byte, error) {
 	defer r.Body.Close()
 	decoder := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxRequestBytes))
 	var body map[string]any
 	if err := decoder.Decode(&body); err != nil {
 		return nil, fmt.Errorf("body is not a JSON object: %w", err)
+	}
+	if overrideReasoning {
+		// The endpoint value is applied after translation. Discard agy's
+		// controls first so even an unknown level cannot fail translation or
+		// leave a conflicting thinking mode or budget behind.
+		if config, ok := body["generationConfig"].(map[string]any); ok {
+			delete(config, "thinkingConfig")
+		}
 	}
 	return sanitizeGeminiRequest(body, target)
 }

@@ -26,14 +26,12 @@ func (a *App) agyProvider() *agyprovider.Config {
 	if err := config.Validate(); err != nil {
 		return nil
 	}
-	if needsAgyBridge(config) {
-		url, err := a.agyGatewayURL(config)
-		if err != nil {
-			return nil
-		}
+	url, err := a.agyGatewayURL(config)
+	if err != nil {
+		return nil
+	}
+	if url != "" {
 		config.BaseURL = url
-	} else {
-		a.closeAgyBridge()
 	}
 	if path := a.agyEnvFilePath(); path != "" {
 		config.EnvFilePath = path
@@ -61,11 +59,11 @@ func (a *App) refreshAgyEnvFile() error {
 		return nil
 	}
 	config := a.AgyProvider.Normalize()
-	if needsAgyBridge(config) {
-		url, err := a.agyGatewayURL(config)
-		if err != nil {
-			return err
-		}
+	url, err := a.agyGatewayURL(config)
+	if err != nil {
+		return err
+	}
+	if url != "" {
 		config.BaseURL = url
 	}
 	return config.SaveEnvFile(path)
@@ -75,15 +73,15 @@ func (a *App) refreshAgyEnvFile() error {
 // Closing and reopening the panel therefore discards unsaved edits.
 func (a *App) loadAgyProviderDraft() {
 	a.AgyProviderDraft = a.AgyProvider.Normalize()
-	a.AgyProviderModelEditing = -1
 	a.AgyProviderModelInput = ""
 	a.AgyProviderModelsFetch = ""
 	a.AgyProviderNotice = ""
+	a.syncAgyProviderReasoningText()
 }
 
 // saveAgyProvider validates the editor, persists it, rewrites the env file and
-// rebuilds the agy launch spec. Only new agy processes use the change; an
-// already connected session keeps the environment it started with.
+// rebuilds the agy launch spec. Existing gateway connections use the updated
+// bridge configuration on their next request; child environments stay intact.
 func (a *App) saveAgyProvider() {
 	draft := a.AgyProviderDraft.Normalize()
 	// The editor owns the entries; Models is derived from them.
@@ -95,16 +93,13 @@ func (a *App) saveAgyProvider() {
 	// A provider that newly needs a bridge starts one before the settings are
 	// saved, so a broken base URL or header is reported here instead of at the
 	// next launch. The bridge is reused when nothing relevant changed.
-	if needsAgyBridge(draft) {
-		if _, err := a.agyGatewayURL(draft); err != nil {
-			a.AgyProviderNotice = "⚠ " + Tf("The local gateway did not start: %s", err.Error())
-			return
-		}
-	} else {
-		a.closeAgyBridge()
+	if _, err := a.agyGatewayURL(draft); err != nil {
+		a.AgyProviderNotice = "⚠ " + Tf("The local gateway did not start: %s", err.Error())
+		return
 	}
 	a.AgyProviderDraft = draft
 	a.AgyProvider = draft
+	a.syncAgyProviderReasoningText()
 	a.persistSettings()
 	fileErr := a.refreshAgyEnvFile()
 	if err := a.applyAgyProvider(); err != nil {
@@ -116,9 +111,9 @@ func (a *App) saveAgyProvider() {
 		return
 	}
 	if draft.Enabled {
-		a.AgyProviderNotice = T("Saved. New Antigravity sessions use this provider.")
+		a.AgyProviderNotice = T("Saved. Connected gateway sessions use these settings on their next request; new Antigravity sessions use this provider.")
 	} else {
-		a.AgyProviderNotice = T("Saved. Antigravity uses your own login again.")
+		a.AgyProviderNotice = T("Saved. New Antigravity sessions use your own login.")
 	}
 }
 
@@ -252,7 +247,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 	t := c.Theme()
 	mui.Column(c).Gap(10).Children(func() {
 		mui.Text(c, T("Antigravity provider")).FontSize(15).Bold()
-		mutedText(c, T("Run Antigravity against a Gemini-compatible gateway instead of its own login. The app starts agy with the gateway variables and authenticates the ACP session with its gateway method; your Antigravity login and settings are not changed. The model list comes from the endpoint's /v1beta/models."), 10)
+		mutedText(c, T("Use a custom Gemini, OpenAI or Anthropic endpoint. Configure model ids and reasoning efforts below. Your Antigravity login and settings are not changed."), 10)
 
 		mui.Row(c).Gap(12).AlignItems(mui.Center).Padding(10, 12).Radius(8).
 			Background(t.Surface).Children(func() {
@@ -266,7 +261,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 		})
 
 		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, T("Protocol"), T("Gemini: agy calls the endpoint directly, so it must implement GET <base>/v1beta/models and POST <base>/v1beta/models/<model>:streamGenerateContent. OpenAI and Anthropic: the app runs a loopback Gemini gateway in front of the endpoint and translates every turn, including models agy cannot list."))
+			settingsHeading(c, T("Protocol"), T("Gemini requires a Gemini-compatible API. OpenAI and Anthropic requests are translated by a local gateway. The reasoning effort you enter for each model overrides agy's own settings."))
 			mui.Row(c).Gap(8).Wrap().Children(func() {
 				for _, protocol := range agyprovider.ProtocolOptions() {
 					a.agyProviderChoice(c, "protocol", string(protocol), agyProviderProtocolLabel(protocol))
@@ -282,7 +277,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 				}
 			})
 			if a.AgyProviderDraft.EffectiveProtocol() == agyprovider.ProtocolGemini && a.AgyProviderDraft.EffectiveStreaming() == agyprovider.StreamingAlways {
-				mutedText(c, T("A Gemini endpoint is called by agy itself, so Streaming and Tools only apply to the OpenAI and Anthropic protocols."), 9)
+				mutedText(c, T("Streaming and Tools only apply to the OpenAI and Anthropic protocols."), 9)
 			}
 		})
 
@@ -298,7 +293,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			}
 		})
 
-		settingsHeading(c, T("Base URL"), T("Gemini: the API root, for example https://your-custom-provider.com/v1beta. OpenAI: the OpenAI base URL, for example https://api.openai.com/v1. Anthropic: the Anthropic base URL, for example https://api.anthropic.com/v1. agy reads the model list from this endpoint, so the model picker follows what it serves."))
+		settingsHeading(c, T("Base URL"), T("Gemini: for example https://your-custom-provider.com/v1beta. OpenAI: for example https://api.openai.com/v1. Anthropic: for example https://api.anthropic.com/v1. The endpoint's model catalog is used only when the list below is empty."))
 		base := mui.TextInput(c, &a.AgyProviderDraft.BaseURL).
 			Label(T("Base URL")).
 			Placeholder(a.agyProviderBasePlaceholder())
@@ -320,7 +315,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 				clear.Disabled(len(a.AgyProviderDraft.ModelEntries) == 0)
 				if clear.Clicked() {
 					a.setAgyDraftModels(nil)
-					a.AgyProviderModelEditing = -1
+					a.syncAgyProviderReasoningText()
 					a.AgyProviderNotice = ""
 				}
 				if status := a.agyModelFetchStatus(); status != "" {
@@ -376,7 +371,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			if primaryButton(c, T("Save provider")).Clicked() {
 				a.saveAgyProvider()
 			}
-			caption(c, T("Saving updates new Antigravity processes only."))
+			caption(c, T("Saving updates connected gateway sessions on their next request. Disabling applies to new sessions."))
 		})
 		if notice := strings.TrimSpace(a.AgyProviderNotice); notice != "" {
 			if strings.HasPrefix(notice, "⚠") {
@@ -388,9 +383,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 	})
 }
 
-// agyProviderModelList draws the model list as rows: the id, a levels line and
-// per-row actions. A row expands into the thinking levels the model accepts,
-// which are what the bridge forwards as the endpoint's reasoning effort.
+// agyProviderModelList draws the model ids and their reasoning input fields.
 func (a *App) agyProviderModelList(c *mui.Context) {
 	t := c.Theme()
 	entries := a.AgyProviderDraft.ModelEntries
@@ -400,39 +393,19 @@ func (a *App) agyProviderModelList(c *mui.Context) {
 		}
 		for i, entry := range entries {
 			i, entry := i, entry
-			row := mui.Column(c).Gap(2).FillWidth().Padding(6, 8).Radius(6)
-			if i == a.AgyProviderModelEditing {
-				row.Background(t.Surface)
-			}
+			row := mui.Column(c).Gap(4).FillWidth().Padding(6, 8).Radius(6)
 			row.Children(func() {
 				mui.Row(c).FillWidth().Gap(8).AlignItems(mui.Center).Children(func() {
 					mui.Text(c, entry.ID).
 						FontSize(10).Bold().Grow(1).MinWidth(0).Shrink(1).SingleLine().
 						Tooltip(entry.ID)
-					levels := quietButton(c, T("Thinking levels")).FontSize(9)
-					levels.Label(Tf("Edit thinking levels for %s", entry.ID))
-					if len(entry.Levels) > 0 {
-						levels.Border(1, t.Accent)
-					} else {
-						levels.Border(1, t.Border)
-					}
-					if levels.Clicked() {
-						if a.AgyProviderModelEditing == i {
-							a.AgyProviderModelEditing = -1
-						} else {
-							a.AgyProviderModelEditing = i
-						}
-					}
 					remove := quietButton(c, T("Remove")).FontSize(9).TextColor(t.Danger)
 					remove.Label(Tf("Remove %s from the model list", entry.ID))
 					if remove.Clicked() {
 						a.agyRemoveModel(i)
 					}
 				})
-				mutedText(c, agyModelLevelsLabel(entry), 9)
-				if i == a.AgyProviderModelEditing {
-					a.agyProviderModelLevels(c, i, entry)
-				}
+				a.agyProviderModelReasoning(c, i, entry)
 			})
 		}
 	})
@@ -454,58 +427,49 @@ func (a *App) agyProviderModelList(c *mui.Context) {
 	})
 }
 
-// agyProviderModelLevels draws one model's thinking levels as toggles. An empty
-// selection means the endpoint decides, which is what a model the endpoint does
-// not report levels for needs.
-func (a *App) agyProviderModelLevels(c *mui.Context, index int, entry agyprovider.ModelEntry) {
-	t := c.Theme()
+// agyProviderModelReasoning draws one model's reasoning effort as a free-text
+// field. The user supplies the value their endpoint accepts.
+func (a *App) agyProviderModelReasoning(c *mui.Context, index int, entry agyprovider.ModelEntry) {
+	if a.AgyProviderReasoning == nil {
+		a.AgyProviderReasoning = make(map[string]string)
+	}
+	if _, ok := a.AgyProviderReasoning[entry.ID]; !ok {
+		a.AgyProviderReasoning[entry.ID] = entry.Reasoning
+	}
+	// Keep the untrimmed editor text while the normalized draft is updated.
+	text := a.AgyProviderReasoning[entry.ID]
+	input := mui.TextInput(c, &text).
+		Label(T("Reasoning effort")).
+		Placeholder(T("Empty: the endpoint decides"))
+	if input.Changed() && text != a.AgyProviderReasoning[entry.ID] {
+		a.AgyProviderReasoning[entry.ID] = text
+		a.agySetModelReasoning(index, text)
+	}
+	if index >= 0 && index < len(a.AgyProviderDraft.ModelEntries) {
+		entry = a.AgyProviderDraft.ModelEntries[index]
+	}
 	mui.Row(c).Gap(6).Wrap().AlignItems(mui.Center).Children(func() {
-		for _, level := range agyprovider.ReasoningLevels {
-			level := level
-			selected := containsLevel(entry.Levels, level)
-			choice := quietButton(c, agyReasoningTitle(level)).FontSize(9).Role(mui.RoleCheckBox).AccessSelected(selected)
-			if selected {
-				choice.Background(t.Accent).TextColor(t.AccentText)
-			} else {
-				choice.Border(1, t.Border)
-			}
-			if choice.Clicked() {
-				a.agyToggleModelLevel(index, level)
-			}
-		}
-	})
-	mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
 		all := quietButton(c, T("Use for every model")).FontSize(9)
-		all.Disabled(len(a.AgyProviderDraft.ModelEntries) == 0)
+		all.Disabled(len(a.AgyProviderDraft.ModelEntries) < 2 || entry.Reasoning == "")
 		if all.Clicked() {
-			a.agySetAllModelLevels(entry.Levels)
+			a.agySetAllModelReasoning(entry.Reasoning)
+			a.syncAgyProviderReasoningText()
 		}
 		clear := quietButton(c, T("Endpoint default")).FontSize(9)
-		clear.Disabled(len(entry.Levels) == 0)
+		clear.Disabled(entry.Reasoning == "")
 		if clear.Clicked() {
-			a.agySetModelLevels(index, nil)
+			a.AgyProviderReasoning[entry.ID] = ""
+			a.agySetModelReasoning(index, "")
 		}
-		caption(c, T("The picked level is what the endpoint receives as its reasoning effort."))
 	})
+	caption(c, T("Enter the reasoning effort your endpoint accepts. This value overrides agy's reasoning settings on every request."))
 }
 
-// agySetModelLevels replaces one model's level list.
-func (a *App) agySetModelLevels(index int, levels []string) {
-	entries := append([]agyprovider.ModelEntry(nil), a.AgyProviderDraft.ModelEntries...)
-	if index < 0 || index >= len(entries) {
-		return
+// syncAgyProviderReasoningText refreshes the per-model editor fields from the
+// draft, for the edits made on all rows at once.
+func (a *App) syncAgyProviderReasoningText() {
+	a.AgyProviderReasoning = make(map[string]string, len(a.AgyProviderDraft.ModelEntries))
+	for _, entry := range a.AgyProviderDraft.ModelEntries {
+		a.AgyProviderReasoning[entry.ID] = entry.Reasoning
 	}
-	entries[index].Levels = agyprovider.NormalizeReasons(levels)
-	a.setAgyDraftModels(entries)
-	a.AgyProviderNotice = ""
-}
-
-// containsLevel reports whether one level list already holds a level.
-func containsLevel(levels []string, want string) bool {
-	for _, level := range levels {
-		if level == want {
-			return true
-		}
-	}
-	return false
 }

@@ -125,8 +125,9 @@ Antigravity 自己的登录。默认（Protocol = Gemini）是 Gemini 兼容网�
   2 秒超时，超时按不支持处理）。本机 1.5.24 没有该标志，靠环境变量注入。
 - 生效范围：只影响之后启动的 agy 进程（新建会话、休眠唤醒、重连都会用更新后的 spec）；
   正在运行的会话保持启动时的环境。发现阶段的配置探测也走同一份配置与认证。
-- 应用不读取、不写入 `agy` 自己的登录凭据或 settings.json；关闭供应商后它照旧使用自己的
-  登录。网关的 API key 只出现在 0600 的 settings.json、生成的 env 文件和子进程环境里。
+- 应用不读取、不写入 `agy` 自己的登录凭据或 settings.json；关闭供应商后新会话使用自己的
+  登录，已连接的网关会话继续使用最后一次配置。网关的 API key 只出现在 0600 的 settings.json、
+  生成的 env 文件和子进程环境里。
 - 这是隐藏能力：`initialize` 的 `authMethods` 不列出 `gateway`，帮助也不显示
   `AGY_ACP_ENABLE_GATEWAY_AUTH`。升级 agy 后若 gateway 认证失效，侧栏的探测会报告
   `authenticate gateway: Unsupported auth method`，需要重新验证本机版本。
@@ -138,16 +139,19 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 
 | 协议 | 仓库 | 行为 |
 | --- | --- | --- |
-| Gemini（默认） | 直连 | agy 自己调用端点，应用不参与；`Streaming` / `Tools` 不生效 |
+| Gemini（默认） | 直连或本地桥 | 无本地模型列表/推理覆盖时直连；否则由桥返回模型列表并覆盖推理档位后透传；`Streaming` / `Tools` 不生效 |
 | OpenAI | `POST <base>/chat/completions`、`GET <base>/models` | 应用起本地回环桥，`AGY_LLM_GATEWAY_URL` 指向桥 |
 | Anthropic | `POST <base>/messages` | 同上；Anthropic 无模型目录接口，agy 保留内置 3 个 gateway 模型 |
 
 桥在 `internal/agybridge`，用 `github.com/Token-360/llm-protocol-translator`（Apache-2.0，
 运行期只用标准库；agy 侧支持入站的 `GenerateContent`，另一条 `llmkit` 只做 outbound，故未选）。
 
-- 监听 `127.0.0.1:0`（临时端口），`Server.URL` 形如 `http://127.0.0.1:53421/v1beta`；只服务
-  本机，随设置变化或应用退出关闭（`App.closeAgyBridge`）。同一份配置复用同一个监听
-  （`bridgeKey`），agy 进程的 env 变量与 `agy-provider.env` 都写桥地址，两条路径一致。
+- 监听 `127.0.0.1:0`（临时端口），`Server.URL` 形如 `http://127.0.0.1:53421/v1beta`，只服务
+  本机。首次启动后地址保持到应用退出（`App.closeAgyBridge`）；`bridgeKey` 包含模型列表和
+  推理值，变化时通过 `Server.Update` 原子替换请求配置，不换端口、不关闭旧连接。每个 HTTP
+  请求持有独立的配置快照，正在执行的请求继续完成，后续请求使用新配置。关闭供应商或回到
+  Gemini 直连只改变新进程的启动参数，保留这一个监听供已有进程使用，退出时统一关闭。
+  agy 进程的 env 变量与 `agy-provider.env` 都写桥地址，两条路径一致。
 - **请求侧清洗**：agy 每次都发 `labels`（`client`、`goog-originating-*`）和
   `generationConfig.thinkingConfig`，翻译库 strict 模式会直接报
   `unsupported field ...`；桥只保留 `contents` / `systemInstruction` / `generationConfig` /
@@ -156,7 +160,8 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   `reasoning_effort: "none"`，而端点只认 `off|low|medium|high|xhigh|max`（commandcode 实测
   400），因此桥删掉整个 `thinkingConfig` 交给端点默认值；其余情况下 `includeThoughts` 只在
   **Chat Completions** 目标上删除（该协议无法表达），**Messages** 目标保留（能表达
-  `thinking.display`，思考块本身也原样透传）。
+  `thinking.display`，思考块本身也原样透传）。如果模型配置了固定推理值，先删除 agy 的整块
+  `thinkingConfig`，转换后再按目标协议写入用户值；agy 的未知档位也不会阻止转换。
 - **响应侧 `reasoning_content`**：DeepSeek 系的 OpenAI 兼容端点把思考文本放在
   `choices[].message.reasoning_content` / `delta.reasoning_content`，翻译库把它当不支持的扩展
   直接拒掉（非流式 `response: unsupported Chat response extension`，流式
@@ -198,21 +203,47 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 | `agyProvider.models` | agy 看到的列表 | 端点是否被查询 |
 | --- | --- | --- |
 | 非空 | 就是这份列表（`NormalizeModels` 去空白/去重、保留用户顺序） | 否 |
-| 显式空数组 `[]` | 空（agy 退回内置 3 个 gateway 模型） | 否 |
-| 缺失 / `nil` | 端点自己的目录（Gemini 直连时为 agy 自己取，OpenAI 为桥取） | 是 |
+| 为空或缺失 | 端点自己的目录（Gemini 直连时为 agy 自己取，OpenAI 为桥取） | 是；Anthropic 无目录接口，使用内置 fallback |
 
-- **Gemini 协议 + 非空列表**也会启动本地桥（`needsAgyBridge`）：此时桥只做两件事，返回
-  本地列表，并把 `POST <base>/models/<m>:<action>` 原样转发到 `<base>/models/<m>:<action>`
-  （保留 query、流式透传，见 `agybridge.forwardGemini`）。列表为空且协议是 Gemini 时不启动桥，
-  与之前行为一致。
+- **Gemini 协议 + 非空列表或固定推理值**也会启动本地桥（`needsAgyBridge`）：桥返回本地
+  列表，按模型覆盖推理参数，再把 `POST <base>/models/<m>:<action>` 转发到端点（保留 query、
+  流式透传，见 `agybridge.forwardGemini`）。没有推理值时不改写 Gemini 请求体。列表为空、
+  无推理覆盖且协议是 Gemini 时，新进程直连端点。
 - **Fetch models**（`App.fetchAgyModels`）在 UI 线程外调用 `agybridge.ListModels`：OpenAI 读
   `<base>/models`（支持 `data`/`models`、`has_more` + `last_id` 分页、最多 20 页），Anthropic
   没有目录接口因此直接报空。结果填进编辑器并提示，仍需点 **Save provider** 才生效。
-- 保存时 `saveAgyProvider` 把编辑器行交给 `agyprovider.NormalizeModels`，因此空行、重复项与
-  首尾空白不会进入 settings.json；`bridgeKey` 含模型列表，改列表会重建桥（旧会话保持启动时
-  的 URL）。
-- 编辑器是普通 TextArea（每行一个 id）。**Clear list** 把编辑器清空后保存写回缺失字段
-  （`nil`），即回到「由端点决定」；若要让 agy 什么模型都看不到，需要在 JSON 里写空数组。
+- 保存时 `saveAgyProvider` 把编辑器条目交给 `agyprovider.NormalizeModelEntries`，因此空行、重复项与
+  首尾空白不会进入 settings.json；改列表会更新同一监听的配置，已有会话的 URL 继续可用。
+- **Clear list** 把编辑器清空后保存省略模型字段，即回到「由端点决定」。
+
+## 手动推理档位（每个模型）
+
+`agyProvider.modelEntries` 是模型列表的权威形式：一条 entry 是 `id` + 单个 `reasoning` 字符串，
+`models` 只是给只认 id 列表的工具看的派生字段。
+
+```json
+{"modelEntries":[{"id":"deepseek-chat","reasoning":"high"}],
+ "models":["deepseek-chat"]}
+```
+
+- **输入方式**：每个模型一行 `Reasoning effort` 输入框，由用户手动填写端点支持的值；没有
+  档位勾选框或 Low/Medium/High 快捷选项。`Use for every model` 复制当前输入到所有模型，
+  `Endpoint default` 清空。空白字符仅在落盘值中修剪，输入过程保留原文。
+- **用户值优先**：非空 `reasoning` 按模型 id 写入桥的 `Config.Reasoning`。无论 agy 发送了什么
+  档位、预算、关闭思考设置，桥都在每次 HTTP 请求中覆盖为用户值；包括自动工具循环和非流式
+  重试。保存后已有桥地址继续可用，后续请求立即使用新值。原先直连 Gemini 端点的进程保留
+  启动时的 URL，首次添加推理覆盖后需重新连接或新建会话才能改走本地桥。
+- **协议落地**：OpenAI 写 `reasoning_effort`；Anthropic 写 `output_config.effort` 并启用
+  `thinking.type=adaptive`，`off` 则关闭思考。Gemini 的名字转成大写 `thinkingLevel`，整数写
+  `thinkingBudget`（最小 -1），`off` 写预算 0；同时删除 agy 原来的档位/预算，避免控制冲突。
+  输入值不受固定枚举限制，接受字母、数字、下划线和连字符，具体名字是否支持由端点决定。
+- **留空时**：不注入用户覆盖。Gemini 原样转发 agy 的思考设置；OpenAI/Anthropic 沿用既有转换
+  行为，只清理 agy 的默认 `thinkingBudget: 0`，其余原生设置仍交给转换器处理。
+- **会话与 composer**：所有 agy 进程共享一个桥；不补本地 Thinking 列、不保留本地会话档位或
+  会话独立桥，只显示 agent 真正报告的配置。档位由供应商设置决定，按模型应用。
+- **旧配置迁移**：`reasoning` 非空时优先采用它；否则读取旧 `reasoningMapping` 的第一个值
+  （按 `low/medium/high/xhigh` 顺序），再兼容最早的 `levels` 列表。规范化后清除两个旧字段，
+  保存时只写 `reasoning`。
 
 ## 会话、模型与模式
 
@@ -334,10 +365,12 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyProtocol -v -count=1
 覆盖 `initialize`、`session/new`、`model` / `thought_level` 读取、
 `session/set_config_option`、`session/set_mode`、`session/list`、`session/load`。
 
-供应商设置由 `internal/agyprovider`（协议/流式/工具枚举、校验、变量与 env 文件）和
-`internal/agent`（`--env-file` 位置探测、子进程环境、`AuthMethod`）单测覆盖，不需要真实
-`agy`；`internal/ui` 另测保存后重写 spec 与 env 文件、关闭时删除文件、桥的启停与复用；
-`internal/session` 用假 agent 验证 `authenticate` 的调用与失败上报。
+供应商设置由 `internal/agyprovider`（协议/流式/工具枚举、校验、变量与 env 文件、手动档位与
+旧配置迁移）和 `internal/agent`（`--env-file` 位置探测、子进程环境、`AuthMethod`）单测覆盖，
+不需要真实 `agy`；`internal/ui` 另测 spec/env 文件、输入框真实键盘输入/复制/清空/保存往返、
+保存后原 URL 继续可用、关闭供应商保留旧连接及退出时清理。`internal/agybridge` 对三个协议
+验证用户值覆盖 agy 的空值、档位、预算与未知档位，另测 `Server.Update` 不打断在途请求、
+无效更新不替换旧配置；`internal/session` 用假 agent 验证认证调用与失败上报。
 
 真实 `agy` + 本地 Gemini 兼容 mock（不访问 Google、不花额度）：
 
@@ -360,7 +393,7 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyOpenAIBridge -v -count
 `includeThoughts` 在 Messages 目标上保留；
 本地模型列表优先于端点目录、显式空列表、Gemini 透传与 `ListModels`；端到端
 （`internal/ui/agybridge_test.go`）覆盖保存后 spec/env 文件指向桥、Gemini + 本地列表时桥
-返回编辑好的列表、Fetch 填充编辑器，以及关掉后桥停止。
+返回编辑好的列表、Fetch 填充编辑器，以及退出后桥停止。
 
 手动 ACP 探测：
 
@@ -383,19 +416,30 @@ printf '%s\n' \
 7. 退出应用后 `pgrep -fl 'agy acp'` 无残留。
 8. 供应商 Protocol 选 OpenAI（`Streaming=always`，端点只实现非流式）：发一条消息仍逐帧
    进入对话流，`agy-provider.env` 里的 `AGY_LLM_GATEWAY_URL` 是 `http://127.0.0.1:<port>/v1beta`；
-   关掉供应商后该端口不再监听。
+   关掉供应商后新会话改用自己的登录，旧会话仍可发送；退出应用后该端口不再监听。
 9. 供应商 `Tools=passthrough` 且端点模拟「反复要求同一工具」：一轮内不会无限重发，
    而是收到桥的说明文本并结束该轮。
-10. 供应商 Models 里填两行 → 保存 → 模型面板只出现这两个；点 **Fetch models** 能拉到端点
+10. 供应商 Models 里加两个模型 → 保存 → 模型面板只出现这两个；点 **Fetch models** 能拉到端点
     的列表并填进编辑器；**Clear list** 保存后回到端点决定的列表。
-11. Protocol 保持 Gemini 但填了 Models：`AGY_LLM_GATEWAY_URL` 指向 `127.0.0.1`，模型面板是
+11. 行内 **Reasoning effort** 手动输入 `high`；不出现档位复选框或快捷选项。**Use for every
+    model** 复制到所有行；**Endpoint default** 清空该行。保存后 settings.json 的
+    `modelEntries` 只有 `reasoning`，没有 `reasoningMapping` / `levels`。
+12. OpenAI 模型配置 `high` 后发消息：无论 agy 请求 LOW、预算 0 或未给思考参数，端点都收到
+    `reasoning_effort: "high"`。修改为另一个值并保存后，用原会话继续发送，端点收到新值。
+    正在流式回复时保存配置不能打断当前回复。
+13. 只给模型 A 配档位、模型 B 留空：A 使用手动值，B 沿用既有转换行为。聊天中不补本地
+    Thinking 选项，多会话不增加独立桥监听。
+14. Protocol 保持 Gemini 但填了 Models：`AGY_LLM_GATEWAY_URL` 指向 `127.0.0.1`，模型面板是
     编辑好的列表，对话仍以 Gemini 协议原样转发到配置的端点。
-12. Models 里填一个带斜杠的 id（如 `deepseek/deepseek-v4.1-flash`）→ 在模型面板选中它 →
+15. Models 里填一个带斜杠的 id（如 `deepseek/deepseek-v4.1-flash`）→ 在模型面板选中它 →
     发一条消息：必须正常回复，不能出现 `⚠ unknown gateway route`。
-13. 端点回答带 `reasoning_content`（DeepSeek 系）→ 发一条消息必须正常回复，思考文本出现在
+16. 端点回答带 `reasoning_content`（DeepSeek 系）→ 发一条消息必须正常回复，思考文本出现在
     agy 的思考区（`agent_thought_chunk`），不能出现 `translation stream is closed` /
     `unsupported Chat response extension`。
-14. 端点严格校验 `reasoning_effort`（commandcode：只接受 `off|low|medium|high|xhigh|max`）→
+17. 端点严格校验 `reasoning_effort`（commandcode：只接受 `off|low|medium|high|xhigh|max`）→
     未选思考档位时 agy 仍发 `thinkingBudget: 0`，必须不产生 `reasoning_effort`；选了档位
     （如 `thinkingLevel: HIGH`）时仍要透传为 `reasoning_effort: high`。
-15. 连发两轮：第二轮请求的 `messages` 里 assistant 只有答案正文，思考文本不重复进入上下文。
+18. Gemini 协议 + 给模型配 High → 发一条消息，端点收到的请求里 `thinkingConfig` 应为
+    `{"thinkingLevel":"HIGH"}`，不能残留 `thinkingBudget`；切回 **Endpoint default** 后请求应
+    与 agy 原文一致（可带 `thinkingBudget: 0`）。
+19. 连发两轮：第二轮请求的 `messages` 里 assistant 只有答案正文，思考文本不重复进入上下文。

@@ -900,6 +900,76 @@ func TestBridgeForwardsGeminiTurnsUnchanged(t *testing.T) {
 	}
 }
 
+// TestBridgeAppliesConfiguredReasoning covers the value the settings panel
+// forces on a model. agy never transmits its own thought_level in gateway mode,
+// so whatever the CLI asks for, the turn reaches the endpoint with the
+// configured effort. A model without one keeps agy's request untouched.
+func TestBridgeAppliesConfiguredReasoning(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		seen []recordedRequest
+	)
+	stream := "data: " + `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP","index":0}]}` + "\n\n"
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, recordedRequest{method: r.Method, path: r.URL.Path, raw: string(raw)})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))
+	defer endpoint.Close()
+
+	server := startBridge(t, Config{
+		Protocol:  ProtocolGemini,
+		BaseURL:   endpoint.URL,
+		Models:    []string{"curated", "plain"},
+		Reasoning: map[string]string{"curated": "HIGH", "plain": ""},
+	})
+	turn := func(model string) {
+		t.Helper()
+		response, err := http.Post(server.URL+"/models/"+model+":streamGenerateContent?alt=sse",
+			"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+			 "generationConfig":{"maxOutputTokens":256,"thinkingConfig":{"includeThoughts":false,"thinkingBudget":0}}}`))
+		if err != nil {
+			t.Fatalf("turn %s: %v", model, err)
+		}
+		defer response.Body.Close()
+		readStream(t, response.Body)
+	}
+	turn("curated")
+	turn("plain")
+
+	mu.Lock()
+	captured := append([]recordedRequest(nil), seen...)
+	mu.Unlock()
+	if len(captured) != 2 {
+		t.Fatalf("endpoint hits = %d", len(captured))
+	}
+	var forced map[string]any
+	if err := json.Unmarshal([]byte(captured[0].raw), &forced); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	config, _ := forced["generationConfig"].(map[string]any)
+	thinking, _ := config["thinkingConfig"].(map[string]any)
+	if thinking["thinkingLevel"] != "HIGH" {
+		t.Errorf("thinkingConfig = %+v, want thinkingLevel HIGH", thinking)
+	}
+	// The gateway's own "no thinking" budget must not survive next to a forced
+	// level, or the endpoint gets two contradicting controls.
+	if _, ok := thinking["thinkingBudget"]; ok {
+		t.Errorf("forced turn kept thinkingBudget: %+v", thinking)
+	}
+	// A model with no configured value is forwarded as agy wrote it: a Gemini
+	// endpoint understands thinkingBudget: 0 natively.
+	if !strings.Contains(captured[1].raw, `"thinkingBudget":0`) {
+		t.Errorf("plain turn lost agy's own budget: %q", captured[1].raw)
+	}
+	if strings.Contains(captured[1].raw, "thinkingLevel") {
+		t.Errorf("plain turn invented a level: %q", captured[1].raw)
+	}
+}
+
 func TestListModelsReadsEndpointCatalog(t *testing.T) {
 	endpoint := newFakeEndpoint(t)
 	endpoint.models = []string{"zeta", "alpha"}

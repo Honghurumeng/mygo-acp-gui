@@ -130,7 +130,7 @@ type Config struct {
 	// pin a picker on an endpoint that lists nothing useful. Empty means ask
 	// the endpoint (Gemini) or the local bridge.
 	Models []string `json:"models,omitempty"`
-	// ModelEntries holds the curated model list and per-model reasoning mappings.
+	// ModelEntries holds the curated model list and per-model reasoning efforts.
 	// Models stays written for tools that only understand the id list.
 	ModelEntries []ModelEntry `json:"modelEntries,omitempty"`
 	// BaseURL is the endpoint root: a Gemini-compatible API root such as
@@ -228,7 +228,7 @@ func (c Config) Normalize() Config {
 
 // entriesWithLegacyIDs returns the model entries, adopting the plain id list
 // when the file was written before entries existed. The entries are canonical
-// once they are present, because they also carry the thinking levels.
+// once they are present, because they also carry the reasoning efforts.
 func (c Config) entriesWithLegacyIDs() []ModelEntry {
 	if len(c.ModelEntries) > 0 {
 		return NormalizeModelEntries(c.ModelEntries)
@@ -243,28 +243,26 @@ func NormalizeModels(models []string) []string {
 	return ModelIDs(ModelEntries(models))
 }
 
-// ReasoningLevels are the agy thought_level slots, in display order.
-var ReasoningLevels = [...]string{"low", "medium", "high", "xhigh"}
+// legacyReasoningLevels defines the migration order for old picker settings.
+// It does not constrain the current free-text reasoning field.
+var legacyReasoningLevels = [...]string{"low", "medium", "high", "xhigh"}
 
-// ReasoningLevelTitles name a level in the pickers; the wire spelling stays
-// English, so the labels are the only translated part.
-var ReasoningLevelTitles = map[string]string{
-	"low":    "Low",
-	"medium": "Medium",
-	"high":   "High",
-	"xhigh":  "XHigh",
-}
-
-// ModelEntry maps an agy level to the value the selected endpoint accepts.
-// Levels is read for compatibility with earlier configurations.
+// ModelEntry is one model agy shows plus the reasoning effort the bridge forces
+// on its turns. Reasoning is free text, not a pick from a list: the endpoint
+// accepts whatever spelling it accepts, and a non-empty value is sent as is on
+// every turn of that model. Empty means the endpoint keeps deciding.
+//
+// ReasoningMapping keeps a level-to-value mapping from an earlier version
+// readable; the first value becomes Reasoning.
 type ModelEntry struct {
 	ID               string            `json:"id"`
+	Reasoning        string            `json:"reasoning,omitempty"`
 	ReasoningMapping map[string]string `json:"reasoningMapping,omitempty"`
 	Levels           []string          `json:"levels,omitempty"`
 }
 
-// NormalizeModelEntries trims the ids and levels, drops empty entries and
-// duplicates (the first entry wins, so the user's order is kept).
+// NormalizeModelEntries trims the ids and reasoning values, drops empty entries
+// and duplicates (the first entry wins, so the user's order is kept).
 func NormalizeModelEntries(entries []ModelEntry) []ModelEntry {
 	out := make([]ModelEntry, 0, len(entries))
 	seen := make(map[string]bool, len(entries))
@@ -274,32 +272,44 @@ func NormalizeModelEntries(entries []ModelEntry) []ModelEntry {
 			continue
 		}
 		seen[entry.ID] = true
-		mapping := make(map[string]string, len(entry.ReasoningMapping))
-		if entry.ReasoningMapping == nil {
-			for _, level := range entry.Levels {
-				level = strings.ToLower(strings.TrimSpace(level))
-				if _, ok := ReasoningLevelTitles[level]; ok {
-					mapping[level] = level
-				}
-			}
-		} else {
-			for _, level := range ReasoningLevels {
-				if value := strings.TrimSpace(entry.ReasoningMapping[level]); value != "" {
-					mapping[level] = value
-				}
-			}
-		}
+		entry.Reasoning = strings.TrimSpace(entry.Reasoning)
+		// The legacy fields are read before they are cleared: a file written by
+		// the level picker keeps its value this way.
+		entry = adoptLegacyReasoning(entry)
+		entry.ReasoningMapping = nil
 		entry.Levels = nil
-		entry.ReasoningMapping = mapping
-		if len(mapping) == 0 {
-			entry.ReasoningMapping = nil
-		}
 		out = append(out, entry)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// adoptLegacyReasoning turns an entry written before Reasoning existed into the
+// current shape. An explicitly configured effort takes priority; otherwise the
+// first legacy value in display order becomes the forced effort.
+func adoptLegacyReasoning(entry ModelEntry) ModelEntry {
+	if entry.Reasoning != "" {
+		return entry
+	}
+	for _, level := range legacyReasoningLevels {
+		if value := strings.TrimSpace(entry.ReasoningMapping[level]); value != "" {
+			entry.Reasoning = value
+			return entry
+		}
+	}
+	// The oldest form was a plain level list.
+	for _, level := range entry.Levels {
+		level = strings.ToLower(strings.TrimSpace(level))
+		for _, known := range legacyReasoningLevels {
+			if level == known {
+				entry.Reasoning = level
+				return entry
+			}
+		}
+	}
+	return entry
 }
 
 // ModelEntries converts an id list into entries without levels, so a file
@@ -321,14 +331,37 @@ func ModelIDs(entries []ModelEntry) []string {
 	return ids
 }
 
-// MappingFor returns the user-defined mapping for one model.
-func MappingFor(entries []ModelEntry, model string) map[string]string {
+// ReasoningFor returns the reasoning effort the bridge forces on a model's
+// turns, and whether it forces one at all. The value is sent verbatim, so the
+// endpoint receives exactly what the settings panel holds.
+func ReasoningFor(entries []ModelEntry, model string) (string, bool) {
 	for _, entry := range entries {
-		if entry.ID == model {
-			return entry.ReasoningMapping
+		if entry.ID == model && entry.Reasoning != "" {
+			return entry.Reasoning, true
 		}
 	}
-	return nil
+	return "", false
+}
+
+// WithReasoning returns the entry with its forced effort replaced. An empty
+// value disarms it, so the endpoint keeps deciding for that model.
+func (e ModelEntry) WithReasoning(reasoning string) ModelEntry {
+	e.Reasoning = strings.TrimSpace(reasoning)
+	e.ReasoningMapping = nil
+	e.Levels = nil
+	return e
+}
+
+// ForcedCount reports how many models force a reasoning effort, which is what
+// decides whether the app needs a gateway in front of a Gemini endpoint at all.
+func ForcedCount(entries []ModelEntry) int {
+	count := 0
+	for _, entry := range entries {
+		if entry.Reasoning != "" {
+			count++
+		}
+	}
+	return count
 }
 
 // normalizeProtocol keeps a known protocol and clears anything else, so an
@@ -440,10 +473,8 @@ func (c Config) Validate() error {
 		return err
 	}
 	for _, entry := range c.ModelEntries {
-		for _, level := range ReasoningLevels {
-			if value := entry.ReasoningMapping[level]; value != "" && !ValidReasoningValue(c.EffectiveProtocol(), value) {
-				return &ReasoningMappingError{Model: entry.ID, Level: level, Value: value}
-			}
+		if entry.Reasoning != "" && !ValidReasoningValue(c.EffectiveProtocol(), entry.Reasoning) {
+			return &ReasoningMappingError{Model: entry.ID, Value: entry.Reasoning}
 		}
 	}
 	return nil
