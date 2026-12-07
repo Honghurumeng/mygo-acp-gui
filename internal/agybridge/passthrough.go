@@ -2,6 +2,8 @@ package agybridge
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
@@ -9,17 +11,106 @@ import (
 	"strings"
 )
 
+type geminiForwardResult struct {
+	liveBody    io.ReadCloser
+	contentType string
+	status      int
+	frames      []json.RawMessage
+	raw         []byte
+	errStatus   int
+	errMessage  string
+	errRaw      []byte
+}
+
 // forwardGemini keeps Gemini's native wire fields. Only streaming compatibility
 // changes: Always requests a complete response, while Auto relays real SSE and
 // adapts endpoints that return JSON or explicitly refuse streaming.
+//
+// For inbound :streamGenerateContent calls, slow upstream turns (such as a
+// non-streaming :generateContent call exceeding agy's 60-second
+// ResponseHeaderTimeout) commit HTTP 200 text/event-stream and send periodic
+// SSE keep-alive comments so agy does not abort and retry the same turn.
 func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, action string, body []byte) {
+	stream := action == streamAction
+	workCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var (
+		res       geminiForwardResult
+		committed bool
+		ok        bool
+	)
+	if stream {
+		res, committed, ok = waitWithSSEKeepAlive(
+			workCtx,
+			cancel,
+			w,
+			b.config.KeepAliveInterval,
+			func(ctx context.Context) geminiForwardResult {
+				return b.executeGeminiForward(ctx, r.URL.RawQuery, model, action, body)
+			},
+			func(r geminiForwardResult) {
+				if r.liveBody != nil {
+					_ = r.liveBody.Close()
+				}
+			},
+		)
+		if !ok {
+			return
+		}
+	} else {
+		res = b.executeGeminiForward(workCtx, r.URL.RawQuery, model, action, body)
+	}
+
+	if res.liveBody != nil {
+		defer res.liveBody.Close()
+		if !committed {
+			w.Header().Set("Content-Type", res.contentType)
+			w.WriteHeader(res.status)
+		}
+		flusher, _ := w.(http.Flusher)
+		_, _ = io.Copy(geminiFlushWriter{w, flusher}, res.liveBody)
+		return
+	}
+	if res.errStatus != 0 {
+		if committed {
+			msg := res.errMessage
+			if res.errRaw != nil {
+				msg = nativeGeminiSafeErrorMessage(res.errStatus, res.errRaw)
+			}
+			writeCommittedSSEError(w, msg)
+			return
+		}
+		if res.errRaw != nil {
+			writeNativeGeminiError(w, res.errStatus, res.errRaw)
+			return
+		}
+		writeGeminiError(w, res.errStatus, res.errMessage)
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	if stream {
+		writeNativeGeminiStream(w, r.Context(), res.frames, committed)
+		return
+	}
+	// Non-streaming calls retain their original JSON bytes and content type.
+	if res.contentType != "" {
+		w.Header().Set("Content-Type", res.contentType)
+	}
+	w.WriteHeader(res.status)
+	_, _ = w.Write(res.raw)
+}
+
+func (b *gateway) executeGeminiForward(ctx context.Context, rawQuery, model, action string, body []byte) geminiForwardResult {
 	stream := action == streamAction
 	upstreamAction := action
 	if stream && b.config.Streaming == StreamingAlways {
 		upstreamAction = generateAction
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		query := r.URL.RawQuery
+		query := rawQuery
 		if stream && upstreamAction == generateAction {
 			query = withoutGeminiSSE(query)
 		}
@@ -27,11 +118,10 @@ func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, a
 		if query != "" {
 			endpoint += "?" + query
 		}
-		request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(body))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			// Transport errors may contain the URL, including query credentials.
-			writeGeminiError(w, http.StatusBadGateway, "could not create upstream Gemini request")
-			return
+			return geminiForwardResult{errStatus: http.StatusBadGateway, errMessage: "could not create upstream Gemini request"}
 		}
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Accept", "application/json")
@@ -42,8 +132,7 @@ func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, a
 
 		response, err := b.config.HTTPClient.Do(request)
 		if err != nil {
-			writeGeminiError(w, http.StatusBadGateway, "upstream Gemini request failed")
-			return
+			return geminiForwardResult{errStatus: http.StatusBadGateway, errMessage: "upstream Gemini request failed"}
 		}
 		contentType := response.Header.Get("Content-Type")
 		mediaType, _, _ := mime.ParseMediaType(contentType)
@@ -51,12 +140,11 @@ func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, a
 			stream && upstreamAction == streamAction && mediaType == "text/event-stream" {
 			// Do not parse/re-encode native SSE, including comments and unknown
 			// fields. Flush every write, not just EOF: agy needs live events.
-			defer response.Body.Close()
-			w.Header().Set("Content-Type", contentType)
-			w.WriteHeader(response.StatusCode)
-			flusher, _ := w.(http.Flusher)
-			_, _ = io.Copy(geminiFlushWriter{w, flusher}, response.Body)
-			return
+			return geminiForwardResult{
+				liveBody:    response.Body,
+				contentType: contentType,
+				status:      response.StatusCode,
+			}
 		}
 
 		raw, readErr := readNativeGeminiJSON(response.Body)
@@ -66,45 +154,36 @@ func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, a
 			if status >= 200 && status <= 299 {
 				status = http.StatusBadGateway
 			}
-			writeGeminiError(w, status, readErr.Error())
-			return
+			return geminiForwardResult{errStatus: status, errMessage: readErr.Error()}
 		}
 		if response.StatusCode < 200 || response.StatusCode > 299 {
 			if attempt == 0 && upstreamAction == streamAction && geminiStreamRefusal(response.StatusCode, raw) {
 				upstreamAction = generateAction
 				continue
 			}
-			writeNativeGeminiError(w, response.StatusCode, raw)
-			return
+			return geminiForwardResult{errStatus: response.StatusCode, errRaw: raw}
 		}
 		frames, err := nativeGeminiFrames(raw)
 		if err != nil {
-			writeGeminiError(w, http.StatusBadGateway, err.Error())
-			return
+			return geminiForwardResult{errStatus: http.StatusBadGateway, errMessage: err.Error()}
 		}
 		// Validate every frame before committing a 200, including error objects
 		// hidden in a JSON array returned by streamGenerateContent.
 		for _, frame := range frames {
 			if status, ok := nativeGeminiErrorStatus(frame); ok {
-				writeNativeGeminiError(w, status, frame)
-				return
+				return geminiForwardResult{errStatus: status, errRaw: frame}
 			}
 		}
-		if r.Context().Err() != nil {
-			return
-		}
 		if stream {
-			writeNativeGeminiStream(w, r.Context(), frames)
-			return
+			return geminiForwardResult{frames: frames}
 		}
-		// Non-streaming calls retain their original JSON bytes and content type.
-		if contentType != "" {
-			w.Header().Set("Content-Type", contentType)
+		return geminiForwardResult{
+			contentType: contentType,
+			status:      response.StatusCode,
+			raw:         raw,
 		}
-		w.WriteHeader(response.StatusCode)
-		_, _ = w.Write(raw)
-		return
 	}
+	return geminiForwardResult{errStatus: http.StatusBadGateway, errMessage: "upstream Gemini request failed"}
 }
 
 // withoutGeminiSSE removes only alt=sse, leaving other query values, ordering

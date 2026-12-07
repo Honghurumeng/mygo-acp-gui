@@ -177,12 +177,14 @@ func (s *sseReader) Next() ([]byte, error) {
 // stream. Text is split into frames so the CLI shows the answer grow instead of
 // waiting for the whole turn, and function calls go in their own frame, which
 // the CLI needs before it can start the tool.
-func writeGeminiStream(w http.ResponseWriter, response map[string]any) {
+func writeGeminiStream(w http.ResponseWriter, response map[string]any, committed bool) {
 	flusher, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
+	if !committed {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.WriteHeader(http.StatusOK)
+	}
 	write := func(frame map[string]any) bool {
 		body, err := json.Marshal(frame)
 		if err != nil {

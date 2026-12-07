@@ -194,6 +194,16 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   `thoughtSignature`、function call、usage、安全/拦截信息和未知字段均保留。完整 JSON 限制 32 MiB，
   无效/截断/超限 JSON 在提交 HTTP 200 前报错；HTTP 200 的 `error` 对象也按失败处理。
   入站本来就是 `:generateContent` 时保持原始 JSON 字节，不做 SSE 转换。
+- **慢请求 SSE 保活**（`keepalive.go`）：`agy` 的 HTTP 客户端对 `:streamGenerateContent` 有
+  60 秒的 `ResponseHeaderTimeout`，超时会自动按指数退避重试最多 8 次（连续 9 次相同请求）。
+  对于所有入站 `:streamGenerateContent`（含 Gemini `always` 非流式、`auto` 慢首包、以及
+  OpenAI / Anthropic 整包翻译路径），本地桥等待上游超过 15 秒（`KeepAliveInterval` 默认值）
+  时即提交 `HTTP 200 text/event-stream` 并每 15 秒刷新一条 SSE 注释心跳（`: keep-alive\r\n\r\n`），
+  上游完成后在同一流上继续写出真实帧；15 秒内结束的快速响应或错误仍保留原始 HTTP 状态码与
+  JSON 错误体。若在提交 200 后上游才失败，桥写出单行 JSON 字符串 `data: "<安全错误信息>"\r\n\r\n`
+  （实测 `agy` 会忽略 `data: {"error":...}` 对象并做 5 次空输出重试，而 JSON 字符串令牌会让
+  `agy` 立刻以可见错误中止且不重试）；客户端断开时立即取消上游请求并回收响应体。入站
+  `:generateContent` 不启用 SSE 保活。
 - **工具策略**：OpenAI / Anthropic 的 `passthrough`（默认）转发 agy 的工具声明并回传 function call，
   由 agy 在自己进程里执行；`drop` 删除 `tools` / `tool_choice`，模型只能聊天。Gemini 不应用该策略，
   保持原生工具声明与调用不变；设置面板明确区分 Streaming 对所有协议生效、Tools 仅对翻译协议生效。

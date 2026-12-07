@@ -325,3 +325,115 @@ func TestRealAgyGeminiJSONBridge(t *testing.T) {
 		})
 	}
 }
+
+// TestRealAgyKeepAliveSlowNonStreaming verifies with real agy that a slow
+// non-streaming Gemini upstream receives SSE keep-alives from agybridge and
+// finishes in a single upstream request without agy timing out or retrying.
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyKeepAliveSlowNonStreaming -v -count=1
+//	ACP_REAL_AGY=1 ACP_REAL_AGY_SLOW=1 go test ./internal/session -run TestRealAgyKeepAliveSlowNonStreaming -v -count=1
+//
+// With ACP_REAL_AGY_SLOW=1, the mock sleeps 65s (past agy's 60s
+// ResponseHeaderTimeout) using the bridge's default 15s keep-alive interval.
+func TestRealAgyKeepAliveSlowNonStreaming(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	delay := 400 * time.Millisecond
+	keepAlive := 100 * time.Millisecond
+	testTimeout := 2 * time.Minute
+	if os.Getenv("ACP_REAL_AGY_SLOW") != "" {
+		delay = 65 * time.Second
+		keepAlive = 0 // default 15s
+		testTimeout = 3 * time.Minute
+	}
+
+	var (
+		mu       sync.Mutex
+		turnHits int
+	)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// Let agy's tiny auxiliary title-generation request return immediately
+		// so only the main turn exercises the slow non-streaming path.
+		if len(raw) < 5000 {
+			fmt.Fprint(w, `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Title"}]},"finishReason":"STOP"}]}`)
+			return
+		}
+		mu.Lock()
+		turnHits++
+		mu.Unlock()
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprint(w, `{"candidates":[{"index":0,"content":{"role":"model","parts":[
+		  {"text":"slow non-streaming reply survived keepalive"}]},"finishReason":"STOP"}],
+		  "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6,"totalTokenCount":9}}`)
+	}))
+	defer endpoint.Close()
+
+	gateway, err := agybridge.Start(agybridge.Config{
+		Protocol:          agybridge.ProtocolGemini,
+		Streaming:         agybridge.StreamingAlways,
+		BaseURL:           endpoint.URL,
+		Models:            []string{"slow-native-model"},
+		KeepAliveInterval: keepAlive,
+	})
+	if err != nil {
+		t.Fatalf("start bridge: %v", err)
+	}
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolGemini,
+		BaseURL:  gateway.URL,
+		Models:   []string{"slow-native-model"},
+	})
+	if err != nil {
+		t.Fatalf("agy launch spec: %v", err)
+	}
+	spec.Args = append(spec.Args, "--gemini-dir", t.TempDir(), "--app-data-dir", "antigravity-cli", "--disable-telemetry")
+	updates := make(chan Event, 256)
+	s, err := Start(ctx, Config{
+		Launch:    spec,
+		Workspace: t.TempDir(),
+		OnUpdate:  func(ev Event) { updates <- ev },
+	})
+	if err != nil {
+		t.Fatalf("start agy: %v", err)
+	}
+	defer closeSession(t, s)
+
+	if _, err := s.Prompt(ctx, "say hi without tools"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	var text strings.Builder
+	deadline := time.After(5 * time.Second)
+	for !strings.Contains(text.String(), "slow non-streaming reply survived keepalive") {
+		select {
+		case ev := <-updates:
+			if ev.Kind == UpdateMessageChunk {
+				text.WriteString(ev.Text)
+			}
+		case <-deadline:
+			t.Fatalf("slow reply not delivered: text=%q", text.String())
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if turnHits != 1 {
+		t.Fatalf("main turn upstream hits = %d, want 1 (agy timed out or retried)", turnHits)
+	}
+	t.Logf("slow non-streaming turn (%v) succeeded with %d upstream hit", delay, turnHits)
+}

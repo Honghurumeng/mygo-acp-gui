@@ -1,6 +1,7 @@
 package agybridge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,25 +88,58 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	// StreamingAlways trades the endpoint's stream for frames this bridge
 	// writes, which is what an endpoint with no streaming call needs.
 	upstreamStream := stream && b.config.Streaming != StreamingAlways
-	response, err := b.upstreamTurn(r, model, body, upstreamStream, effort)
-	if err != nil {
-		writeGeminiError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if response == nil {
-		// The endpoint refused to stream; ask again without the flag and
-		// replay the complete answer as frames.
-		response, err = b.upstreamTurn(r, model, body, false, effort)
+	if !stream {
+		response, err := b.executeTranslatedTurn(r.Context(), model, body, false, effort)
 		if err != nil {
 			writeGeminiError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-	}
-	if !stream {
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
-	writeGeminiStream(w, response)
+
+	type turnResult struct {
+		response map[string]any
+		err      error
+	}
+	workCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	res, committed, ok := waitWithSSEKeepAlive(
+		workCtx,
+		cancel,
+		w,
+		b.config.KeepAliveInterval,
+		func(ctx context.Context) turnResult {
+			response, err := b.executeTranslatedTurn(ctx, model, body, upstreamStream, effort)
+			return turnResult{response: response, err: err}
+		},
+		nil,
+	)
+	if !ok {
+		return
+	}
+	if res.err != nil {
+		if committed {
+			writeCommittedSSEError(w, res.err.Error())
+			return
+		}
+		writeGeminiError(w, http.StatusBadGateway, res.err.Error())
+		return
+	}
+	writeGeminiStream(w, res.response, committed)
+}
+
+func (b *gateway) executeTranslatedTurn(ctx context.Context, model string, body []byte, upstreamStream bool, effort string) (map[string]any, error) {
+	response, err := b.upstreamTurn(ctx, model, body, upstreamStream, effort)
+	if err != nil {
+		return nil, err
+	}
+	if response == nil {
+		// The endpoint refused to stream; ask again without the flag and
+		// replay the complete answer as frames.
+		return b.upstreamTurn(ctx, model, body, false, effort)
+	}
+	return response, nil
 }
 
 // parseModelPath splits agy's model route into the model and the action.

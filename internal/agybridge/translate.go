@@ -39,8 +39,7 @@ const (
 // upstreamTurn translates one Gemini turn, calls the endpoint and translates
 // the answer back. A nil response with a nil error means the endpoint refused
 // to stream, so the caller retries without the streaming flag.
-func (b *gateway) upstreamTurn(r *http.Request, model string, body []byte, stream bool, effort string) (map[string]any, error) {
-	ctx := r.Context()
+func (b *gateway) upstreamTurn(ctx context.Context, model string, body []byte, stream bool, effort string) (map[string]any, error) {
 	target := b.targetProtocol()
 	request := translation.RequestOptions{Model: model, Stream: &stream, DropUnsupportedParameters: true}
 

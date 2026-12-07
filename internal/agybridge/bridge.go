@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // Protocol names the endpoint's wire format.
@@ -90,6 +91,11 @@ type Config struct {
 	// HTTPClient sends the upstream requests. Nil uses a client with a
 	// 10-minute timeout so a long turn still finishes.
 	HTTPClient *http.Client
+	// KeepAliveInterval controls how long a streaming turn waits before
+	// committing HTTP 200 text/event-stream and flushing SSE keep-alive
+	// comments. Zero uses defaultSSEKeepAlive (15s, below agy's 60s
+	// ResponseHeaderTimeout).
+	KeepAliveInterval time.Duration
 }
 
 // Server is a running bridge. Close stops it.
@@ -183,6 +189,9 @@ func normalizeConfig(config Config) (Config, error) {
 	config.Reasoning = normalizeReasoning(config.Reasoning)
 	if config.HTTPClient == nil {
 		config.HTTPClient = &http.Client{Timeout: requestTimeout}
+	}
+	if config.KeepAliveInterval <= 0 {
+		config.KeepAliveInterval = defaultSSEKeepAlive
 	}
 	if _, err := parseHeaders(config.Headers); err != nil {
 		return Config{}, err

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // maxNativeGeminiBytes bounds complete JSON replies, including array-form
@@ -88,10 +89,31 @@ func writeNativeGeminiError(w http.ResponseWriter, status int, raw []byte) {
 	writeGeminiError(w, status, fmt.Sprintf("upstream Gemini returned HTTP %d", status))
 }
 
-func writeNativeGeminiStream(w http.ResponseWriter, ctx context.Context, frames []json.RawMessage) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+// nativeGeminiSafeErrorMessage builds a single-line diagnostic for post-200
+// SSE error reporting, matching writeNativeGeminiError's redaction rule: only
+// structured Gemini error messages are echoed, never HTML or raw transport text.
+func nativeGeminiSafeErrorMessage(status int, raw []byte) string {
+	if _, ok := nativeGeminiErrorStatus(raw); ok {
+		var object struct {
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(raw, &object) == nil && object.Error != nil {
+			if msg := strings.TrimSpace(object.Error.Message); msg != "" {
+				return fmt.Sprintf("upstream Gemini error (HTTP %d): %s", status, truncate(msg, 400))
+			}
+		}
+	}
+	return fmt.Sprintf("upstream Gemini returned HTTP %d", status)
+}
+
+func writeNativeGeminiStream(w http.ResponseWriter, ctx context.Context, frames []json.RawMessage, committed bool) {
+	if !committed {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+	}
 	flusher, _ := w.(http.Flusher)
 	for _, frame := range frames {
 		if ctx.Err() != nil {
