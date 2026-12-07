@@ -155,7 +155,7 @@ func TestRealAgyGateway(t *testing.T) {
 			fmt.Fprint(w, `{"models":[{"name":"models/gateway-test-model","displayName":"Gateway Test Model","supportedGenerationMethods":["generateContent"]}]}`)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, ":streamGenerateContent"):
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"gateway reply"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":5}}`+"\n\n")
+			fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"gateway reply"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":5,"cachedContentTokenCount":1,"thoughtsTokenCount":1}}`+"\n\n")
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{}`)
@@ -202,7 +202,8 @@ func TestRealAgyGateway(t *testing.T) {
 		t.Errorf("model options = %+v, want gateway-test-model", model.Options)
 	}
 
-	if _, err := s.Prompt(ctx, "say hi"); err != nil {
+	res, err := s.Prompt(ctx, "say hi")
+	if err != nil {
 		t.Fatalf("gateway prompt: %v", err)
 	}
 	var text strings.Builder
@@ -219,5 +220,19 @@ func TestRealAgyGateway(t *testing.T) {
 			requestsMu.Unlock()
 			t.Fatalf("gateway reply not streamed; text = %q; requests = %v", text.String(), seen)
 		}
+	}
+
+	// The turn's usage has to reach the ACP prompt result, because that is the
+	// only place the app books a turn from: without it the usage panel silently
+	// misses every agy turn. agy maps usageMetadata into ACP usage itself,
+	// including the `inputTokens = promptTokenCount - cachedContentTokenCount`
+	// rule, so the cached read must stay a separate counter rather than shrink
+	// into input.
+	usage, ok := res.Tokens()
+	if !ok {
+		t.Fatalf("agy returned no prompt usage: the usageMetadata response was not mapped to ACP prompt usage, so the usage panel will miss agy turns; result = %+v", res)
+	}
+	if usage.TotalTokens <= 0 || usage.InputTokens <= 0 || usage.CachedReadTokens <= 0 || usage.ThoughtTokens <= 0 {
+		t.Errorf("agy prompt usage = %+v, want total/input/cachedRead/thought all above zero: the usageMetadata response was not mapped to ACP prompt usage, so the usage panel will miss agy turns", usage)
 	}
 }

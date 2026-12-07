@@ -364,6 +364,23 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 去掉背景圆和渐变填充，改成 `currentColor` 以跟随主题；署名记录在
 `internal/ui/icons/LICENSE`。
 
+## 用量（实测）
+
+`agy 1.5.24` 会在 `session/prompt` 的返回里带 `usage`，来自上游响应的 `usageMetadata`：
+
+- `totalTokens = totalTokenCount`；
+- `inputTokens = promptTokenCount - cachedContentTokenCount`（缓存命中不重复算输入）；
+- `outputTokens = candidatesTokenCount`，`thoughtTokens = thoughtsTokenCount`，
+  `cachedReadTokens = cachedContentTokenCount`。
+
+所以 agy 的回合会像 pi 一样落进 `sessions.json` 的 `userTurns[].tokens` 并进入用量面板（汇总、价格、
+时间范围、模型合并全部生效），不会出现「聊了但面板没数字」。这条映射由 agy 自身完成，**不依赖本地桥**：
+Gemini 直连、gateway、OpenAI/Anthropic 协议都走同一条 ACP 返回路径。
+
+实测方式：gateway 模式 + 本地 Gemini 兼容 mock（不访问 Google、不花额度），会话结束时断言 mock 的
+`usageMetadata` 变成了 ACP prompt usage（`TestRealAgyGateway`）；native 模式未实测（需要有效 license），
+但那条路径同样只经过 agy 自己的 usageMetadata → ACP 映射。
+
 ## 已知限制
 
 - **静默失败**：agy 1.5.24 会把空输出和部分上游失败只写进自己的日志/会话数据库，ACP 不发错误
@@ -414,7 +431,9 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGateway -v -count=1
 ```
 
 覆盖网关启动变量、`authenticate("gateway")`、端点 `/v1beta/models` 的模型列表和一次流式
-prompt。另用真实 agy + 本地桥验证 Gemini Always、Auto JSON 与 Auto 不支持流式回退（不访问外网、不花额度）：
+prompt。该用例还给 mock 的 SSE 加上 `cachedContentTokenCount` / `thoughtsTokenCount`，断言
+`PromptResponse.usage` 确实被填上（total/input/cachedRead/thought 都 > 0）——否则用量面板会漏记
+每个 agy 回合（见上文「用量」）。另用真实 agy + 本地桥验证 Gemini Always、Auto JSON 与 Auto 不支持流式回退（不访问外网、不花额度）：
 
 ```bash
 ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGeminiJSONBridge -v -count=1
@@ -437,6 +456,16 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyOpenAIBridge -v -count
 本地模型列表优先于端点目录、显式空列表、Gemini 透传与 `ListModels`；端到端
 （`internal/ui/agybridge_test.go`）覆盖保存后 spec/env 文件指向桥、Gemini + 本地列表时桥
 返回编辑好的列表、Fetch 填充编辑器，以及退出后桥停止。
+
+用量落盘与面板那一侧的回归不依赖真实 agy，随时可跑：
+
+```bash
+go test ./internal/usage -run 'TestAggregate|TestPrices' -count=1
+go test ./internal/ui -run 'TestUsage|TestFinishedTurnIsRecorded|TestAuthoritative' -count=1
+```
+
+它们验证「带 `usage` 的回合写成 `sessions.json` 的 `userTurns[]`、再被用量面板汇总」这条链路，
+agy 和 pi 共用；`TestRealAgyGateway` 负责盯住 agy 本身真的会填 `usage`。
 
 手动 ACP 探测：
 

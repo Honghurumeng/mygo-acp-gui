@@ -102,6 +102,7 @@ var sameInChinese = map[string]bool{
 	"Diff · %s": true,
 	"%d%%":      true,
 	"%s tok":    true,
+	"%s tokens": true,
 }
 
 // TestCatalog checks that the Chinese catalog only translates messages the

@@ -985,6 +985,7 @@ func (a *App) sendChat(chat *Chat) bool {
 		number:       number,
 		startedAt:    sentAt,
 		startMessage: turnStart,
+		model:        chatUsageModel(chat),
 	}
 	chat.turn = turn
 	chat.Streaming = true
@@ -1460,6 +1461,11 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 	case session.UpdatePlan:
 		hadPlan, hadAgents := splitPlan(chat.Plan)
 		chat.Plan = append([]session.PlanEntry(nil), ev.Plan...)
+		// Book the finished workers before the stamps are cleared: the start
+		// time of a row is the fallback date for a child whose parent turn has
+		// no local send time, and trackAgentStarts forgets it for any row that
+		// left in_progress.
+		a.recordSubagentUsages(chat)
 		// Stamp the rows that just started so their clocks can count up; a
 		// plan update carries no start time of its own.
 		trackAgentStarts(chat, time.Now())
@@ -2436,6 +2442,12 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 	a.touchArchivedSession(chat)
 	if addUsage {
 		a.addArchivedTokens(chat, usage)
+	}
+	if hasUsage {
+		// The usage panel sums these per-turn rows later, so the model the
+		// turn ran with is kept beside its numbers. This is the same report
+		// the session total above uses: the prompt's usage is this turn only.
+		a.recordUserTurnUsage(chat, turn.number, usage, turnModel(chat, turn))
 	}
 	if err != nil && !errors.Is(err, acp.ErrClosed) {
 		a.addError(chat, err)

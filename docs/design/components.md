@@ -36,6 +36,7 @@
 | `codeIcon` | Lucide `code` | code block 标题栏；Files：代码文件 |
 | `copyIcon` / `checkIcon` | Lucide `copy`、`check` | code block 复制/已复制 |
 | `settingsIcon` | Lucide `settings` | 侧栏左下角设置按钮；Files：配置/构建文件 |
+| `chartColumnIcon` | Lucide `chart-column` | 侧栏左下角 `Usage` 按钮：用量面板 |
 
 - SVG 用 `stroke="currentColor"`，由 `mui.Icon(...).TextColor(...)` 跟随主题，深浅色不用分支。
 - 新增图标时同时改 `icons/LICENSE`（Lucide ISC；部分图标来自 Feather，MIT）。

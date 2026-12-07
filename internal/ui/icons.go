@@ -79,6 +79,9 @@ var checkIconSVG []byte
 //go:embed icons/settings.svg
 var settingsIconSVG []byte
 
+//go:embed icons/chart-column.svg
+var chartColumnIconSVG []byte
+
 var (
 	messageSquareIcon  = mui.MustParseSVG(messageSquareIconSVG)
 	messagesSquareIcon = mui.MustParseSVG(messagesSquareIconSVG)
@@ -103,4 +106,5 @@ var (
 	copyIcon           = mui.MustParseSVG(copyIconSVG)
 	checkIcon          = mui.MustParseSVG(checkIconSVG)
 	settingsIcon       = mui.MustParseSVG(settingsIconSVG)
+	chartColumnIcon    = mui.MustParseSVG(chartColumnIconSVG)
 )

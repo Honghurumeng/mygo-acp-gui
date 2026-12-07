@@ -4,8 +4,8 @@
 用 Go + MyGo 做原生 ACP GUI：检测内置的 pi / command-code / codex / opencode / agy 是否可用，选择 agent 和工作区后聊天。
 
 ## 文档规则
-- 本文件最多 50 行，只放目标、铁律和文档索引。
-- 其余设计必须写进 `docs/design/` 下的单独文档；只要会超过 50 行，绝对改用单独文档记录。
+- 本文件最多 60 行，只放目标、铁律和文档索引。
+- 其余设计必须写进 `docs/design/` 下的单独文档；只要会超过 60 行，绝对改用单独文档记录。
 - 新增或修改设计后，同步更新下面的索引和对应文档。
 
 ## 设计文档
@@ -16,7 +16,7 @@
 - `docs/design/pi-fork.md`：fork pi-acp 的最小改动、vendor 接入与验证。
 - `docs/design/pi-chat.md`：不用 ACP 的简单对话（print / json / rpc），参数、取结果、退出与 Go 接入。
 - `docs/design/pi-subagent.md`：内置 pi 子代理扩展（写入扩展目录、PI_ACP 门禁、composer 子代理模型/推理强度选择器与状态文件、Agents 面板 custom entry、子进程约束）。
-- `docs/design/one-off.md`：设置里的一次性任务模型、pi 单次调用、思考块总结与不持久化。
+- `docs/design/one-off.md`：设置里的一次性任务模型、pi 单次调用（`--mode json`）、思考块总结、用量记账。
 - `docs/design/command-code.md`：Command Code 启动、已验证 ACP 流程、权限/取消、测试。
 - `docs/design/codex.md`：codex-acp 本地源码构建的 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
@@ -28,9 +28,9 @@
 - `docs/design/mermaid.md`：Markdown 里的 Mermaid 图表：streameraid / go-mermaid SVG、主题调色板、尺寸、缓存、回退。
 - `docs/design/multi-session.md`：pi / Command Code / OpenCode 单进程多会话能力调查与结论。
 - `docs/design/group-chat.md`：Grok Bot 群聊调研、共享事件日志 + 每 Bot 独立 runtime 的推断，以及本应用群聊 MVP（路由、handoff、权限、成本）。
-- `docs/design/git.md`：右侧 Git 面板、仓库探测、状态/图表、提交与 fetch/pull/push、异步与安全。
-- `docs/design/files.md`：右侧 Files 文件树、懒加载、Git 状态、右键操作、拖动移动与异步/安全。
+- `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、提交、fetch/pull/push）与 Files 文件树（懒加载、Git 状态、右键、拖动移动）。
 - `docs/design/tasks.md`：右侧 Tasks 面板、任务持久化、串行执行/检查双 agent、成功提交与失败回滚。
+- `docs/design/usage.md`：侧栏 Settings 下方的用量面板、按模型记账（usage.json）、不同供应商同名模型合并、自定义分组与每百万 token 价格、估算花费。
 - `docs/design/components.md`：本地 UI 组件层（widgets.go 样式、components.go 有状态组件、图标子集）、交互约定。
 - `docs/design/layout.md`：窗口三栏宽度、左右分栏拖动热区、边界收口、双击重置与持久化。
 - `docs/design/themes.md`：外观（system/light/dark）、主题目录（default/nord/solarized/catppuccin/claude/green/green-soft/vscode/everforest/one-dark/tokyo-night）、持久化、原生外观同步。

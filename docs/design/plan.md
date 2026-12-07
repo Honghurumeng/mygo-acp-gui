@@ -10,6 +10,7 @@
 - `internal/settings`：缺失/损坏/未来版本、相对路径、原子写入
 - `internal/logs`：追加、1 MiB 滚动与备份、超大 chunk、并发写入
 - `internal/files`：排序、跳过 `.git`、新建/重命名/移动/删除、重名、非法名字、越界路径、符号链接
+- `internal/usage`：把存档的每回合 token 折叠成按模型的行、不同供应商同名模型合并、自定义分组合并、价格查找与花费估算、时间范围、坏设置清洗、原子读写
 - `internal/ui`：启动发现状态机、侧栏状态、draft 补选 agent、权限允许/拒绝/取消、异常退出、Git 远程操作、任务进程隔离/串行、附件数量与大小限制
 
 探测失败 fixture 直接写在 `internal/session/probe_errors_test.go`，用 POSIX shell 模拟；不再依赖不存在的 `testdata/`。
@@ -144,6 +145,7 @@ scripts/vendor-codex-acp.sh          # 可选：vendor 官方 npm bundle
 - [x] 侧栏按 workspace 分组、已保存会话直接展示、折叠/展开、超过 5 条收起、重命名/删除/软删除恢复
 - [x] 会话行与标题栏的 agent 品牌图标（pi、Command Code、Codex、OpenCode、Antigravity，SVG 内嵌并跟随主题）
 - [x] 本地 `sessions.json` 会话存档：agent/session 关联、启动直接展示、show 软删除、showName 重命名、最近上下文用量、点击 load 重放历史
+- [x] 侧栏用量面板：从 `sessions.json` 的每回合 token 汇总、按模型统计、同名模型自动合并且可拆开、自定义分组、每百万 token 价格与估算花费（见 [usage.md](usage.md)）
 - [x] composer：可拖动高度、附件/git 分支切换/mode/上下文环/模型面板/thinking/发送；首条消息自动连接
 - [x] 右侧 Git 面板：可折叠、无 git/无仓库提示、status、紧凑可展开提交图、逐文件 diff 预览、stage/commit/fetch/pull/push/undo soft reset、本地分支读取/切换/从提交新建，新分支首次 push 设置 upstream、pull 匹配同名远端分支
 - [x] 右侧 Tasks 面板：任务创建/排序/删除、pending/ongoing/complete + pass/failure、串行 executor + 隔离 checker（多轮上下文）、成功 Markdown 总结 + 每任务一次 commit（不 push）、失败回滚 + 无 commit

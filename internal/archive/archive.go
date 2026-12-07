@@ -4,6 +4,13 @@
 // It links each agent session id to the agent that owns it and keeps local UI
 // state that the agent does not know about: whether the session is shown, the
 // user's display name, per-turn timing and the last context-window report.
+//
+// The same file also keeps the usage of one-off calls (OneOffs) that ran
+// outside every session, such as a thinking-block summary. They stay at the
+// top level next to Sessions instead of inside a Session record because no
+// agent session owns them: there is no session id, no turn number and no
+// workspace to attach them to, and the session list must not grow rows for
+// runs the user started from a single button.
 package archive
 
 import (
@@ -22,7 +29,10 @@ const CurrentVersion = 1
 
 // Session is one locally archived ACP session. AgentID and SessionID identify
 // the agent-side session; Cwd, Title and UpdatedAt mirror the metadata the
-// agent reports. ShowName and Show are local-only.
+// agent reports. ShowName and Show are local-only, as are UserTurns and
+// Subagents: the archive is what remembers the things the agent does not send
+// back, namely when a turn ran, what it cost and which delegated workers it
+// dispatched.
 type Session struct {
 	AgentID   string `json:"agentId"`
 	SessionID string `json:"sessionId"`
@@ -34,6 +44,14 @@ type Session struct {
 	// UserTurns records when the user sent prompts. ACP history has no
 	// timestamps, so the app keeps them locally by turn number.
 	UserTurns []UserTurn `json:"userTurns,omitempty"`
+	// Subagents records the usage of delegated child runs that reached a
+	// terminal state. ID is the producer's id, which makes recording
+	// idempotent: the same plan update can be replayed (live, or from
+	// session/load history) without booking the same run twice. They are kept
+	// apart from UserTurns because a child run is not a user turn: Number in
+	// UserTurns is the visible prompt ordinal, a namespace a child does not
+	// belong to, and the duplicate-by-number cleaning there would eat them.
+	Subagents []SubagentTurn `json:"subagents,omitempty"`
 	// Usage is the last context-window report the agent sent for this
 	// session. Agents do not necessarily replay usage_update on session/load,
 	// so the ring would otherwise be empty after a restart.
@@ -42,6 +60,11 @@ type Session struct {
 	// totals when it reports them (pi's usage_update._meta) and otherwise the
 	// sum of the prompt usage the app has seen.
 	Tokens *Tokens `json:"tokens,omitempty"`
+	// Model is the model value the session ran with when it last reported
+	// usage, and by usage it is what the usage panel books this session's
+	// tokens under. It is the agent's own value ("provider/model"); an agent
+	// without a model select leaves it empty and the panel shows "unknown".
+	Model string `json:"model,omitempty"`
 	// Show is false after the user deletes the session. The record is kept
 	// so a later agent session/list cannot make it reappear.
 	Show bool `json:"show"`
@@ -57,6 +80,44 @@ type UserTurn struct {
 	// DurationMs is how long the turn ran, from prompt send to prompt result.
 	// Zero means the turn never finished inside this app (or predates it).
 	DurationMs int64 `json:"durationMs,omitempty"`
+	// Tokens is the usage this one turn reported, and Model the model it ran
+	// with. They are what the usage panel sums: SentAt gives the local day, so
+	// a session that spans days still splits across them. A turn without a
+	// usage block leaves both empty.
+	Tokens *Tokens `json:"tokens,omitempty"`
+	Model  string  `json:"model,omitempty"`
+}
+
+// SubagentTurn is the usage of one delegated child run. It is its own row so
+// the usage panel can book it under the child's own model without inventing a
+// user turn: StartedAt gives the local day it counts for, Tokens what it burned
+// and ParentTurn the user turn that dispatched it (zero when the producer did
+// not report one).
+type SubagentTurn struct {
+	ID         string  `json:"id"`
+	ParentTurn int     `json:"parentTurn,omitempty"`
+	Model      string  `json:"model,omitempty"`
+	Status     string  `json:"status,omitempty"`
+	StartedAt  string  `json:"startedAt,omitempty"`
+	DurationMs int64   `json:"durationMs,omitempty"`
+	Tokens     *Tokens `json:"tokens,omitempty"`
+}
+
+// OneOff is one finished one-off (non-session) call. ID is a per-run id the
+// caller generates, which keeps the ledger idempotent; Kind says which UI job
+// ran ("thought_summary", ...). Model is the full "provider/model" the run
+// actually used, so the usage panel books it under that model.
+//
+// It is not a SubagentTurn: a subagent is dispatched by a session's parent
+// turn, while a one-off call runs on its own and belongs to no session at all.
+type OneOff struct {
+	ID         string  `json:"id"`
+	Kind       string  `json:"kind,omitempty"`
+	AgentID    string  `json:"agentId,omitempty"`
+	Model      string  `json:"model,omitempty"`
+	StartedAt  string  `json:"startedAt,omitempty"`
+	DurationMs int64   `json:"durationMs,omitempty"`
+	Tokens     *Tokens `json:"tokens,omitempty"`
 }
 
 // Usage mirrors the ACP usage_update payload: used and size are context-window
@@ -86,10 +147,13 @@ type Tokens struct {
 	CachedWrite int `json:"cachedWrite,omitempty"`
 }
 
-// File is the on-disk archive document.
+// File is the on-disk archive document. Sessions is the saved session list;
+// OneOffs holds the calls that ran outside every session, so it lives beside
+// Sessions rather than inside one of them.
 type File struct {
 	Version  int       `json:"version"`
 	Sessions []Session `json:"sessions"`
+	OneOffs  []OneOff  `json:"oneOffs,omitempty"`
 }
 
 // Store reads and writes one archive file. A nil Store or an empty path is a
@@ -191,19 +255,22 @@ func (s *Store) Save(file File) error {
 type rawFile struct {
 	Version  int          `json:"version"`
 	Sessions []rawSession `json:"sessions"`
+	OneOffs  []OneOff     `json:"oneOffs"`
 }
 
 type rawSession struct {
-	AgentID   string     `json:"agentId"`
-	SessionID string     `json:"sessionId"`
-	Cwd       string     `json:"cwd"`
-	Title     string     `json:"title"`
-	ShowName  string     `json:"showName"`
-	CreatedAt string     `json:"createdAt"`
-	UpdatedAt string     `json:"updatedAt"`
-	UserTurns []UserTurn `json:"userTurns"`
-	Usage     *Usage     `json:"usage"`
-	Tokens    *Tokens    `json:"tokens"`
+	AgentID   string         `json:"agentId"`
+	SessionID string         `json:"sessionId"`
+	Cwd       string         `json:"cwd"`
+	Title     string         `json:"title"`
+	ShowName  string         `json:"showName"`
+	CreatedAt string         `json:"createdAt"`
+	UpdatedAt string         `json:"updatedAt"`
+	UserTurns []UserTurn     `json:"userTurns"`
+	Subagents []SubagentTurn `json:"subagents"`
+	Usage     *Usage         `json:"usage"`
+	Tokens    *Tokens        `json:"tokens"`
+	Model     string         `json:"model"`
 	// Missing show on an older record means visible.
 	Show *bool `json:"show"`
 }
@@ -247,12 +314,15 @@ func decode(data []byte) (File, error) {
 			CreatedAt: strings.TrimSpace(item.CreatedAt),
 			UpdatedAt: strings.TrimSpace(item.UpdatedAt),
 			UserTurns: cleanUserTurns(item.UserTurns),
+			Subagents: cleanSubagents(item.Subagents),
 			Usage:     cleanUsage(item.Usage),
 			Tokens:    cleanTokens(item.Tokens),
+			Model:     strings.TrimSpace(item.Model),
 			Show:      show,
 		}
 		file.Sessions = append(file.Sessions, record)
 	}
+	file.OneOffs = cleanOneOffs(raw.OneOffs)
 	return file, errors.Join(problems...)
 }
 
@@ -274,7 +344,97 @@ func cleanUserTurns(turns []UserTurn) []UserTurn {
 		if duration < 0 {
 			duration = 0
 		}
-		out = append(out, UserTurn{Number: turn.Number, SentAt: at, DurationMs: duration})
+		out = append(out, UserTurn{
+			Number:     turn.Number,
+			SentAt:     at,
+			DurationMs: duration,
+			Tokens:     cleanTokens(turn.Tokens),
+			Model:      strings.TrimSpace(turn.Model),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// cleanSubagents drops child runs without an id or without a usable token
+// report, keys them by the producer's id (a replayed plan update must not book
+// the same run twice) and clamps corrupt fields. The first entry of an id wins,
+// matching the monotonic plan updates the UI writes from.
+func cleanSubagents(subagents []SubagentTurn) []SubagentTurn {
+	if len(subagents) == 0 {
+		return nil
+	}
+	out := make([]SubagentTurn, 0, len(subagents))
+	seen := make(map[string]bool, len(subagents))
+	for _, sub := range subagents {
+		id := strings.TrimSpace(sub.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		tokens := cleanTokens(sub.Tokens)
+		if tokens == nil {
+			continue
+		}
+		seen[id] = true
+		duration := sub.DurationMs
+		if duration < 0 {
+			duration = 0
+		}
+		parentTurn := sub.ParentTurn
+		if parentTurn < 0 {
+			parentTurn = 0
+		}
+		out = append(out, SubagentTurn{
+			ID:         id,
+			ParentTurn: parentTurn,
+			Model:      strings.TrimSpace(sub.Model),
+			Status:     strings.TrimSpace(sub.Status),
+			StartedAt:  strings.TrimSpace(sub.StartedAt),
+			DurationMs: duration,
+			Tokens:     tokens,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// cleanOneOffs drops one-off rows without an id or without a usable token
+// report, keys them by the caller's run id (a retried save must not book the
+// same call twice) and clamps corrupt fields. The first entry of an id wins.
+// A row without tokens is useless to the usage panel, which is the only reader.
+func cleanOneOffs(oneOffs []OneOff) []OneOff {
+	if len(oneOffs) == 0 {
+		return nil
+	}
+	out := make([]OneOff, 0, len(oneOffs))
+	seen := make(map[string]bool, len(oneOffs))
+	for _, off := range oneOffs {
+		id := strings.TrimSpace(off.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		tokens := cleanTokens(off.Tokens)
+		if tokens == nil {
+			continue
+		}
+		seen[id] = true
+		duration := off.DurationMs
+		if duration < 0 {
+			duration = 0
+		}
+		out = append(out, OneOff{
+			ID:         id,
+			Kind:       strings.TrimSpace(off.Kind),
+			AgentID:    strings.TrimSpace(off.AgentID),
+			Model:      strings.TrimSpace(off.Model),
+			StartedAt:  strings.TrimSpace(off.StartedAt),
+			DurationMs: duration,
+			Tokens:     tokens,
+		})
 	}
 	if len(out) == 0 {
 		return nil

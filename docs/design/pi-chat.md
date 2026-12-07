@@ -1,17 +1,19 @@
 # pi 简单对话（不走 ACP）
 
 目标：向 pi 提一个问题，拿到最终文本，当普通聊天用。不要求流式，不调用工具，不经过 pi-acp。
-状态：调研结论。一次性任务（设置里的 One-off tasks、思考块总结）已按本文的 print 方案落地，见 [one-off.md](one-off.md)。实测环境 pi 1.7.0 / macOS，默认模型 `command/deepseek-v4.1-flash`。
+状态：调研结论。一次性任务（设置里的 One-off tasks、思考块总结）已按本文的方案落地，但为了拿到 token 用量改走 `--mode json`（见下文「方案 B」与 [one-off.md](one-off.md)）。实测环境 pi 1.7.0 / macOS，默认模型 `command/deepseek-v4.1-flash`。
 
 ## 结论：三种非 ACP 入口
 
 | 方式 | 进程模型 | 多轮 | 取结果 | 适用 |
 | --- | --- | --- | --- | --- |
 | `-p` print | 一次一进程 | 靠 `--session-id` | stdout 纯文本 | 一次性问答、标题/摘要 |
-| `--mode json` | 一次一进程 | 靠 `--session-id` | `message_end` 事件 | 一次性但要结构化 |
+| `--mode json` | 一次一进程 | 靠 `--session-id` | `message_end` 事件 | 一次性但要结构化/要用量 |
 | `--mode rpc` | 长驻 | 天然 | `agent_settled` + `get_last_assistant_text` | 长驻聊天窗口 |
 
 只执行一次就用 print：stdout 拿文本、退出码判失败，不用解析协议。RPC 只在需要多轮记忆、长驻进程、`abort`/`set_model` 时才划算（启动实测 0.13 s，每轮只有模型延迟）。json 介于两者之间：一次性但想要结构化字段时用。
+
+**需要用量时用 `--mode json`**：`-p` 的 stdout 只有纯文本，读不到 `usage` / `provider` / `model` / `durationMs`；本应用的一次性任务（思考块总结）要记账，所以固定用 `--mode json`，从最后一条 assistant `message_end` 同时取文本和用量（见 `internal/oneshot`）。`--mode json` 本身就是一次性运行，不要再叠 `-p`。
 
 ## 先关掉工具和上下文
 
@@ -78,7 +80,9 @@ if err := cmd.Run(); err != nil { /* 非 0：stderr 是错误原文 */ }
 
 `--mode json` 逐行输出事件，首行是 `session` 头，之后是 `message_start/update/end`、`turn_end`、`agent_end`、`agent_settled`。
 
-- 非流式只需要 `message_end`（`role: "assistant"` 的权威内容）或 `agent_end.messages` 的最后一条 assistant。
+- 非流式只需要 `message_end`（`role: "assistant"` 的权威内容）或 `agent_end.messages` 的最后一条 assistant。取多条时用**最后一条**：它才是“最终回答”，与 `-p` 的输出一致。
+- 同一条 `message_end` 带 `provider` / `model` / `usage` / `durationMs`：`usage.reasoning` **已经包含在 `output` 里**（pi 文档明写不要重复加），所以总量用 `totalTokens`，缺失时按 `input+output+cacheRead+cacheWrite` 补，不要再加 `reasoning`。
+- 解析要容错：非 JSON 行（噪声）、截断行、字段类型不对的行直接跳过，别让一行坏数据让整次调用失败。
 - 失败轮次：`message_end.message.stopReason = "error"`，并带 `errorMessage`；此时进程**退出码仍是 0**，必须自己检查 `stopReason`，不能只看退出码。
 - `agent_end` 之后还可能有自动重试/排队工作，`agent_settled` 才是本轮结束。
 
@@ -117,7 +121,7 @@ stdin 写命令、stdout 读 JSONL、stderr 只放日志；每条记录一行，
 
 ## 与 ACP 的关系
 
-这条路径完全绕过 ACP，`docs/design/acp-conformance.md` 的能力协商规则不适用；它也不产生 tool call、plan、权限弹窗等 ACP 事件。一次性调用（标题/摘要/单问单答）用 print；需要多轮记忆的极简对话再用 RPC。
+这条路径完全绕过 ACP，`docs/design/acp-conformance.md` 的能力协商规则不适用；它也不产生 tool call、plan、权限弹窗等 ACP 事件。一次性调用（标题/摘要/单问单答）用 print；需要用量或结构化字段时用 `--mode json`（本应用的思考块总结就是这么跑的）；需要多轮记忆的极简对话再用 RPC。
 
 ## 未决
 

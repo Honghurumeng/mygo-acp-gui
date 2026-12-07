@@ -272,8 +272,9 @@ func (a *App) thinkingSummary(c *mui.Context, m *Message) {
 }
 
 // startThoughtSummary runs one one-off call for m. The result is written back
-// on the UI thread and lives only on the Message, so it is never archived or
-// replayed.
+// on the UI thread and lives only on the Message, so the summary itself is
+// never archived or replayed; only its token usage is booked, into the
+// archive's oneOffs list, so the usage panel can count it.
 func (a *App) startThoughtSummary(m *Message) {
 	if a == nil || m == nil || m.SummaryBusy || a.closed.Load() {
 		return
@@ -282,10 +283,14 @@ func (a *App) startThoughtSummary(m *Message) {
 	if thought == "" {
 		return
 	}
+	// The chat may be closed or switched before the call returns; the usage
+	// ledger does not need it, so it is only used for the workspace here.
+	chat := a.activeChat()
 	workspace := ""
-	if chat := a.activeChat(); chat != nil {
+	if chat != nil {
 		workspace = chat.Workspace
 	}
+	startedAt := time.Now()
 	m.SummaryBusy = true
 	m.Summary = ""
 	m.SummaryErr = ""
@@ -299,12 +304,13 @@ func (a *App) startThoughtSummary(m *Message) {
 		SystemPrompt: oneOffSummarySystem,
 		Prompt:       thoughtSummaryPrompt(thought),
 		Timeout:      oneOffSummaryTimeout,
+		Job:          oneshot.JobThoughtSummary,
 	}
 	a.cleanup.Add(1)
 	go func() {
 		defer a.cleanup.Done()
 		defer cancel()
-		summary, err := a.oneOffRun(ctx, request)
+		result, err := a.oneOffRun(ctx, request)
 		a.Post(func() {
 			if a.closed.Load() {
 				return
@@ -318,7 +324,11 @@ func (a *App) startThoughtSummary(m *Message) {
 				}
 				return
 			}
-			m.Summary = oneLineSummary(summary)
+			// A failed call is not booked: there is no answer to show and no
+			// trustworthy usage to count. A successful one is booked before the
+			// text lands so the panel never lags a visible summary.
+			a.recordOneOff(chat, request.Kind(), result, startedAt)
+			m.Summary = oneLineSummary(result.Text)
 		})
 	}()
 }

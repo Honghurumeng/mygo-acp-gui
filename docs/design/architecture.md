@@ -44,7 +44,9 @@ MyGo 原生窗口 (Go + ui)
   internal/agyprovider/    Antigravity 供应商（自定义 Gemini 端点）：校验、KEY=VALUE 解析、0600 env 文件原子生成
   internal/session/        进程组 + ACP 会话生命周期 + update/permission 分发；Shared 单进程多会话视图（OpenCode，见 multi-session.md）
   internal/settings/       settings.json 读写、容错与原子落盘（已实现）
-  internal/archive/        sessions.json 本地会话存档（agent/session 关系、show/showName、最近上下文用量、累计 token）
+  internal/archive/        sessions.json 本地会话存档（agent/session 关系、show/showName、最近上下文用量、累计 token、每回合 token 与模型、子代理运行、不属于任何会话的一次性任务用量）
+  internal/oneshot/       一次性任务的一次性 pi 调用（`pi --mode json`，不走 ACP；取最后一条 assistant 文本与 usage，见 one-off.md）
+  internal/usage/          用量面板的数据层：把 archive 的每回合 token 折叠成按模型的行、模型合并分组与每百万 token 价格、估算花费；usage.json 只存价格/分组/显示设置（见 usage.md）
   internal/files/          workspace 文件树、文本读取/保存与新建/重命名/移动/删除（不经过 shell）
   internal/tasks/          tasks.json 任务索引 + workspace/tasks/*.md 总结读写
   internal/logs/           每个 agent 的滚动日志文件（已实现）
@@ -71,7 +73,7 @@ MyGo 原生窗口 (Go + ui)
 - 直接依赖：MyGo（UI/编辑器/Markdown）、`github.com/momaek/streameraid`（flowchart/sequenceDiagram 纯 Go 布局与 SVG）和 `github.com/zkrebbekx/go-mermaid`（其他 Mermaid 类型），见 [mermaid.md](mermaid.md)；其余是间接依赖。
 - MyGo CLI 通过 `tool github.com/egoist/mygo/cmd/mygo` 固定在 `go.mod`，统一用 `go tool mygo`。
 - 无前端构建：原生 UI，入口 `main.go`，配置在 `mygo.json`。
-- App：name `ACP GUI`、slug `acp-gui`、identifier `dev.reed.acp-gui`、version `0.7.1`。
+- App：name `ACP GUI`、slug `acp-gui`、identifier `dev.reed.acp-gui`、version `0.8.0`。
 - `go tool mygo build` 产物在 `build/<os>-<arch>/`（已 gitignore）；`resources/` 整目录进 `.app`。
 - 当前已实现 `internal/acp`、`internal/agent`、`internal/session`、`internal/archive`、`internal/ui` 的 MVP 链路（见下方“当前链路”）。
 
@@ -81,6 +83,7 @@ MyGo 原生窗口 (Go + ui)
 启动 app
   → internal/settings 读取 PathUserData/settings.json（上次 agent/工作区、外观/主题、分区字号、左右分栏宽度、查看卡片宽度、路径覆盖、Antigravity 供应商）
   → internal/archive 读取 PathUserData/sessions.json，立即按 cwd 展示已保存会话（不等 agent）
+  → internal/usage 读 PathUserData/usage.json 的价格/分组设置，数字从 sessions.json 的每回合 tokens 汇总，供侧栏 Settings 下方的用量面板（见 usage.md）
   → internal/agent.ResolveEnvironment（环境变量 > settings paths > 登录 shell；node/pi/command-code/codex/opencode/agy 绝对路径）
   → internal/agent.BuiltinLaunchResults
       pi: vendored bundle + Node 22+
@@ -94,6 +97,8 @@ MyGo 原生窗口 (Go + ui)
       session/new | session/load（DeferUpdates 缓冲历史）
   → session/prompt（文本 + 图片；@ 文件以路径文本出现）
   → session/update → 所属 *Chat → Window.Update → root / subagent markdown / tool / plan / usage
+  → prompt 结果 usage → 写进 sessions.json 对应用户回合的 tokens/model（用量面板据此汇总；会话累计另存，不重复计算）
+  → 思考块总结（一次性任务）→ oneshot.RunResult（`pi --mode json`，不走 ACP）→ 写进 sessions.json 顶层 oneOffs[]
   → session/set_config_option / set_mode
   → 点击存档行 → 按记录里的 agent + sessionId 执行 session/load 重放历史；cwd 不同则新建进程
   → 右侧 Git 面板 → 异步探测 workspace 仓库 → status/log 展示与 stage/commit/fetch/pull/push
@@ -201,7 +206,7 @@ pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`
 ```
 settings.json        lastAgent、lastWorkspace、workspaces、removedWorkspaces、lastSelections（每个 agent 的模型/thinking/mode）、appearance、theme、fonts、viewerWidth、sidebarWidth、rightPanelWidth、notifications、dockBadge、webhook（飞书通知）、paths 覆盖、agyProvider（可选 Gemini 兼容网关）
 agy-provider.env    agyProvider 生成的 0600 env 文件（AGY_ACP_ENABLE_GATEWAY_AUTH / AGY_LLM_GATEWAY_URL / AGY_LLM_GATEWAY_API_KEY / AGY_LLM_GATEWAY_HEADERS / 额外变量）
-sessions.json        本地会话存档：agentId、sessionId、cwd、title、showName、show、会话时间、用户消息发送时间与每轮运行时间、最近一次上下文用量
+sessions.json        本地会话存档：agentId、sessionId、cwd、title、showName、show、会话时间、用户消息发送时间与每轮运行时间、最近一次上下文用量；顶层还存不属于任何会话的一次性任务用量（oneOffs）
 tasks.json           任务索引：workspace、title/text、pending/ongoing/complete、result、顺序、session、轮次、note、summaryPath
 <workspace>/tasks/   每个完成任务一份 Markdown 总结（tasks/<id>-<slug>.md）；成功的随任务 commit，失败的只保留文件
 logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保留一个 .1 备份）
@@ -217,7 +222,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - Codex 使用 CLI 自己的供应商与模型配置；旧版 `codexProvider` 设置会被忽略并在下次保存时移除，旧的模型 catalog 文件不再被引用。详见 [codex.md](codex.md)。
 - `agyProvider` 不读写 `agy` 自己的登录和 settings.json；`protocol`/`streaming`/`tools`/`baseURL`/`apiKey`/`headers`/`modelEntries`/额外变量保存在 0600 的 settings.json 中，并原子生成 `<data>/agy-provider.env`（0600），关闭供应商或清空字段时删除。`modelEntries.reasoning` 是每模型的固定推理值，由用户手动输入，留空不覆盖；旧 `reasoningMapping` / `levels` 仅用于迁移，规范化后清除。应用注入 `AGY_ACP_ENABLE_GATEWAY_AUTH=1` 与 `AGY_LLM_GATEWAY_*`，并在 initialize 后调用 ACP `authenticate("gateway")`；模型列表来自网关 `/v1beta/models`（有 `modelEntries` 时由桥直接返回）。子进程环境只在启动时注入，但已连接的桥会话在下一次请求使用保存后的配置；关闭供应商时，已有桥地址保留到应用退出供旧会话使用；切换协议或清空模型列表不绕过桥。安装的 agy 帮助里列出 `--env-file` 时再按位置附加 `agy --env-file <path> acp` 或 `agy acp --env-file <path>`（帮助探测按路径+版本缓存、2 秒超时，超时按不支持处理）。非法 Base URL、请求头、推理值格式或额外变量在加载时警告并禁用该条，保存时拒绝。详见 [agy.md](agy.md)。
 - 保存最后一次状态（当前会话的 agent/工作区）、每个 agent 的模型/thinking/mode、侧栏工作区列表和每个工作区的折叠状态；不保存会话布局、图片草稿或消息。
-- 会话索引单独放在 `sessions.json`，由 `internal/archive` 读写：`{version, sessions:[{agentId,sessionId,cwd,title,showName,createdAt,updatedAt,userTurns:[{number,sentAt,durationMs}],usage:{used,size,cost:{amount,currency}},tokens:{total,input,output,thought,cachedRead,cachedWrite},show}]}`。`(agentId, sessionId)` 唯一；`show=false` 是软删除，`showName` 是本地重命名；`userTurns` 按用户轮次保存本地发送时间和该轮运行时间（prompt 发送到结果返回），供 Jump 和会话流在 `session/load` 重放后显示。pi 的 fork 回放会带每条消息的发送时间；Command Code 和旧 bundle 没有时间元数据，退回本地 `userTurns`（ACP 本身不提供消息时间或耗时）。`usage` 是最近一次 `usage_update` 的上下文快照；agent 在 `session/load` 时通常不重放 usage，所以重启后先用它显示上下文环，新报告到达后覆盖。`tokens` 是会话 token 总量：pi 通过 `usage_update._meta.piAcp.sessionTokens` 报告权威 session 统计时整体覆盖；其它 agent 把每轮 `PromptResponse.usage` 相加作为兜底。`session/load` 不重放这些报告，重启后同样先用存档恢复 composer 上下文环上的会话 token 合计。
+- 会话索引单独放在 `sessions.json`，由 `internal/archive` 读写：`{version, sessions:[{agentId,sessionId,cwd,title,showName,createdAt,updatedAt,userTurns:[{number,sentAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite},model}],subagents:[{id,parentTurn,model,status,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}],usage:{used,size,cost:{amount,currency}},tokens:{total,input,output,thought,cachedRead,cachedWrite},show}], oneOffs:[{id,kind,agentId,model,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}]}`。`(agentId, sessionId)` 唯一；`show=false` 是软删除，`showName` 是本地重命名；`userTurns` 按用户轮次保存本地发送时间和该轮运行时间（prompt 发送到结果返回），供 Jump 和会话流在 `session/load` 重放后显示。pi 的 fork 回放会带每条消息的发送时间；Command Code 和旧 bundle 没有时间元数据，退回本地 `userTurns`（ACP 本身不提供消息时间或耗时）。`userTurns` 每行还带该回合的 `tokens` 与运行的 `model`，用量面板就是把这些行按日期+agent+模型汇总（见 [usage.md](usage.md)）。`subagents` 是已到终态的子代理运行的用量（pi 在 plan 的 `_meta.piAcp.subagent` 里上报，`id` 是 producer 的幂等键，`startedAt` 取父回合发送时间或本机启动时刻），面板把它的 token 按自己的 `model` 并入同名行、只计子代理次数不计回合（见 [pi-subagent.md](pi-subagent.md)）。顶层 `oneOffs` 是跑在任何会话之外的一次性任务调用（设置里的 One-off tasks，目前只有思考块总结；`kind` 说明是哪种任务，`id` 是每次运行的幂等键），它不属于任何会话，所以不放进 `Session`：既无 sessionId 也无用户回合序号，面板按它的 `provider/model` 并入同名行、只计 `OneOffRuns` 不计回合（见 [one-off.md](one-off.md)）。`model` 是会话最近一次报告 usage 时的模型值。`usage` 是最近一次 `usage_update` 的上下文快照；agent 在 `session/load` 时通常不重放 usage，所以重启后先用它显示上下文环，新报告到达后覆盖。`tokens` 是会话 token 总量：pi 通过 `usage_update._meta.piAcp.sessionTokens` 报告权威 session 统计时整体覆盖；其它 agent 把每轮 `PromptResponse.usage` 相加作为兜底。`session/load` 不重放这些报告，重启后同样先用存档恢复 composer 上下文环上的会话 token 合计。
 - 存档写入时机：session/new、load 成功，标题/轮次/上下文用量/累计 token 更新，重命名、删除/恢复。启动只读存档，且不会从存档补建 workspace；discovery 完成后，每个 ready agent 在后台自动调一次 `session/list` 合并（`cwd: null` 表示全部工作区并走完分页；有已连接进程时复用，否则临时 spawn；失败下次连接重试），之后该 agent 连接成功时再补一次。合并只保留 cwd 属于已添加 workspace 的会话，且绝不覆盖 `show/showName`。`session_info_update.title` 会立即写入存档；启动读存档时会把旧版本用首条 user 消息生成的图片临时路径标题清洗成正文或 `[Image]`，并把超过 15 个 rune 的 `title`/`showName` 截断（`internal/ui/title.go`，含 `…`、按 rune 切分），避免侧栏、标题栏和通知副标题被超长标题撑开。新增 workspace 时按该 cwd 过滤同步一次。文件为原子写入、0600；损坏 JSON 只在侧栏提示，不阻塞启动。
 - 任务索引单独放在 `tasks.json`，由 `internal/tasks` 读写：任务按 workspace 归属，状态固定为 `pending` / `ongoing` / `complete`，complete 带 `pass` / `failure` result；`summaryPath` 是 `tasks/<id>-<slug>.md` 的相对路径。创建、编辑、排序、删除和每次状态变化都原子落盘；启动时把遗留的 ongoing 改回 pending，旧的 complete 行补成 pass。成功总结会随任务 commit 提交；失败总结留在 workspace 但不提交。任务记录删除不删总结文件。
 - 不存 registry 快照，也不缓存探测结果：启动时重新检测。

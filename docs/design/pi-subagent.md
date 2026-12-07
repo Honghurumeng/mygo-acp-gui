@@ -118,7 +118,19 @@ pi-acp 未安装的情况下没有 `src/pi-extension.ts` 那个桥，所以扩�
 
 `parentTurn` 是派出该子代理的父代理回合，取值方式是 `ctx.sessionManager.getBranch()` 里 **user 消息的条数**：1 表示父会话的第 1 轮用户请求派出的。它不用 pi 的 `turn_start.turnIndex`，因为那个索引在每次 `agent_start` 归零、只数单次请求内的 LLM 轮，第一次派出永远是 1，跨会话恢复后也没有意义。分支读不到时省略该字段（行上不显示），不写 0。
 
-子代理的 usage 仍不计入父会话，这里的数字只是面板展示，不改变 GUI footer 的成本统计。
+子代理的 usage 不属于父会话的 `userTurns`，但**现在会落盘**：终态的那次 `plan` 更新到达时，
+`internal/ui/archive.go` 的 `recordSubagentUsages` 把这一行写进 `sessions.json` 的 `subagents[]`
+（`{id, parentTurn, model, status, startedAt, durationMs, tokens}`）。因此面板按子代理自己的
+`provider/model` 统计，价钱和分组规则不变，数字会自动并进同名模型那一行；它是 `usage.Entry.Subagent`，
+只加 `Tokens.SubagentRuns` 不加 `Turns`，所以子代理不会被当成用户回合。
+
+- 幂等靠 producer 的 `id`（`gui-<uuid>`）：同一份计划更新实时到一次、`session/load` 回放历史时再到一次，
+  按 id 去重后只记一次。
+- 日期：plan 更新只有 `durationMs`、没有绝对开始时间，所以 `startedAt` 按 `parentTurn` 对应回合的本地
+  `sentAt` → 本机记录的启动时刻（`Chat.agentStarts`）→ 当前时刻的顺序取值。恢复一个在应用外跑过的会话时，
+  回放出来的终态行会补记上去，日期就落在父回合发送那天。
+- 只有真结束的行才有 token（运行中的行不报用量），所以运行中不会写半条记录；没有 `id` 的旧 producer
+  无法去重，就不记。
 
 pi-acp 的 `handleSubagentEntry`（`src/acp/session.ts`）无条件解析这两个类型，合成 ACP `plan`，条目带 `_meta.piAcp.section = "agents"` 与 `_meta.piAcp.subagent = {id, description, task?, result?, error?, durationMs?, provider?, model?, thinking?, parentTurn?, tokens?, inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?}`；GUI 的 `internal/ui/app.go` 已按 section 拆出 Agents 折叠区。id 统一带 `gui-` 前缀，避免和 pi-subagents 的记录合并错乱。这些字段由 fork 的 `src/acp/subagent-plan.ts` 转发，改字段要同时重打 bundle。
 
@@ -151,7 +163,9 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 
 ## 已知限制
 
-- 子会话的 usage 不计入父会话，GUI 的 token/成本会低估子代理开销。
+- **用量**：子代理的 token 已按自己的模型记进 `sessions.json` 的 `subagents[]` 并进用量面板（见
+  [usage.md](usage.md)），但那份记录只有结束时上报的总数与分项，**没有**子代理逐条消息的成本、也没有
+  父回合时的实时成本；父回合的 composer 成本数字仍只算父会话自己。
 - 子进程看不到父会话的 workspace roots（父进程的 `--append-system-prompt` 不会继承），任务描述要自带路径说明。
 - `-ne` 同时让子进程失去用户的 MCP 和项目扩展；需要那些能力时应改回继承扩展并显式排除本扩展。
 - 用户若已安装 `pi-subagents`，两套能力并存：工具名不同不冲突，面板条目按 `gui-` / 对方 id 区分。
@@ -164,4 +178,5 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 - 加载冒烟：`PI_ACP=1 pi -ne -e <file> --mode rpc < /dev/null`，要求退出码 0 且 stderr 为空。
 - pi-acp 组件测试（`pi-acp-main/test/component/session-load-subagents.test.ts`）：`session/load` 只恢复当前分支的子代理与计划、忽略历史里的 clear、丢弃旁支条目、把只有 started 的子代理恢复成 `aborted`，且 `get_entries` 失败时加载会话不受影响。
 - 单元测试（`internal/ui/plan_test.go`）：`TestAgentRowShowsProviderModelAndThinking` 钉住行内的 `provider/model·thinking`、`turn N`、`M tok` 与 hover 后的 token 明细 tooltip，`TestAgentRowCountsUpWhileRunning` 断言运行中自动走表并在结束后换成 `durationMs`，`TestTrackAgentStarts` / `TestPlanAgentModelLabel` / `TestPlanAgentMetaOrder` 覆盖计时表与尾巴字段；`TestAgentsTrayCapsItsHeightAndScrolls` 断言两个子代理不出现滚动、24 个时托盘不高于封顶 + 外壳内边距，且滚轮能把尾部行滚到窗口内；`TestAgentListMaxHeight` 钉住上限/下限。
+- 用量落盘（`internal/ui/subagentusage_test.go`）：`TestSubagentUsageIsRecordedOnce` 发一条终态 plan，断言 `sessions.json` 的 `subagents[]` 恰好一行、`model` 是 `provider/model`（不带 `·thinking`）、tokens 与日期（父回合的 `sentAt`）正确，再发同一条仍然只有一行，且该会话的 `userTurns[].tokens` 没有被写；`TestSubagentUsageSkipsRunningAndUnidentifiedRuns` 断言运行中不记、无 `id` 不记、日期回退本机启动时刻。面板侧 `internal/ui/usagepanel_test.go` 的 `TestUsageCountsArchivedSubagents` 断言汇总尾段与选中行的 `Subagents` 明细；`internal/usage` 的 `TestAggregateCountsSubagentRuns` 与 `internal/archive` 的 `TestCleanSubagents` 钉住折叠与清洗规则。
 - GUI 手工验证：让父代理派一个只读任务，Agents 行应从 started 变为 completed，行内不出现结果预览；派完后重新打开该会话（或等 15 分钟休眠后再发一条），Agents 列表与详情应原样恢复；点击该行，弹窗应显示发送的任务和返回结果，运行中显示占位文案，结束后无需重开即可刷新；取消父回合时子进程应立即退出（含它的 bash 后代）。退出清理：派一个跑得久的子代理后直接退出应用（或 `kill -TERM` agent 进程组），`ps` 里不应再有子 pi 及其 `sleep`/`bash` 后代。单个回合派 10 个以上子代理时，托盘应停在封顶高度并可以滚轮滚动，对话区不被挤掉。

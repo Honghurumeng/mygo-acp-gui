@@ -33,6 +33,7 @@ import (
 	"github.com/reed/acp-gui/internal/settings"
 	taskstore "github.com/reed/acp-gui/internal/tasks"
 	"github.com/reed/acp-gui/internal/updatecheck"
+	"github.com/reed/acp-gui/internal/usage"
 )
 
 // Options configures the app. A non-nil Agents slice skips discovery, which
@@ -84,9 +85,9 @@ type Options struct {
 	// answer so discovery never reaches the network.
 	CheckUpdates func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
 	// OneOffRun executes a one-off pi prompt for a UI task such as a thinking
-	// summary. Nil uses oneshot.Run; tests inject a fake so no provider call
-	// happens.
-	OneOffRun func(context.Context, oneshot.Request) (string, error)
+	// summary. Nil uses oneshot.RunResult; tests inject a fake so no provider
+	// call happens.
+	OneOffRun func(context.Context, oneshot.Request) (oneshot.Result, error)
 }
 
 // MessageRole is how a chat row is drawn.
@@ -255,6 +256,10 @@ type turnState struct {
 	// the agent's own session token totals. The prompt result's usage is then
 	// already included and must not be added again.
 	tokensAuthoritative bool
+	// model is the model config value the turn started with. The usage panel
+	// books a turn under it, not under whatever the agent later selected, so a
+	// report that arrives after a switch still lands on the model that ran.
+	model string
 }
 
 // Subagent is one child session announced by the agent. Its output shares the
@@ -464,8 +469,8 @@ type App struct {
 	// like Chat.ModelProvider, and is not persisted.
 	oneOffProvider string
 	// oneOffRun executes a one-off pi call. Tests inject it; New defaults it
-	// to oneshot.Run.
-	oneOffRun func(context.Context, oneshot.Request) (string, error)
+	// to oneshot.RunResult.
+	oneOffRun func(context.Context, oneshot.Request) (oneshot.Result, error)
 	// QuickMessages are the prompts the composer's message button offers.
 	// They are persisted in settings.json; a new app starts with the
 	// built-in list, and deleting every entry is kept as an empty list.
@@ -497,7 +502,11 @@ type App struct {
 	// Archived is the local session index. SavedSessions is the UI view of
 	// it, sorted for the sidebar. archive is nil when DataDir is empty.
 	Archived []archive.Session
-	archive  *archive.Store
+	// ArchivedOneOffs is the usage of one-off calls (thinking summaries) that
+	// ran outside every session. They live at the archive's top level because
+	// no session owns them, and the usage panel books them beside the turns.
+	ArchivedOneOffs []archive.OneOff
+	archive         *archive.Store
 
 	SettingsWarning string
 
@@ -608,6 +617,41 @@ type App struct {
 	// modelConfig persists AgentModelConfigs; nil when there is no data
 	// directory.
 	modelConfig *modelconfig.Store
+	// Usage is the usage panel's settings: model prices, model groups and the
+	// display mode, persisted in usage.json. The numbers themselves are not
+	// here: the panel sums the per-turn rows the session archive keeps
+	// (App.Archived), so a restart and the sidebar's saved list agree by
+	// construction (see docs/design/usage.md).
+	Usage usage.File
+	// UsageOpen shows the usage panel; UsageTab selects what its right column
+	// edits (models, prices or groups) and UsageRow is the selected model row.
+	// They are draw state and only Usage.MergeModels and Usage.Period persist.
+	// The price editor and the group editor keep their drafts here so a frame
+	// does not lose what is being typed.
+	UsageOpen          bool
+	UsageTab           string
+	UsageRow           string
+	UsagePriceOwner    string
+	UsagePriceDraftKey string
+	UsagePriceModel    string
+	UsagePriceInput    string
+	UsagePriceOutput   string
+	UsagePriceRead     string
+	UsagePriceWrite    string
+	UsagePriceCurrency string
+	UsagePriceNotice   string
+	UsageGroupIndex    int
+	UsageGroupName     string
+	UsageGroupModels   string
+	UsageGroupNotice   string
+	// UsageNotice is the last write or load problem, shown under the panel.
+	UsageNotice string
+	// usageRowsCache and usageRowsKey answer the panel's rows: the archive can
+	// hold thousands of turns, and the panel folds them again only when the
+	// period, the merge mode or the turn count changed.
+	usageRowsCache []usage.Bucket
+	usageRowsKey   string
+	usageStore     *usage.Store
 	// subagentDir holds one state file per pi conversation for the installed
 	// delegate extension: the model the composer pinned for its children. It
 	// is created on first use and removed on shutdown, so it holds runtime
@@ -712,7 +756,7 @@ func New(opts Options) *App {
 	}
 	a.oneOffRun = opts.OneOffRun
 	if a.oneOffRun == nil {
-		a.oneOffRun = oneshot.Run
+		a.oneOffRun = oneshot.RunResult
 	}
 	a.readClipboardImage = opts.ReadClipboardImage
 	if a.readClipboardImage == nil {
@@ -731,6 +775,7 @@ func New(opts Options) *App {
 	a.loadSessionArchive(opts.DataDir)
 	a.loadTaskStore(opts.DataDir)
 	a.loadModelConfigs(opts.DataDir)
+	a.loadUsage(opts.DataDir)
 	a.ensureWorkspace(a.Workspace)
 	if opts.Agents != nil {
 		a.AgentIndex = a.agentIndex(a.preferredAgentID)
@@ -1043,6 +1088,7 @@ func (a *App) View(c *mui.Context) {
 	}
 	a.permissionDialog(c)
 	a.settingsDialog(c)
+	a.usageDialog(c)
 	a.renameDialog(c)
 	a.forceStopDialog(c)
 	a.taskEditorDialog(c)

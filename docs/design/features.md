@@ -87,9 +87,19 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `updateDockBadge` 缓存上次发送的数字，session 事件再频繁也不会重复调用平台；`App.SetBadgeCount` 在 macOS 画在 Dock 图标上，Linux 走 Unity launcher API，Windows 不显示（无操作）。
 - 测试通过 `App.setDockBadge` 注入记录器；没有窗口（测试环境）时不调用 MyGo。
 
+## 用量统计
+
+- 侧栏左下角 `Settings` 正下方有一个柱状图按钮（Lucide `chart-column`），打开 `mui.Modal` 形态的用量面板；面板只读本地 `<data>/usage.json` 与 `sessions.json`，不连 agent、不需要网络，离线或 agent 未安装时也能看。
+- 账本就是会话存档：每回合结束时，该回合的 `usage` 和它运行的模型写进 `sessions.json` 会话记录里对应 `userTurns` 行，面板按「本地日期 + agent + 模型」把这些行折叠成一张表。子代理（pi 的 delegate）结束时的用量另记在 `subagents[]`，按它自己的模型并入同一张表，只加子代理计数、不加回合数。设置里的一次性任务（思考块总结）成功后的用量记在 `sessions.json` 顶层的 `oneOffs[]`（不属于任何会话），同样按自己的模型并入表中，只加 `One-off runs`、不加回合数。agent 自己报的会话累计（`usage_update._meta.piAcp.sessionTokens`）只用于 composer 的上下文环，不进统计，所以同一次用量不会被算两次。没有 usage 的回合不记。
+- 默认合并不同供应商的同名模型（`openrouter/anthropic/claude-sonnet-4` 与 `direct/anthropic/claude-sonnet-4` 都显示为 `claude-sonnet-4`），`Merge same model names` 开关可拆开显示每个完整模型值；用户还可以在 `Model groups` 标签里自定义合并规则（完整值、模型名、`前缀*`）。
+- `Prices` 标签按完整模型值、模型名或分组名保存每百万 token 的输入/输出/缓存读取/缓存写入费率与货币；合并行内每个完整值各自取价再相加，找不到价格的模型按 0 计，行花费显示 `—`。思考 token 已经算在输出里（pi 的 `reasoning`、codex 的 `reasoningOutputTokens` 都是 `output` 的一部分），所以合计与花费只按 `output` 计一次，`thought` 只作明细展示。
+- 顶部四个时间范围（Today / Last 7 days / Last 30 days / All time）只过滤显示，从不改动存档；`Merge same model names` 与时间范围随 `usage.json` 持久化，面板标签页与选中行只存在内存。
+- 已删除的会话**仍然计入**：侧栏的删除是软删除（`show=false`，记录保留），花掉的 token 和钱不会因侧栏收起一行而退回，所以面板总数是「实际发出的调用」而不是「看得见的会话」。详见 [usage.md](usage.md)。
+- 详见 [usage.md](usage.md)。
+
 ## 设置面板
 
-- 侧栏左下角 agent 状态（名称、CLI 版本、ready 等状态）右侧的齿轮按钮打开设置面板；也可以从代码调用 `openSettings`。面板左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
+- 侧栏左下角 agent 状态（名称、CLI 版本、ready 等状态）右侧、齿轮按钮下方是 `Usage` 按钮，打开设置面板；也可以从代码调用 `openSettings`。面板左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。
@@ -126,7 +136,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `usage`：最近一次 `usage_update` 的上下文报告 `{used, size, cost:{amount, currency}}`。agent 在 `session/load` 时通常不重放 usage，重启或打开存档后先用这份本地快照显示 composer 的上下文环；新的 `usage_update` 到达后覆盖。读取时负值归零，`used`/`size` 都为 0 且没有费用的报告直接丢弃。
 - `tokens`：会话 token 总量 `{total, input, output, thought, cachedRead, cachedWrite}`。pi 在 `usage_update._meta.piAcp.sessionTokens` 里报告权威总量时整体覆盖（包含应用外继续的轮次）；agent 不报告时退回把每轮 `PromptResponse.usage` 相加。`session/load` 不重放这些报告，所以重启后先用它恢复 composer 上下文环上的会话 token 合计与 hover panel 的明细。读取时负值归零，全零报告丢弃。
 
-记录结构：`{agentId, sessionId, cwd, title, showName, createdAt, updatedAt, userTurns, usage, tokens, show}`；`userTurns` 条目为 `{number, sentAt, durationMs}`；`(agentId, sessionId)` 唯一，这样不同 agent 的相同 session ID 不会互相覆盖。
+记录结构：`{agentId, sessionId, cwd, title, showName, createdAt, updatedAt, userTurns, subagents, usage, tokens, show}`，外加顶层 `oneOffs`；`userTurns` 条目为 `{number, sentAt, durationMs, tokens, model}`；`subagents` 条目为 `{id, parentTurn, model, status, startedAt, durationMs, tokens}`（子代理终态的用量，按 `id` 幂等，见 [usage.md](usage.md)）；`oneOffs` 条目为 `{id, kind, agentId, model, startedAt, durationMs, tokens}`（不属于任何会话的一次性任务用量，按本次运行的 `id` 幂等，见 [one-off.md](one-off.md)）；`(agentId, sessionId)` 唯一，这样不同 agent 的相同 session ID 不会互相覆盖。
 
 - 标题清洗：agent 常拿首条 user 消息当兜底标题；带图片的 prompt 会以图片临时路径开头（例如 `/var/folders/.../pi-clipboard-....png`）。`internal/ui/title.go` 先去掉开头的绝对路径（或 `~/`）、保留后面的正文，只有路径时显示 `[Image]`，再把标题截到 **15 个 rune**（含 `…`，按 rune 切分保证 UTF-8 合法）；截断是幂等的，`session/list` 再次同步不会继续变短。读存档、合并 `session/list`、接收 `session_info_update`、打开存档和重命名时都会清洗；旧存档里的路径标题和超长 `title`/`showName` 在启动时改写回 `sessions.json`。pi-acp 自己的兜底标题上限是 80 rune，GUI 收到后同样收口到 15。
 

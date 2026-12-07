@@ -6,7 +6,11 @@ import (
 	"time"
 
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/archive"
+	"github.com/reed/acp-gui/internal/oneshot"
+	"github.com/reed/acp-gui/internal/session"
+	taskstore "github.com/reed/acp-gui/internal/tasks"
 )
 
 const archiveFileName = "sessions.json"
@@ -32,6 +36,7 @@ func (a *App) loadArchive() {
 		a.SavedError = err.Error()
 	}
 	a.Archived = append([]archive.Session(nil), file.Sessions...)
+	a.ArchivedOneOffs = append([]archive.OneOff(nil), file.OneOffs...)
 	if a.sanitizeArchiveTitles() {
 		a.saveArchive()
 	}
@@ -102,6 +107,7 @@ func (a *App) saveArchive() {
 	file := archive.File{
 		Version:  archive.CurrentVersion,
 		Sessions: append([]archive.Session(nil), a.Archived...),
+		OneOffs:  append([]archive.OneOff(nil), a.ArchivedOneOffs...),
 	}
 	if err := a.archive.Save(file); err != nil {
 		a.SavedError = err.Error()
@@ -140,6 +146,176 @@ func (a *App) recordUserTurnSent(chat *Chat, number int, sentAt time.Time) {
 	}
 	record.UserTurns = append(record.UserTurns, archive.UserTurn{Number: number, SentAt: stamp})
 	a.saveArchive()
+}
+
+// recordUserTurnUsage stores the usage one finished turn reported, tagged with
+// the model it ran with. The row recordUserTurnSent created carries it, so a
+// session keeps per-turn usage and the usage panel can sum it by day and
+// model. A turn that reported no usage is left without Tokens.
+func (a *App) recordUserTurnUsage(chat *Chat, number int, turn acp.PromptUsage, model string) {
+	if chat == nil || number <= 0 {
+		return
+	}
+	tokens := turnTokensArchive(turn)
+	if tokens == nil {
+		return
+	}
+	index := a.archiveIndex(strings.TrimSpace(chat.Agent.ID), strings.TrimSpace(chat.Info.SessionID))
+	if index < 0 {
+		return
+	}
+	record := &a.Archived[index]
+	for i := range record.UserTurns {
+		if record.UserTurns[i].Number != number {
+			continue
+		}
+		record.UserTurns[i].Tokens = tokens
+		record.UserTurns[i].Model = strings.TrimSpace(model)
+		a.saveArchive()
+		return
+	}
+}
+
+// recordSubagentUsages books the token usage of every delegated child run that
+// reached a terminal state into the session's subagents list, where the usage
+// panel sums it under the child's own model. It is called before
+// trackAgentStarts, which forgets the local start stamp of a row as soon as it
+// finishes; after that the only date left would be "now".
+//
+// A child run has no user-turn ordinal: UserTurn.Number counts visible prompts,
+// and cleanUserTurns drops duplicate numbers, so storing a child there would
+// both invent a turn and lose the row. ID is the producer's id, which makes the
+// call idempotent: the same plan update arrives live and again when
+// session/load replays the history, and only the first one books the run.
+func (a *App) recordSubagentUsages(chat *Chat) {
+	if chat == nil || len(chat.Plan) == 0 {
+		return
+	}
+	index := a.archiveIndex(strings.TrimSpace(chat.Agent.ID), strings.TrimSpace(chat.Info.SessionID))
+	if index < 0 {
+		return
+	}
+	record := &a.Archived[index]
+	known := make(map[string]bool, len(record.Subagents))
+	for _, sub := range record.Subagents {
+		known[sub.ID] = true
+	}
+	changed := false
+	for _, entry := range chat.Plan {
+		if !entry.IsAgent() || entry.Agent == nil {
+			continue
+		}
+		status := planAgentState(entry)
+		// A running or queued worker has no final numbers yet; pi reports them
+		// with the terminal record only.
+		if status == "in_progress" || entry.Agent.Tokens <= 0 {
+			continue
+		}
+		id := strings.TrimSpace(entry.Agent.ID)
+		if id == "" || known[id] {
+			continue
+		}
+		tokens := subagentTokensArchive(entry.Agent)
+		if tokens == nil {
+			continue
+		}
+		known[id] = true
+		record.Subagents = append(record.Subagents, archive.SubagentTurn{
+			ID:         id,
+			ParentTurn: int(max(entry.Agent.ParentTurn, 0)),
+			Model:      planAgentModelValue(*entry.Agent),
+			Status:     status,
+			StartedAt:  a.subagentStartedAt(chat, record, entry),
+			DurationMs: max(entry.Agent.DurationMS, 0),
+			Tokens:     tokens,
+		})
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	a.saveArchive()
+}
+
+// subagentStartedAt is the local time a child run counts for: the send time of
+// the parent turn that dispatched it, else the moment this app saw the row
+// start, else now. A plan update carries only durationMs, so the parent turn is
+// the most honest day for a run replayed from history.
+func (a *App) subagentStartedAt(chat *Chat, record *archive.Session, entry session.PlanEntry) string {
+	if entry.Agent != nil && entry.Agent.ParentTurn > 0 {
+		for _, turn := range record.UserTurns {
+			if turn.Number == int(entry.Agent.ParentTurn) && strings.TrimSpace(turn.SentAt) != "" {
+				return strings.TrimSpace(turn.SentAt)
+			}
+		}
+	}
+	if started := chat.agentStarts[planAgentKey(entry)]; !started.IsZero() {
+		return started.UTC().Format(time.RFC3339Nano)
+	}
+	return archiveNow()
+}
+
+// subagentTokensArchive keeps the counters a finished child reported. It uses
+// the same rounding as turnTokensArchive: an agent that only knows the total
+// gets the parts summed instead, and a report with nothing in it is dropped.
+func subagentTokensArchive(agent *session.PlanAgent) *archive.Tokens {
+	if agent == nil {
+		return nil
+	}
+	tokens := &archive.Tokens{
+		Total:       int(max(agent.Tokens, 0)),
+		Input:       int(max(agent.InputTokens, 0)),
+		Output:      int(max(agent.OutputTokens, 0)),
+		CachedRead:  int(max(agent.CacheReadTokens, 0)),
+		CachedWrite: int(max(agent.CacheWriteTokens, 0)),
+	}
+	if tokens.Total == 0 {
+		tokens.Total = tokens.Input + tokens.Output + tokens.CachedRead + tokens.CachedWrite
+	}
+	if tokens.Total == 0 && tokens.Input == 0 && tokens.Output == 0 &&
+		tokens.CachedRead == 0 && tokens.CachedWrite == 0 {
+		return nil
+	}
+	return tokens
+}
+
+// planAgentModelValue is the child's model as a full "provider/model" value,
+// the same shape user turns are booked under. The Agents row appends the
+// reasoning effort for display; the ledger must not, because the effort is not
+// part of the model the price is keyed on.
+func planAgentModelValue(agent session.PlanAgent) string {
+	provider := strings.TrimSpace(agent.Provider)
+	model := strings.TrimSpace(agent.Model)
+	switch {
+	case model == "":
+		return provider
+	case provider == "", strings.HasPrefix(model, provider+"/"):
+		return model
+	default:
+		return provider + "/" + model
+	}
+}
+
+// turnTokensArchive keeps the counters a turn reported; all-zero is no usage.
+// It also serves a one-off call: recordOneOff maps oneshot.Tokens through the
+// same rules, so an agent that only knows the total gets the parts summed.
+func turnTokensArchive(turn acp.PromptUsage) *archive.Tokens {
+	tokens := &archive.Tokens{
+		Total:       max(turn.TotalTokens, 0),
+		Input:       max(turn.InputTokens, 0),
+		Output:      max(turn.OutputTokens, 0),
+		Thought:     max(turn.ThoughtTokens, 0),
+		CachedRead:  max(turn.CachedReadTokens, 0),
+		CachedWrite: max(turn.CachedWriteTokens, 0),
+	}
+	if tokens.Total == 0 {
+		tokens.Total = tokens.Input + tokens.Output + tokens.CachedRead + tokens.CachedWrite
+	}
+	if tokens.Total == 0 && tokens.Input == 0 && tokens.Output == 0 && tokens.Thought == 0 &&
+		tokens.CachedRead == 0 && tokens.CachedWrite == 0 {
+		return nil
+	}
+	return tokens
 }
 
 // recordUserTurnDuration stores how long one user prompt took. It updates the
@@ -412,6 +588,9 @@ func (a *App) setArchivedUsage(chat *Chat) {
 	if chat.Tokens != nil {
 		record.Tokens = tokensToArchive(chat.Tokens)
 	}
+	if model := chatUsageModel(chat); model != "" {
+		record.Model = model
+	}
 	a.saveArchive()
 }
 
@@ -464,6 +643,9 @@ func (a *App) addArchivedTokens(chat *Chat, turn acp.PromptUsage) {
 		record.Tokens = &archive.Tokens{}
 	}
 	addTurnTokens(record.Tokens, turn)
+	if model := chatUsageModel(chat); model != "" {
+		record.Model = model
+	}
 	a.saveArchive()
 }
 
@@ -652,4 +834,86 @@ func (a *App) hiddenArchivedCount() int {
 		}
 	}
 	return count
+}
+
+// recordOneOff books the usage of one finished one-off call, such as a
+// thinking-block summary. The call ran outside every session, so its row goes
+// to the archive's top level (OneOffs) instead of a Session: there is no
+// session id, no user turn and no workspace to attach it to, and the sidebar
+// must not grow a saved session for a button click. chat may be nil when no
+// chat is open; the ledger does not depend on one.
+//
+// The id is generated per run, so the ledger stays idempotent even if the same
+// save is written twice. A run that reported no tokens at all is left out
+// rather than stored as a zero row the panel would have to filter.
+func (a *App) recordOneOff(chat *Chat, job string, result oneshot.Result, startedAt time.Time) {
+	tokens := oneOffTokensArchive(result.Tokens)
+	if tokens == nil {
+		return
+	}
+	key := "oneoff-" + taskstore.NewID()
+	for _, off := range a.ArchivedOneOffs {
+		if off.ID == key {
+			return
+		}
+	}
+	duration := result.DurationMs
+	if duration < 0 {
+		duration = 0
+	}
+	stamp := startedAt
+	if stamp.IsZero() {
+		stamp = time.Now()
+	}
+	a.ArchivedOneOffs = append(a.ArchivedOneOffs, archive.OneOff{
+		ID:         key,
+		Kind:       strings.TrimSpace(job),
+		AgentID:    agent.PiID,
+		Model:      oneOffModelValue(result),
+		StartedAt:  stamp.UTC().Format(time.RFC3339Nano),
+		DurationMs: duration,
+		Tokens:     tokens,
+	})
+	a.saveArchive()
+}
+
+// oneOffModelValue is the full "provider/model" the run actually used. A pi
+// build that already reports a prefixed model keeps it instead of gaining a
+// doubled prefix. An empty model stays empty: a one-off call has no session to
+// fall back to, and the panel shows "unknown" rather than borrowing a model
+// from a session the call never belonged to.
+func oneOffModelValue(result oneshot.Result) string {
+	provider := strings.TrimSpace(result.Provider)
+	model := strings.TrimSpace(result.Model)
+	switch {
+	case model == "":
+		return provider
+	case provider == "", strings.HasPrefix(model, provider+"/"):
+		return model
+	default:
+		return provider + "/" + model
+	}
+}
+
+// oneOffTokensArchive keeps the counters a one-off reported. pi counts
+// reasoning inside output, so the thought counter is a detail here and Total is
+// never input+output+thought: when pi did not report a total, the counters are
+// summed without it.
+func oneOffTokensArchive(tokens oneshot.Tokens) *archive.Tokens {
+	out := &archive.Tokens{
+		Total:       max(tokens.Total, 0),
+		Input:       max(tokens.Input, 0),
+		Output:      max(tokens.Output, 0),
+		Thought:     max(tokens.Thought, 0),
+		CachedRead:  max(tokens.CachedRead, 0),
+		CachedWrite: max(tokens.CachedWrite, 0),
+	}
+	if out.Total == 0 {
+		out.Total = out.Input + out.Output + out.CachedRead + out.CachedWrite
+	}
+	if out.Total == 0 && out.Input == 0 && out.Output == 0 && out.Thought == 0 &&
+		out.CachedRead == 0 && out.CachedWrite == 0 {
+		return nil
+	}
+	return out
 }

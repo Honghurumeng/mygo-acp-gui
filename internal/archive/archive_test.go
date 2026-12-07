@@ -236,3 +236,136 @@ func TestNilStoreIsNoop(t *testing.T) {
 		t.Fatalf("file = %+v", file)
 	}
 }
+
+// A delegated child run is cleaned like a user turn: an id and a token report
+// are required, an id is booked once, and corrupt numbers are clamped. Passing
+// the first id twice keeps the first row, matching the monotonic plan updates
+// the UI writes from.
+func TestCleanSubagents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	data := `{"version":1,"sessions":[{"agentId":"pi","sessionId":"s1","subagents":[
+		{"id":" gui-1 ","parentTurn":2,"model":" anthropic/claude-sonnet-4-5 ","status":" completed ",
+		 "startedAt":" 2026-01-02T08:31:00Z ","durationMs":22000,
+		 "tokens":{"total":100,"input":40,"output":20,"cachedRead":40}},
+		{"id":"gui-1","model":"direct/other","tokens":{"total":999}},
+		{"id":"","model":"orphan","tokens":{"total":10}},
+		{"id":"no-tokens","model":"anthropic/claude-sonnet-4-5"},
+		{"id":"zero-tokens","tokens":{"total":0,"input":0}},
+		{"id":"negative","durationMs":-5,"parentTurn":-1,"tokens":{"total":-5,"input":-1}},
+		{"id":"clamped","durationMs":-5,"tokens":{"total":7,"output":-3}}
+	]}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Sessions) != 1 {
+		t.Fatalf("sessions = %+v", file.Sessions)
+	}
+	subagents := file.Sessions[0].Subagents
+	if len(subagents) != 2 {
+		t.Fatalf("subagents = %+v, want the first gui-1 row and the clamped one", subagents)
+	}
+	first := subagents[0]
+	if first.ID != "gui-1" || first.ParentTurn != 2 || first.Model != "anthropic/claude-sonnet-4-5" ||
+		first.Status != "completed" || first.StartedAt != "2026-01-02T08:31:00Z" || first.DurationMs != 22000 {
+		t.Errorf("first subagent = %+v", first)
+	}
+	if first.Tokens == nil || first.Tokens.Total != 100 || first.Tokens.Input != 40 ||
+		first.Tokens.Output != 20 || first.Tokens.CachedRead != 40 {
+		t.Errorf("first subagent tokens = %+v", first.Tokens)
+	}
+	if second := subagents[1]; second.ID != "clamped" || second.DurationMs != 0 || second.ParentTurn != 0 ||
+		second.Tokens == nil || second.Tokens.Output != 0 || second.Tokens.Total != 7 {
+		t.Errorf("clamped subagent = %+v", second)
+	}
+
+	// The rows survive a load/save round trip, so the usage panel keeps the
+	// child run after a restart.
+	saved := File{Version: CurrentVersion, Sessions: file.Sessions}
+	if err := Open(path).Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.Sessions) != 1 || len(reloaded.Sessions[0].Subagents) != 2 {
+		t.Fatalf("reloaded subagents = %+v", reloaded.Sessions)
+	}
+	got := reloaded.Sessions[0].Subagents[0]
+	if got.ID != "gui-1" || got.Tokens == nil || got.Tokens.CachedRead != 40 || got.StartedAt != "2026-01-02T08:31:00Z" {
+		t.Errorf("reloaded subagent = %+v", got)
+	}
+}
+
+// One-off calls live at the top level because no session owns them; the reader
+// keys them by their own run id, drops the rows the usage panel cannot use and
+// clamps a negative duration.
+func TestCleanOneOffs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	data := `{"version":1,"sessions":[],"oneOffs":[
+		{"id":" oneoff-1 ","kind":" thought_summary ","agentId":" pi ","model":" command/deepseek ","startedAt":" 2026-01-02T08:31:00Z ","durationMs":1200,
+		 "tokens":{"total":450,"input":447,"output":3,"thought":1}},
+		{"id":"oneoff-1","kind":"title","model":"command/other","tokens":{"total":999}},
+		{"id":"","kind":"thought_summary","tokens":{"total":10}},
+		{"id":"no-tokens","kind":"thought_summary"},
+		{"id":"zero-tokens","tokens":{"total":0,"input":0}},
+		{"id":"negative","durationMs":-5,"tokens":{"total":7,"output":-3,"thought":4}}
+	]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Sessions) != 0 {
+		t.Fatalf("one-offs leaked into the session list: %+v", file.Sessions)
+	}
+	oneOffs := file.OneOffs
+	if len(oneOffs) != 2 {
+		t.Fatalf("oneOffs = %+v, want the first oneoff-1 row and the clamped one", oneOffs)
+	}
+	first := oneOffs[0]
+	if first.ID != "oneoff-1" || first.Kind != "thought_summary" || first.AgentID != "pi" ||
+		first.Model != "command/deepseek" || first.StartedAt != "2026-01-02T08:31:00Z" || first.DurationMs != 1200 {
+		t.Errorf("first one-off = %+v", first)
+	}
+	if first.Tokens == nil || first.Tokens.Total != 450 || first.Tokens.Input != 447 ||
+		first.Tokens.Output != 3 || first.Tokens.Thought != 1 {
+		t.Errorf("first one-off tokens = %+v", first.Tokens)
+	}
+	if second := oneOffs[1]; second.ID != "negative" || second.DurationMs != 0 ||
+		second.Tokens == nil || second.Tokens.Output != 0 || second.Tokens.Total != 7 || second.Tokens.Thought != 4 {
+		t.Errorf("clamped one-off = %+v", second)
+	}
+
+	// The rows survive a load/save round trip, so the panel keeps a one-off
+	// after a restart.
+	if err := Open(path).Save(File{Version: CurrentVersion, Sessions: file.Sessions, OneOffs: file.OneOffs}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.OneOffs) != 2 {
+		t.Fatalf("reloaded oneOffs = %+v", reloaded.OneOffs)
+	}
+	got := reloaded.OneOffs[0]
+	if got.ID != "oneoff-1" || got.Kind != "thought_summary" || got.Tokens == nil || got.Tokens.Input != 447 {
+		t.Errorf("reloaded one-off = %+v", got)
+	}
+
+	// An archive without one-offs stays valid and writes no empty list.
+	plain := filepath.Join(t.TempDir(), "sessions.json")
+	if err := os.WriteFile(plain, []byte(`{"version":1,"sessions":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := Open(plain).Load(); err != nil || loaded.OneOffs != nil {
+		t.Errorf("archive without one-offs = %+v, err %v", loaded.OneOffs, err)
+	}
+}

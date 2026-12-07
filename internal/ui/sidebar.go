@@ -470,24 +470,38 @@ func (a *App) sidebarStatus(c *mui.Context) {
 				}
 			})
 
-			settings := buttonBase(c, T("Settings")).Padding(5, 7).Radius(8).Shrink(0)
-			switch {
-			case settings.Pressed():
-				settings.Background(t.SurfacePressed)
-			case settings.Hovered():
-				settings.Background(t.SurfaceHover)
-			default:
-				settings.Background(t.Background)
-			}
-			settings.Label(T("Settings")).Tooltip(T("Settings"))
-			settings.Children(func() {
-				mui.Icon(c, settingsIcon).Size(14, 14).TextColor(t.TextMuted)
+			// The two footer actions stack, settings first: the usage button
+			// sits below the gear, so the gear keeps the place it had.
+			mui.Column(c).Gap(2).Shrink(0).Children(func() {
+				a.sidebarFooterButton(c, settingsIcon, T("Settings"), a.openSettings)
+				a.sidebarFooterButton(c, chartColumnIcon, T("Usage"), a.openUsage)
 			})
-			if settings.Clicked() {
-				a.openSettings()
-			}
 		})
 	})
+}
+
+// sidebarFooterButton is one icon button of the sidebar's footer: the same
+// 8 DIP pill as the gear, filled only while pressed or hovered. label is the
+// tooltip and the accessible name, so tests and assistive technology find the
+// action by a sentence rather than by a glyph.
+func (a *App) sidebarFooterButton(c *mui.Context, icon *mui.SVG, label string, action func()) {
+	t := c.Theme()
+	b := buttonBase(c, label).Padding(5, 7).Radius(8).Shrink(0)
+	switch {
+	case b.Pressed():
+		b.Background(t.SurfacePressed)
+	case b.Hovered():
+		b.Background(t.SurfaceHover)
+	default:
+		b.Background(t.Background)
+	}
+	b.Label(label).Tooltip(label)
+	b.Children(func() {
+		mui.Icon(c, icon).Size(14, 14).TextColor(t.TextMuted)
+	})
+	if b.Clicked() {
+		action()
+	}
 }
 
 // agentStatusTip is a sidebar agent row's tooltip: the agent's name and the

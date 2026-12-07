@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/modelconfig"
 	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/settings"
@@ -29,9 +31,15 @@ func TestThinkingSummaryRunsOneOffOnceAndDoesNotPersist(t *testing.T) {
 	app, tt := newFakeApp(t)
 	app.OneOff = settings.OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"}
 	var request oneshot.Request
-	app.oneOffRun = func(ctx context.Context, req oneshot.Request) (string, error) {
+	app.oneOffRun = func(ctx context.Context, req oneshot.Request) (oneshot.Result, error) {
 		request = req
-		return "我已经确认了 hello 的意图，准备直接回复。", nil
+		return oneshot.Result{
+			Text:       "我已经确认了 hello 的意图，准备直接回复。",
+			Provider:   "command",
+			Model:      "deepseek/deepseek-v4.1-flash",
+			DurationMs: 1200,
+			Tokens:     oneshot.Tokens{Total: 450, Input: 447, Output: 3, Thought: 1},
+		}, nil
 	}
 	connect(t, app, tt)
 	current(app).Input = "/thought hello"
@@ -63,6 +71,9 @@ func TestThinkingSummaryRunsOneOffOnceAndDoesNotPersist(t *testing.T) {
 	}
 	if request.Model != "command/deepseek-v4.1-flash" || request.Thinking != "high" {
 		t.Fatalf("one-off used %q/%q", request.Model, request.Thinking)
+	}
+	if request.Job != oneshot.JobThoughtSummary {
+		t.Fatalf("one-off job = %q, want %q", request.Job, oneshot.JobThoughtSummary)
 	}
 	if !strings.Contains(request.Prompt, "Let me think about that") ||
 		!strings.Contains(request.Prompt, "一句简体中文") ||
@@ -226,5 +237,134 @@ func TestThoughtSummaryPromptAndClip(t *testing.T) {
 
 	if got := oneLineSummary("  第一行\n\n第二行\t 空格  "); got != "第一行 第二行 空格" {
 		t.Fatalf("oneLineSummary = %q", got)
+	}
+}
+
+// summaryRunner installs a one-off runner that answers with result, and
+// returns a pointer to the request it saw.
+func summaryRunner(app *App, result oneshot.Result) *oneshot.Request {
+	seen := &oneshot.Request{}
+	app.oneOffRun = func(ctx context.Context, req oneshot.Request) (oneshot.Result, error) {
+		*seen = req
+		return result, nil
+	}
+	return seen
+}
+
+// runThoughtSummary drives the UI up to a finished summary of the first
+// thinking block and returns the assistant row that owns it.
+func runThoughtSummary(t *testing.T, app *App, tt *mui.Tester) *Message {
+	t.Helper()
+	connect(t, app, tt)
+	current(app).Input = "/thought hello"
+	tt.Frame()
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool { return !current(app).Streaming && lastAssistantHas(app, "收到") })
+	if err := tt.Click("1 thought"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Thinking"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if err := tt.Click("Summarize this thought"); err != nil {
+		t.Fatal(err)
+	}
+	return assistantWithThought(app)
+}
+
+// A one-off call runs outside every session, so its usage is booked at the
+// archive's top level under the model it actually used, and it never touches a
+// session's user turns.
+func TestThoughtSummaryRecordsOneOffUsage(t *testing.T) {
+	app, tt := newFakeApp(t)
+	app.OneOff = settings.OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"}
+	summaryRunner(app, oneshot.Result{
+		Text:       "我已经确认了 hello 的意图，准备直接回复。",
+		Provider:   "command",
+		Model:      "deepseek/deepseek-v4.1-flash",
+		DurationMs: 1500,
+		Tokens:     oneshot.Tokens{Total: 450, Input: 447, Output: 3, Thought: 1, CachedRead: 0},
+	})
+	message := runThoughtSummary(t, app, tt)
+	waitFor(t, app, tt, func() bool { return message != nil && message.Summary != "" })
+
+	if len(app.ArchivedOneOffs) != 1 {
+		t.Fatalf("oneOffs = %+v, want exactly one recorded run", app.ArchivedOneOffs)
+	}
+	off := app.ArchivedOneOffs[0]
+	if off.Kind != oneshot.JobThoughtSummary {
+		t.Errorf("kind = %q, want %q", off.Kind, oneshot.JobThoughtSummary)
+	}
+	if off.AgentID != "pi" {
+		t.Errorf("agentId = %q, want pi", off.AgentID)
+	}
+	if off.Model != "command/deepseek/deepseek-v4.1-flash" {
+		t.Errorf("model = %q, want provider/model", off.Model)
+	}
+	if off.DurationMs != 1500 {
+		t.Errorf("durationMs = %d, want 1500", off.DurationMs)
+	}
+	if off.Tokens == nil || off.Tokens.Total != 450 || off.Tokens.Input != 447 ||
+		off.Tokens.Output != 3 || off.Tokens.Thought != 1 {
+		t.Errorf("tokens = %+v, want pi's counters", off.Tokens)
+	}
+	if !strings.HasPrefix(off.ID, "oneoff-") || len(off.ID) <= len("oneoff-") {
+		t.Errorf("id = %q, want an oneoff- prefixed run id", off.ID)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, off.StartedAt); err != nil || at.IsZero() {
+		t.Errorf("startedAt %q is not a timestamp: %v", off.StartedAt, err)
+	}
+
+	// The ledger must not leak into the session rows: a summary is not a turn.
+	for _, record := range app.Archived {
+		for _, turn := range record.UserTurns {
+			if turn.Tokens != nil && turn.Tokens.Total == 450 {
+				t.Errorf("the one-off leaked into user turns: %+v", turn)
+			}
+		}
+		if len(record.Subagents) != 0 {
+			t.Errorf("the one-off was booked as a subagent: %+v", record.Subagents)
+		}
+	}
+
+	// It survives a restart through the top-level oneOffs list.
+	loaded, err := archive.Open(app.archive.Path()).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.OneOffs) != 1 {
+		t.Fatalf("persisted oneOffs = %+v, want one row", loaded.OneOffs)
+	}
+	if got := loaded.OneOffs[0]; got.Kind != oneshot.JobThoughtSummary ||
+		got.Model != "command/deepseek/deepseek-v4.1-flash" || got.Tokens == nil || got.Tokens.Input != 447 {
+		t.Errorf("persisted one-off = %+v", got)
+	}
+	for _, record := range loaded.Sessions {
+		if len(record.UserTurns) > 0 && record.UserTurns[len(record.UserTurns)-1].Tokens != nil &&
+			record.UserTurns[len(record.UserTurns)-1].Tokens.Total == 450 {
+			t.Errorf("the one-off was persisted as a user turn: %+v", record.UserTurns)
+		}
+	}
+}
+
+// A failed or still-running call books nothing: the panel only counts a run
+// that produced a real answer.
+func TestThoughtSummarySkipsFailedOneOff(t *testing.T) {
+	app, tt := newFakeApp(t)
+	app.oneOffRun = func(ctx context.Context, req oneshot.Request) (oneshot.Result, error) {
+		return oneshot.Result{Tokens: oneshot.Tokens{Total: 450, Input: 447, Output: 3}}, errors.New("pi timed out after 1m0s")
+	}
+	message := runThoughtSummary(t, app, tt)
+	waitFor(t, app, tt, func() bool { return message != nil && message.SummaryErr != "" })
+
+	if len(app.ArchivedOneOffs) != 0 {
+		t.Fatalf("a failed call was booked: %+v", app.ArchivedOneOffs)
+	}
+	if loaded, err := archive.Open(app.archive.Path()).Load(); err != nil || len(loaded.OneOffs) != 0 {
+		t.Errorf("persisted oneOffs = %+v, err %v", loaded.OneOffs, err)
 	}
 }
