@@ -391,7 +391,7 @@ func TestSettingsAgyProviderModelEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "vendor/model", "Reasoning effort", "Use for every model", "Endpoint default"} {
+	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "vendor/model", "Reasoning effort", "reasoning_effort", "Use for every model", "Use agy's setting"} {
 		if !tt.HasText(want) {
 			t.Errorf("provider settings missing %q; texts: %q", want, tt.Texts())
 		}

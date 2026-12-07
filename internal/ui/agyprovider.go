@@ -205,6 +205,32 @@ func (a *App) agyProviderBasePlaceholder() string {
 	return "https://your-custom-provider.com/v1beta"
 }
 
+// agyProviderReasoningPlaceholder suggests values the selected protocol
+// accepts. The note above the list explains what each form means.
+func (a *App) agyProviderReasoningPlaceholder() string {
+	switch a.AgyProviderDraft.EffectiveProtocol() {
+	case agyprovider.ProtocolOpenAI:
+		return T("e.g. low, medium, high")
+	case agyprovider.ProtocolAnthropic:
+		return T("e.g. low, medium, high, off")
+	}
+	return T("e.g. 8192, high, off")
+}
+
+// agyProviderReasoningNote explains the per-model override for the selected
+// protocol: what the field takes, where the value goes and what an empty field
+// means. The local gateway forces this value on every request, including tool
+// loops, so the text names the wire field the endpoint receives.
+func (a *App) agyProviderReasoningNote() string {
+	switch a.AgyProviderDraft.EffectiveProtocol() {
+	case agyprovider.ProtocolOpenAI:
+		return T("Reasoning effort is optional and set per model. The value is sent unchanged as reasoning_effort on every request for that model, including tool calls, replacing whatever agy asks for. Use a name your endpoint accepts, such as low, medium or high. Empty keeps agy's own setting.")
+	case agyprovider.ProtocolAnthropic:
+		return T("Reasoning effort is optional and set per model. The value is sent as output_config.effort with adaptive thinking on every request for that model, including tool calls; off disables thinking. Use a name your endpoint accepts. Empty keeps agy's own setting.")
+	}
+	return T("Reasoning effort is optional and set per model. A number is sent as thinkingBudget (0 turns thinking off; -1 lets the model decide). A word such as low or high is sent as thinkingLevel, and off means a 0 budget. The value replaces agy's own thinking setting on every request for that model, including tool calls. Empty keeps agy's own setting.")
+}
+
 // agyProviderModelNote explains where an empty model list comes from.
 func (a *App) agyProviderModelNote() string {
 	if len(a.agyDraftModels()) > 0 {
@@ -244,12 +270,12 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 	t := c.Theme()
 	mui.Column(c).Gap(10).Children(func() {
 		mui.Text(c, T("Antigravity provider")).FontSize(15).Bold()
-		mutedText(c, T("Use a custom Gemini, OpenAI or Anthropic endpoint. Configure model ids and reasoning efforts below. Your Antigravity login and settings are not changed."), 10)
+		mutedText(c, T("Use your own Gemini, OpenAI or Anthropic endpoint instead of Antigravity's login. Configure model ids and their reasoning efforts below; agy's own login and settings are not changed."), 10)
 
 		mui.Row(c).Gap(12).AlignItems(mui.Center).Padding(10, 12).Radius(8).
 			Background(t.Surface).Children(func() {
 			mui.Column(c).Gap(3).Grow(1).Children(func() {
-				settingsHeading(c, T("Custom provider"), T("Off keeps the login and endpoint agy uses on its own."))
+				settingsHeading(c, T("Custom provider"), T("On makes new agy sessions use your endpoint and its gateway authentication instead of your Antigravity login. Off keeps agy's own login and endpoint."))
 			})
 			sw := mui.Switch(c, &a.AgyProviderDraft.Enabled).Label(T("Toggle custom Antigravity provider"))
 			if sw.Changed() {
@@ -258,7 +284,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 		})
 
 		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, T("Protocol"), T("Gemini requires a Gemini-compatible API. OpenAI and Anthropic requests are translated by a local gateway. The reasoning effort you enter for each model overrides agy's own settings."))
+			settingsHeading(c, T("Protocol"), T("The API your endpoint speaks. Gemini requests are sent in Gemini's own format; OpenAI and Anthropic requests are translated by a local gateway on this machine. The gateway applies the per-model reasoning effort described under Models, for every protocol."))
 			mui.Row(c).Gap(8).Wrap().Children(func() {
 				for _, protocol := range agyprovider.ProtocolOptions() {
 					a.agyProviderChoice(c, "protocol", string(protocol), agyProviderProtocolLabel(protocol))
@@ -289,7 +315,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			}
 		})
 
-		settingsHeading(c, T("Base URL"), T("Gemini: for example https://your-custom-provider.com/v1beta. OpenAI: for example https://api.openai.com/v1. Anthropic: for example https://api.anthropic.com/v1. The endpoint's model catalog is used only when the list below is empty."))
+		settingsHeading(c, T("Base URL"), T("API root only, without /models, /chat/completions or /messages. Gemini, for example: https://your-custom-provider.com/v1beta. OpenAI: https://api.openai.com/v1. Anthropic: https://api.anthropic.com/v1. When the model list below is empty, the local gateway reads this endpoint's catalog; Anthropic endpoints have no catalog, so agy keeps its three built-in gateway models."))
 		base := mui.TextInput(c, &a.AgyProviderDraft.BaseURL).
 			Label(T("Base URL")).
 			Placeholder(a.agyProviderBasePlaceholder())
@@ -298,7 +324,8 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 		}
 
 		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, T("Models"), T("The list agy shows in its model picker. When it is not empty, agy gets exactly these ids and the endpoint's own catalog is not read; when it is empty, the local gateway reads the endpoint's catalog (Gemini, OpenAI), or agy uses fallback models (Anthropic). Fetch fills the list from the endpoint once, so you can start from what it serves and then remove entries."))
+			settingsHeading(c, T("Models"), T("The model ids agy offers in its picker. An empty list lets agy use the endpoint's catalog; a non-empty list is served exactly as written and the endpoint's catalog is ignored. Each row also holds that model's reasoning effort. Fetch fills the editor from the endpoint once, so you can start from what it serves and then remove or rename entries."))
+			mutedText(c, a.agyProviderReasoningNote(), 9)
 			a.agyProviderModelList(c)
 			mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
 				fetching := a.fetchingAgyModels()
@@ -321,7 +348,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			mutedText(c, a.agyProviderModelNote(), 9)
 		})
 
-		settingsHeading(c, T("API key"), T("Sent as Authorization: Bearer. Optional when the gateway authenticates with a header instead. It is stored in settings.json (mode 0600) and in the generated env file, never in a command line."))
+		settingsHeading(c, T("API key"), T("Sent as Authorization: Bearer on every gateway request. Leave it empty when the gateway authenticates with one of the headers below. It is stored in settings.json (mode 0600) and in the generated env file, never on a command line."))
 		key := mui.TextInput(c, &a.AgyProviderDraft.APIKey).
 			Label(T("API key")).
 			Placeholder(T("Optional when the gateway uses a header instead")).
@@ -330,7 +357,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			a.AgyProviderNotice = ""
 		}
 
-		settingsHeading(c, T("Extra headers"), T("One Name: Value per line, sent with every gateway request. Use this for gateways that expect their own key header, for example x-api-key."))
+		settingsHeading(c, T("Extra headers"), T("One Name: Value per line, sent with every gateway request. Use this when the endpoint expects its own key header, for example x-api-key."))
 		headers := mui.TextAreaBase(c, &a.AgyProviderDraft.Headers).
 			Label(T("Extra headers")).
 			Placeholder(T("One Name: Value per line, for example:\nx-api-key: your-key")).
@@ -344,7 +371,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			a.AgyProviderNotice = ""
 		}
 
-		settingsHeading(c, T("Extra variables"), T("Other environment variables for the agy process, one KEY=VALUE per line. A line that repeats a gateway variable is ignored."))
+		settingsHeading(c, T("Extra variables"), T("Additional environment variables for the agy process, one KEY=VALUE per line. A line that repeats a gateway variable (base URL, API key, headers) is ignored."))
 		extra := mui.TextAreaBase(c, &a.AgyProviderDraft.ExtraEnv).
 			Label(T("Extra variables")).
 			Placeholder(T("One KEY=VALUE per line, for example:\nHTTP_PROXY=http://127.0.0.1:7890")).
@@ -358,7 +385,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			a.AgyProviderNotice = ""
 		}
 
-		mutedText(c, T("New agy processes read the generated env file with --env-file when the installed CLI supports it; otherwise the same variables are exported to their environment. Delete the provider to remove the file."), 9)
+		mutedText(c, T("New agy processes read these values from the generated env file with --env-file when the installed CLI supports it; otherwise the same variables are exported to the process environment. Removing the provider deletes the file."), 9)
 		if path := a.agyEnvFilePath(); path != "" {
 			mutedText(c, Tf("Env file: %s", path), 9).Selectable()
 		}
@@ -367,7 +394,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 			if primaryButton(c, T("Save provider")).Clicked() {
 				a.saveAgyProvider()
 			}
-			caption(c, T("Saving updates connected gateway sessions on their next request. Disabling applies to new sessions."))
+			caption(c, T("Saving applies endpoint, key and reasoning changes to open gateway sessions on their next request. Turning the provider off applies to new sessions only."))
 		})
 		if notice := strings.TrimSpace(a.AgyProviderNotice); notice != "" {
 			if strings.HasPrefix(notice, "⚠") {
@@ -436,7 +463,7 @@ func (a *App) agyProviderModelReasoning(c *mui.Context, index int, entry agyprov
 	text := a.AgyProviderReasoning[entry.ID]
 	input := mui.TextInput(c, &text).
 		Label(T("Reasoning effort")).
-		Placeholder(T("Empty: the endpoint decides"))
+		Placeholder(a.agyProviderReasoningPlaceholder())
 	if input.Changed() && text != a.AgyProviderReasoning[entry.ID] {
 		a.AgyProviderReasoning[entry.ID] = text
 		a.agySetModelReasoning(index, text)
@@ -446,19 +473,20 @@ func (a *App) agyProviderModelReasoning(c *mui.Context, index int, entry agyprov
 	}
 	mui.Row(c).Gap(6).Wrap().AlignItems(mui.Center).Children(func() {
 		all := quietButton(c, T("Use for every model")).FontSize(9)
+		all.Tooltip(T("Copy this value to every model in the list"))
 		all.Disabled(len(a.AgyProviderDraft.ModelEntries) < 2 || entry.Reasoning == "")
 		if all.Clicked() {
 			a.agySetAllModelReasoning(entry.Reasoning)
 			a.syncAgyProviderReasoningText()
 		}
-		clear := quietButton(c, T("Endpoint default")).FontSize(9)
+		clear := quietButton(c, T("Use agy's setting")).FontSize(9)
+		clear.Tooltip(T("Clear this model's value and use agy's own setting"))
 		clear.Disabled(entry.Reasoning == "")
 		if clear.Clicked() {
 			a.AgyProviderReasoning[entry.ID] = ""
 			a.agySetModelReasoning(index, "")
 		}
 	})
-	caption(c, T("Enter the reasoning effort your endpoint accepts. This value overrides agy's reasoning settings on every request."))
 }
 
 // syncAgyProviderReasoningText refreshes the per-model editor fields from the

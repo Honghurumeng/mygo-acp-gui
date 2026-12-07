@@ -250,7 +250,7 @@ var legacyReasoningLevels = [...]string{"low", "medium", "high", "xhigh"}
 // ModelEntry is one model agy shows plus the reasoning effort the bridge forces
 // on its turns. Reasoning is free text, not a pick from a list: the endpoint
 // accepts whatever spelling it accepts, and a non-empty value is sent as is on
-// every turn of that model. Empty means the endpoint keeps deciding.
+// every turn of that model. Empty means agy's own setting applies.
 //
 // ReasoningMapping keeps a level-to-value mapping from an earlier version
 // readable; the first value becomes Reasoning.
@@ -344,7 +344,7 @@ func ReasoningFor(entries []ModelEntry, model string) (string, bool) {
 }
 
 // WithReasoning returns the entry with its forced effort replaced. An empty
-// value disarms it, so the endpoint keeps deciding for that model.
+// value disarms it, so agy's own setting applies to that model.
 func (e ModelEntry) WithReasoning(reasoning string) ModelEntry {
 	e.Reasoning = strings.TrimSpace(reasoning)
 	e.ReasoningMapping = nil

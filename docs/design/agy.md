@@ -250,9 +250,12 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
  "models":["deepseek-chat"]}
 ```
 
-- **输入方式**：每个模型一行 `Reasoning effort` 输入框，由用户手动填写端点支持的值；没有
-  档位勾选框或 Low/Medium/High 快捷选项。`Use for every model` 复制当前输入到所有模型，
-  `Endpoint default` 清空。空白字符仅在落盘值中修剪，输入过程保留原文。
+- **输入方式**：模型列表上方按当前协议显示一段说明：Gemini 接受数字预算（`0` 关闭、`-1`
+  交给模型）或档位名，OpenAI 原样发送 `reasoning_effort`，Anthropic 发送
+  `output_config.effort` 且 `off` 关闭思考。每个模型一行 `Reasoning effort` 输入框，由用户
+  手动填写端点支持的值；没有档位勾选框或快捷选项。`Use for every model` 复制当前输入到所有
+  模型，`Use agy's setting` 清空该行、回到 agy 自己的设置。空白字符仅在落盘值中修剪，输入过程
+  保留原文。
 - **用户值优先**：非空 `reasoning` 按模型 id 写入桥的 `Config.Reasoning`。无论 agy 发送了什么
   档位、预算、关闭思考设置，桥都在每次 HTTP 请求中覆盖为用户值；包括自动工具循环和非流式
   重试。保存后已有桥地址继续可用，后续请求立即使用新值。升级前直连 Gemini 端点的进程保留
@@ -462,7 +465,7 @@ printf '%s\n' \
 10. 供应商 Models 里加两个模型 → 保存 → 模型面板只出现这两个；点 **Fetch models** 能拉到端点
     的列表并填进编辑器；**Clear list** 保存后回到端点决定的列表。
 11. 行内 **Reasoning effort** 手动输入 `high`；不出现档位复选框或快捷选项。**Use for every
-    model** 复制到所有行；**Endpoint default** 清空该行。保存后 settings.json 的
+    model** 复制到所有行；**Use agy's setting** 清空该行。保存后 settings.json 的
     `modelEntries` 只有 `reasoning`，没有 `reasoningMapping` / `levels`。
 12. OpenAI 模型配置 `high` 后发消息：无论 agy 请求 LOW、预算 0 或未给思考参数，端点都收到
     `reasoning_effort: "high"`。修改为另一个值并保存后，用原会话继续发送，端点收到新值。
@@ -480,6 +483,6 @@ printf '%s\n' \
     未选思考档位时 agy 仍发 `thinkingBudget: 0`，必须不产生 `reasoning_effort`；选了档位
     （如 `thinkingLevel: HIGH`）时仍要透传为 `reasoning_effort: high`。
 18. Gemini 协议 + 给模型配 High → 发一条消息，端点收到的请求里 `thinkingConfig` 应为
-    `{"thinkingLevel":"HIGH"}`，不能残留 `thinkingBudget`；切回 **Endpoint default** 后请求应
+    `{"thinkingLevel":"HIGH"}`，不能残留 `thinkingBudget`；切回 **Use agy's setting** 后请求应
     与 agy 原文一致（可带 `thinkingBudget: 0`）。
 19. 连发两轮：第二轮请求的 `messages` 里 assistant 只有答案正文，思考文本不重复进入上下文。

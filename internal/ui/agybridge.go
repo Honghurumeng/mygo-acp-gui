@@ -176,7 +176,7 @@ func (a *App) agyRemoveModel(index int) {
 }
 
 // agySetModelReasoning replaces one model's forced reasoning effort. An empty
-// value disarms the override, so the endpoint keeps deciding for that model.
+// value disarms the override, so agy's own setting applies to that model.
 func (a *App) agySetModelReasoning(index int, reasoning string) {
 	entries := append([]agyprovider.ModelEntry(nil), a.AgyProviderDraft.ModelEntries...)
 	if index < 0 || index >= len(entries) {
