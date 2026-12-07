@@ -91,10 +91,10 @@ type Config struct {
 	// HTTPClient sends the upstream requests. Nil uses a client with a
 	// 10-minute timeout so a long turn still finishes.
 	HTTPClient *http.Client
-	// KeepAliveInterval controls how long a streaming turn waits before
-	// committing HTTP 200 text/event-stream and flushing SSE keep-alive
-	// comments. Zero uses defaultSSEKeepAlive (15s, below agy's 60s
-	// ResponseHeaderTimeout).
+	// KeepAliveInterval controls how long a turn waits before committing HTTP
+	// 200 and flushing keep-alive bytes (SSE comments for :streamGenerateContent,
+	// leading JSON whitespace for :generateContent). Zero uses defaultKeepAlive
+	// (15s, below agy's 60s ResponseHeaderTimeout).
 	KeepAliveInterval time.Duration
 }
 
@@ -191,7 +191,7 @@ func normalizeConfig(config Config) (Config, error) {
 		config.HTTPClient = &http.Client{Timeout: requestTimeout}
 	}
 	if config.KeepAliveInterval <= 0 {
-		config.KeepAliveInterval = defaultSSEKeepAlive
+		config.KeepAliveInterval = defaultKeepAlive
 	}
 	if _, err := parseHeaders(config.Headers); err != nil {
 		return Config{}, err

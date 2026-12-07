@@ -437,3 +437,131 @@ func TestRealAgyKeepAliveSlowNonStreaming(t *testing.T) {
 	}
 	t.Logf("slow non-streaming turn (%v) succeeded with %d upstream hit", delay, turnHits)
 }
+
+// TestRealAgyKeepAliveSlowGenerateContent verifies with real agy that a tool
+// issuing an inbound :generateContent call (search_web) accepts leading JSON
+// whitespace keep-alives from agybridge and completes without timing out or
+// failing protobuf JSON decoding.
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyKeepAliveSlowGenerateContent -v -count=1
+func TestRealAgyKeepAliveSlowGenerateContent(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	delay := 400 * time.Millisecond
+	keepAlive := 100 * time.Millisecond
+	testTimeout := 2 * time.Minute
+	if os.Getenv("ACP_REAL_AGY_SLOW") != "" {
+		delay = 65 * time.Second
+		keepAlive = 0 // default 15s
+		testTimeout = 3 * time.Minute
+	}
+
+	var (
+		mu              sync.Mutex
+		streamTurnCalls int
+		generateHits    int
+	)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, ":generateContent") {
+			mu.Lock()
+			generateHits++
+			mu.Unlock()
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"candidates":[{"index":0,"content":{"role":"model","parts":[
+			  {"text":"grounded search result survived json keepalive"}]},"finishReason":"STOP",
+			  "groundingMetadata":{"webSearchQueries":["keepalive test"]}}],
+			  "usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":7,"totalTokenCount":12}}`)
+			return
+		}
+		// Let tiny auxiliary requests (title generation) return quickly.
+		w.Header().Set("Content-Type", "text/event-stream")
+		if len(raw) < 5000 {
+			fmt.Fprint(w, "data: "+`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Title"}]},"finishReason":"STOP"}]}`+"\r\n\r\n")
+			return
+		}
+		mu.Lock()
+		streamTurnCalls++
+		callNum := streamTurnCalls
+		mu.Unlock()
+		if callNum == 1 {
+			fmt.Fprint(w, "data: "+`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"search_web","args":{"query":"keepalive test"}}}]},"finishReason":"STOP"}]}`+"\r\n\r\n")
+			return
+		}
+		// Echo whether the tool result contained our grounded search summary.
+		reply := "search_web failed or missing"
+		if strings.Contains(string(raw), "grounded search result survived json keepalive") {
+			reply = "search_web succeeded after json keepalive"
+		}
+		fmt.Fprintf(w, "data: "+`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":%q}]},"finishReason":"STOP"}]}`+"\r\n\r\n", reply)
+	}))
+	defer endpoint.Close()
+
+	gateway, err := agybridge.Start(agybridge.Config{
+		Protocol:          agybridge.ProtocolGemini,
+		Streaming:         agybridge.StreamingAuto,
+		BaseURL:           endpoint.URL,
+		Models:            []string{"slow-search-model"},
+		KeepAliveInterval: keepAlive,
+	})
+	if err != nil {
+		t.Fatalf("start bridge: %v", err)
+	}
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolGemini,
+		BaseURL:  gateway.URL,
+		Models:   []string{"slow-search-model"},
+	})
+	if err != nil {
+		t.Fatalf("agy launch spec: %v", err)
+	}
+	spec.Args = append(spec.Args, "--gemini-dir", t.TempDir(), "--app-data-dir", "antigravity-cli", "--disable-telemetry")
+	updates := make(chan Event, 256)
+	s, err := Start(ctx, Config{
+		Launch:    spec,
+		Workspace: t.TempDir(),
+		OnUpdate:  func(ev Event) { updates <- ev },
+	})
+	if err != nil {
+		t.Fatalf("start agy: %v", err)
+	}
+	defer closeSession(t, s)
+
+	if _, err := s.Prompt(ctx, "search for keepalive test"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	var text strings.Builder
+	deadline := time.After(5 * time.Second)
+	for !strings.Contains(text.String(), "search_web succeeded after json keepalive") {
+		select {
+		case ev := <-updates:
+			if ev.Kind == UpdateMessageChunk {
+				text.WriteString(ev.Text)
+			}
+		case <-deadline:
+			t.Fatalf("search_web result did not survive json keepalive; text=%q", text.String())
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if generateHits != 1 {
+		t.Fatalf("upstream :generateContent hits = %d, want 1", generateHits)
+	}
+	t.Logf("slow search_web :generateContent (%v) succeeded with %d upstream hit", delay, generateHits)
+}

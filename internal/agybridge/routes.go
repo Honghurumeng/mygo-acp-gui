@@ -88,27 +88,23 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	// StreamingAlways trades the endpoint's stream for frames this bridge
 	// writes, which is what an endpoint with no streaming call needs.
 	upstreamStream := stream && b.config.Streaming != StreamingAlways
-	if !stream {
-		response, err := b.executeTranslatedTurn(r.Context(), model, body, false, effort)
-		if err != nil {
-			writeGeminiError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, response)
-		return
-	}
 
 	type turnResult struct {
 		response map[string]any
 		err      error
 	}
+	mode := jsonKeepAlive
+	if stream {
+		mode = sseKeepAlive
+	}
 	workCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	res, committed, ok := waitWithSSEKeepAlive(
+	res, committed, ok := waitWithKeepAlive(
 		workCtx,
 		cancel,
 		w,
 		b.config.KeepAliveInterval,
+		mode,
 		func(ctx context.Context) turnResult {
 			response, err := b.executeTranslatedTurn(ctx, model, body, upstreamStream, effort)
 			return turnResult{response: response, err: err}
@@ -120,13 +116,33 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.err != nil {
 		if committed {
-			writeCommittedSSEError(w, res.err.Error())
+			if stream {
+				writeCommittedSSEError(w, res.err.Error())
+			} else {
+				writeCommittedJSONError(w, res.err.Error())
+			}
 			return
 		}
 		writeGeminiError(w, http.StatusBadGateway, res.err.Error())
 		return
 	}
-	writeGeminiStream(w, res.response, committed)
+	if stream {
+		writeGeminiStream(w, res.response, committed)
+		return
+	}
+	if !committed {
+		writeJSON(w, http.StatusOK, res.response)
+		return
+	}
+	encoded, err := json.Marshal(res.response)
+	if err != nil {
+		writeCommittedJSONError(w, err.Error())
+		return
+	}
+	_, _ = w.Write(encoded)
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
 }
 
 func (b *gateway) executeTranslatedTurn(ctx context.Context, model string, body []byte, upstreamStream bool, effort string) (map[string]any, error) {

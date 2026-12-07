@@ -26,40 +26,36 @@ type geminiForwardResult struct {
 // changes: Always requests a complete response, while Auto relays real SSE and
 // adapts endpoints that return JSON or explicitly refuse streaming.
 //
-// For inbound :streamGenerateContent calls, slow upstream turns (such as a
-// non-streaming :generateContent call exceeding agy's 60-second
-// ResponseHeaderTimeout) commit HTTP 200 text/event-stream and send periodic
-// SSE keep-alive comments so agy does not abort and retry the same turn.
+// Slow upstream turns (exceeding KeepAliveInterval, below agy's 60-second
+// ResponseHeaderTimeout) commit HTTP 200 and flush periodic keep-alive bytes:
+// SSE comments for :streamGenerateContent and leading JSON whitespace for
+// :generateContent (used by built-in tools such as search_web).
 func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, action string, body []byte) {
 	stream := action == streamAction
 	workCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	var (
-		res       geminiForwardResult
-		committed bool
-		ok        bool
-	)
+	mode := jsonKeepAlive
 	if stream {
-		res, committed, ok = waitWithSSEKeepAlive(
-			workCtx,
-			cancel,
-			w,
-			b.config.KeepAliveInterval,
-			func(ctx context.Context) geminiForwardResult {
-				return b.executeGeminiForward(ctx, r.URL.RawQuery, model, action, body)
-			},
-			func(r geminiForwardResult) {
-				if r.liveBody != nil {
-					_ = r.liveBody.Close()
-				}
-			},
-		)
-		if !ok {
-			return
-		}
-	} else {
-		res = b.executeGeminiForward(workCtx, r.URL.RawQuery, model, action, body)
+		mode = sseKeepAlive
+	}
+	res, committed, ok := waitWithKeepAlive(
+		workCtx,
+		cancel,
+		w,
+		b.config.KeepAliveInterval,
+		mode,
+		func(ctx context.Context) geminiForwardResult {
+			return b.executeGeminiForward(ctx, r.URL.RawQuery, model, action, body)
+		},
+		func(r geminiForwardResult) {
+			if r.liveBody != nil {
+				_ = r.liveBody.Close()
+			}
+		},
+	)
+	if !ok {
+		return
 	}
 
 	if res.liveBody != nil {
@@ -78,7 +74,11 @@ func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, a
 			if res.errRaw != nil {
 				msg = nativeGeminiSafeErrorMessage(res.errStatus, res.errRaw)
 			}
-			writeCommittedSSEError(w, msg)
+			if stream {
+				writeCommittedSSEError(w, msg)
+			} else {
+				writeCommittedJSONError(w, msg)
+			}
 			return
 		}
 		if res.errRaw != nil {
@@ -95,12 +95,18 @@ func (b *gateway) forwardGemini(w http.ResponseWriter, r *http.Request, model, a
 		writeNativeGeminiStream(w, r.Context(), res.frames, committed)
 		return
 	}
-	// Non-streaming calls retain their original JSON bytes and content type.
-	if res.contentType != "" {
-		w.Header().Set("Content-Type", res.contentType)
+	// Non-streaming calls retain their original JSON bytes and content type
+	// unless keep-alive already committed HTTP 200 application/json.
+	if !committed {
+		if res.contentType != "" {
+			w.Header().Set("Content-Type", res.contentType)
+		}
+		w.WriteHeader(res.status)
 	}
-	w.WriteHeader(res.status)
 	_, _ = w.Write(res.raw)
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
 }
 
 func (b *gateway) executeGeminiForward(ctx context.Context, rawQuery, model, action string, body []byte) geminiForwardResult {
