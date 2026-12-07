@@ -14,6 +14,7 @@
  *   /sessionusage 发带 piAcp.sessionTokens 的权威 session usage，同时返回 prompt usage
  *   /tinyusage    发一个小于 1% 的 usage_update
  *   /notice       先发 startup / auto_retry 状态块，再正常回复
+ *   /empty        不发任何内容，以 end_turn 结束（用于空回复告警测试）
  *   /subagent     声明并流式输出一个子代理子会话
  *   /subagent /permission  在子代理会话里请求权限
  *   /live-subagent  父回合先结束，再用 OpenCode 的 child_update 通道
@@ -590,6 +591,10 @@ function requestQuestion(turn) {
 }
 
 function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0) {
+  if (text.includes('/empty')) {
+    finishTurn(turn);
+    return;
+  }
   const slow = text.includes('/slow');
   const taskCheck = text.includes('TASK_COMPLETION_CHECK');
   const taskExec = text.includes('TASK_EXECUTION');

@@ -65,10 +65,14 @@ func TestSaveAgyProviderWritesEnvFileAndRebuildsSpec(t *testing.T) {
 		t.Fatalf("agents after save = %+v", app.Agents)
 	}
 	spec := app.Agents[0]
+	if app.agyBridge.server == nil {
+		t.Fatal("plain Gemini provider needs a streaming bridge")
+	}
+	gatewayURL := app.agyBridge.server.URL
 	for key, want := range map[string]string{
 		agyprovider.GatewayAuthEnv:   "1",
 		agyprovider.GatewayAPIKeyEnv: "key-123",
-		agyprovider.GatewayURLEnv:    "https://api.example.com/v1beta",
+		agyprovider.GatewayURLEnv:    gatewayURL,
 		"HTTP_PROXY":                 "http://127.0.0.1:7890",
 	} {
 		if got := envEntry(spec.Env, key); got != want {
@@ -97,7 +101,7 @@ func TestSaveAgyProviderWritesEnvFileAndRebuildsSpec(t *testing.T) {
 		t.Fatalf("env file was not written: %v", err)
 	}
 	if !strings.Contains(string(data), agyprovider.GatewayAPIKeyEnv+"=key-123\n") ||
-		!strings.Contains(string(data), agyprovider.GatewayURLEnv+"=https://api.example.com/v1beta\n") {
+		!strings.Contains(string(data), agyprovider.GatewayURLEnv+"="+gatewayURL+"\n") {
 		t.Errorf("env file = %q", data)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {

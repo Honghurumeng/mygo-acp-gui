@@ -146,9 +146,8 @@ func TestAgyProviderBridgePointsAgyAtLocalGateway(t *testing.T) {
 	}
 }
 
-// TestAgyProviderGeminiNeedsNoBridge keeps the existing Gemini path unchanged:
-// the configured URL reaches agy as is and no listener is started.
-func TestAgyProviderGeminiNeedsNoBridge(t *testing.T) {
+// Even a plain Gemini provider needs the bridge for Auto JSON compatibility.
+func TestAgyProviderGeminiUsesStreamingBridge(t *testing.T) {
 	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir()})
 	t.Cleanup(func() {
 		app.Shutdown()
@@ -160,11 +159,11 @@ func TestAgyProviderGeminiNeedsNoBridge(t *testing.T) {
 	if got == nil {
 		t.Fatal("provider was dropped")
 	}
-	if got.BaseURL != "https://api.example.com/v1beta" {
-		t.Errorf("base URL = %q", got.BaseURL)
+	if app.agyBridge.server == nil || got.BaseURL != app.agyBridge.server.URL {
+		t.Fatalf("Gemini provider did not use the bridge: %+v", got)
 	}
-	if app.agyBridge.server != nil {
-		t.Fatal("a Gemini provider started a bridge")
+	if app.AgyProvider.BaseURL != provider.BaseURL {
+		t.Error("bridge changed the saved upstream URL")
 	}
 }
 
@@ -315,21 +314,17 @@ func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
 	}
 }
 
-// TestAgyProviderGeminiWithoutModelsStaysDirect keeps the plain Gemini path: no
-// curated list means no listener and the configured URL reaches agy unchanged.
-func TestAgyProviderGeminiWithoutModelsStaysDirect(t *testing.T) {
+// Always must work without curated models or reasoning overrides.
+func TestAgyProviderGeminiAlwaysWithoutModelsUsesBridge(t *testing.T) {
 	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir()})
 	t.Cleanup(func() {
 		app.Shutdown()
 		app.Flush()
 	})
-	app.AgyProvider = agyprovider.Config{Enabled: true, BaseURL: "https://api.example.com/v1beta"}
+	app.AgyProvider = agyprovider.Config{Enabled: true, Streaming: agyprovider.StreamingAlways, BaseURL: "https://api.example.com/v1beta"}
 	got := app.agyProvider()
-	if got == nil || got.BaseURL != "https://api.example.com/v1beta" {
-		t.Fatalf("provider = %+v", got)
-	}
-	if app.agyBridge.server != nil {
-		t.Fatal("a Gemini provider without a curated list started a bridge")
+	if got == nil || app.agyBridge.server == nil || got.BaseURL != app.agyBridge.server.URL {
+		t.Fatalf("provider = %+v, want loopback bridge", got)
 	}
 }
 
@@ -646,14 +641,14 @@ func TestAgyProviderGeminiForcedReasoningNeedsBridge(t *testing.T) {
 		t.Errorf("cleared model still forces %+v", thinking)
 	}
 
-	// Clearing the list switches new processes back to direct Gemini, while
-	// the bridge remains available to already connected ones until shutdown.
+	// Clearing the list keeps the same bridge for streaming compatibility;
+	// both new and already connected processes use its updated configuration.
 	app.AgyProviderDraft.ModelEntries = nil
 	app.AgyProviderDraft.Models = nil
 	app.saveAgyProvider()
 	app.Flush()
-	if got := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv); got != endpoint.URL {
-		t.Errorf("%s = %q, want the endpoint itself", agyprovider.GatewayURLEnv, got)
+	if got := envEntry(app.Agents[0].Env, agyprovider.GatewayURLEnv); got != gatewayURL {
+		t.Errorf("%s = %q, want the existing bridge", agyprovider.GatewayURLEnv, got)
 	}
 	response, err = http.Post(gatewayURL+"/models/gemini-model:streamGenerateContent?alt=sse",
 		"application/json", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))

@@ -139,7 +139,7 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 
 | 协议 | 仓库 | 行为 |
 | --- | --- | --- |
-| Gemini（默认） | 直连或本地桥 | 无本地模型列表/推理覆盖时直连；否则由桥返回模型列表并覆盖推理档位后透传；`Streaming` / `Tools` 不生效 |
+| Gemini（默认） | `POST <base>/models/<model>:<action>` | 同样使用本地桥：原生字段透传、模型列表/推理覆盖与流式兼容；`Streaming` 生效，`Tools` 不生效 |
 | OpenAI | `POST <base>/chat/completions`、`GET <base>/models` | 应用起本地回环桥，`AGY_LLM_GATEWAY_URL` 指向桥 |
 | Anthropic | `POST <base>/messages` | 同上；Anthropic 无模型目录接口，agy 保留内置 3 个 gateway 模型 |
 
@@ -149,8 +149,8 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 - 监听 `127.0.0.1:0`（临时端口），`Server.URL` 形如 `http://127.0.0.1:53421/v1beta`，只服务
   本机。首次启动后地址保持到应用退出（`App.closeAgyBridge`）；`bridgeKey` 包含模型列表和
   推理值，变化时通过 `Server.Update` 原子替换请求配置，不换端口、不关闭旧连接。每个 HTTP
-  请求持有独立的配置快照，正在执行的请求继续完成，后续请求使用新配置。关闭供应商或回到
-  Gemini 直连只改变新进程的启动参数，保留这一个监听供已有进程使用，退出时统一关闭。
+  请求持有独立的配置快照，正在执行的请求继续完成，后续请求使用新配置。关闭供应商只改变
+  新进程的启动参数，保留这一个监听供已有进程使用；切换协议或清空模型列表仍使用同一个桥，退出时统一关闭。
   agy 进程的 env 变量与 `agy-provider.env` 都写桥地址，两条路径一致。
 - **请求侧清洗**：agy 每次都发 `labels`（`client`、`goog-originating-*`）和
   `generationConfig.thinkingConfig`，翻译库 strict 模式会直接报
@@ -182,12 +182,21 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   OpenAI/Anthropic 靠 id。桥在翻译前写出内容派生的稳定 id（`agycall_<sha256 前 12 字节>`），
   同一调用跨轮次保持同一 id。
 - **非流式 → 流式**：agy 只发 `:streamGenerateContent`（实测从不发 `:generateContent`、
-  从不调 `:countTokens`）。`Streaming=always` 让桥用 `stream:false` 调端点，再把完整响应
-  按 rune 切块回放成 Gemini SSE（默认每帧 48 rune，最后一帧带 `finishReason` +
-  `usageMetadata`）；`auto` 转发端点自己的流，端点对 stream 请求返回
-  400/404/405/501 且消息含 stream 相关字样时自动重试非流式（`isStreamRefusal`）。
-- **工具策略**：`passthrough`（默认）转发 agy 的 15 个工具声明并回传 function call，由 agy
-  在自己进程里执行；`drop` 删除 `tools` / `tool_choice`，模型只能聊天。
+  从不调 `:countTokens`）。OpenAI / Anthropic 的 `Streaming=always` 用 `stream:false` 调端点，
+  完整响应翻译后按 rune 切块回放成 Gemini SSE（默认每帧 48 rune，最后一帧带 `finishReason` +
+  `usageMetadata`）；`auto` 读取端点流，端点明确不支持 stream 时自动重试非流式（`isStreamRefusal`）。
+- **Gemini 流式兼容**（`passthrough.go` / `native_gemini.go`）：所有自定义 Gemini 供应商都走桥，
+  不再因 Models 为空而绕过处理。`always` 改调 `:generateContent`，只移除 query 的 `alt=sse`，
+  其余 query / 请求头 / 请求体保留；完整原生 JSON 每个对象回放成一个 SSE event。`auto` 对真实
+  `text/event-stream` 逐次写入并 Flush，保留原始字节与到达时序；HTTP 200 返回 JSON 对象或对象
+  数组时自动转 SSE。只有 HTTP 400/404/405/501 且明确表示 stream 不支持时，最多重试一次
+  `:generateContent`，401/429/503 等不重试。原生回放不用 `streamFrames`，因此候选索引、结束原因、
+  `thoughtSignature`、function call、usage、安全/拦截信息和未知字段均保留。完整 JSON 限制 32 MiB，
+  无效/截断/超限 JSON 在提交 HTTP 200 前报错；HTTP 200 的 `error` 对象也按失败处理。
+  入站本来就是 `:generateContent` 时保持原始 JSON 字节，不做 SSE 转换。
+- **工具策略**：OpenAI / Anthropic 的 `passthrough`（默认）转发 agy 的工具声明并回传 function call，
+  由 agy 在自己进程里执行；`drop` 删除 `tools` / `tool_choice`，模型只能聊天。Gemini 不应用该策略，
+  保持原生工具声明与调用不变；设置面板明确区分 Streaming 对所有协议生效、Tools 仅对翻译协议生效。
 - **死循环防护**：实测当端点忽略 tool result 并反复要求同一工具时，agy 不报错而是不断重发，
   一轮内 `contents` 从 2 条涨到 620 条（300+ 次上游请求）。桥在把完整响应回放成流之前检查
   重复 `functionCall`（`name`+`args` 相同、同一响应内出现 > 1 次，且总调用数 > 3），命中就把
@@ -203,12 +212,11 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 | `agyProvider.models` | agy 看到的列表 | 端点是否被查询 |
 | --- | --- | --- |
 | 非空 | 就是这份列表（`NormalizeModels` 去空白/去重、保留用户顺序） | 否 |
-| 为空或缺失 | 端点自己的目录（Gemini 直连时为 agy 自己取，OpenAI 为桥取） | 是；Anthropic 无目录接口，使用内置 fallback |
+| 为空或缺失 | 由桥读取端点自己的目录（Gemini / OpenAI） | 是；Anthropic 无目录接口，使用内置 fallback |
 
-- **Gemini 协议 + 非空列表或固定推理值**也会启动本地桥（`needsAgyBridge`）：桥返回本地
-  列表，按模型覆盖推理参数，再把 `POST <base>/models/<m>:<action>` 转发到端点（保留 query、
-  流式透传，见 `agybridge.forwardGemini`）。没有推理值时不改写 Gemini 请求体。列表为空、
-  无推理覆盖且协议是 Gemini 时，新进程直连端点。
+- **所有启用的供应商**都启动本地桥（`needsAgyBridge`），包括没有本地列表/推理覆盖的 Gemini。
+  桥返回本地列表或读取端点目录，按模型覆盖推理参数，再把 `POST <base>/models/<m>:<action>`
+  转发到端点并做流式兼容（见 `agybridge.forwardGemini`）。没有推理值时不改写 Gemini 请求体。
 - **Fetch models**（`App.fetchAgyModels`）在 UI 线程外调用 `agybridge.ListModels`：OpenAI 读
   `<base>/models`（支持 `data`/`models`、`has_more` + `last_id` 分页、最多 20 页），Anthropic
   没有目录接口因此直接报空。结果填进编辑器并提示，仍需点 **Save provider** 才生效。
@@ -231,7 +239,7 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   `Endpoint default` 清空。空白字符仅在落盘值中修剪，输入过程保留原文。
 - **用户值优先**：非空 `reasoning` 按模型 id 写入桥的 `Config.Reasoning`。无论 agy 发送了什么
   档位、预算、关闭思考设置，桥都在每次 HTTP 请求中覆盖为用户值；包括自动工具循环和非流式
-  重试。保存后已有桥地址继续可用，后续请求立即使用新值。原先直连 Gemini 端点的进程保留
+  重试。保存后已有桥地址继续可用，后续请求立即使用新值。升级前直连 Gemini 端点的进程保留
   启动时的 URL，首次添加推理覆盖后需重新连接或新建会话才能改走本地桥。
 - **协议落地**：OpenAI 写 `reasoning_effort`；Anthropic 写 `output_config.effort` 并启用
   `thinking.type=adaptive`，`off` 则关闭思考。Gemini 的名字转成大写 `thinkingLevel`，整数写
@@ -337,6 +345,12 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 
 ## 已知限制
 
+- **静默失败**：agy 1.5.24 会把空输出和部分上游失败只写进自己的日志/会话数据库，ACP 不发错误
+  chunk，最后仍返回 `{"stopReason":"end_turn"}`。2026-12-07 的 Carbon 请求返回 503（模型无可用渠道）；
+  Neon 请求记录多次 `model output must contain either output text or tool calls`，59 秒后空结束。
+  真实 agy + 本地空 SSE mock 已复现。GUI 现在对整轮没有正文/思考/图片/工具/子代理活动的成功结果
+  显示中英文空回复错误，提示重试或检查模型/供应商，并按失败通知和交给任务 runner；不会猜测上游原因。
+  用户取消、已有错误、仅工具/思考/图片输出、后台子代理仍在运行的回合不误报（见 [features.md](features.md#空回复告警)）。
 - 不配供应商且账号无有效 license 时，`agy` 不返回 ACP 错误，而是在 `session/prompt` 里
   回一条 assistant 文本（“You do not have a valid license …”）。本应用会把它当普通回复
   显示，不会进入 `needs-auth`；这是 agent 的选择，客户端无法区分。设置网关供应商后
@@ -379,7 +393,15 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGateway -v -count=1
 ```
 
 覆盖网关启动变量、`authenticate("gateway")`、端点 `/v1beta/models` 的模型列表和一次流式
-prompt。
+prompt。另用真实 agy + 本地桥验证 Gemini Always、Auto JSON 与 Auto 不支持流式回退（不访问外网、不花额度）：
+
+```bash
+ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGeminiJSONBridge -v -count=1
+```
+
+桥单测覆盖原生 SSE 提前 Flush、JSON 对象/数组回放、字段与数字精度保留、query/header/body、
+错误/无效/截断/超限响应、有限回退与请求取消；UI 单测覆盖空回复英文/中文实际渲染、失败通知、
+任务回调和日志，以及无 Models 的 Gemini 也使用同一桥。
 
 真实 `agy` + 本地桥 + 只实现非流式接口的 OpenAI mock（不访问外网、不花额度）：
 
@@ -430,7 +452,7 @@ printf '%s\n' \
 13. 只给模型 A 配档位、模型 B 留空：A 使用手动值，B 沿用既有转换行为。聊天中不补本地
     Thinking 选项，多会话不增加独立桥监听。
 14. Protocol 保持 Gemini 但填了 Models：`AGY_LLM_GATEWAY_URL` 指向 `127.0.0.1`，模型面板是
-    编辑好的列表，对话仍以 Gemini 协议原样转发到配置的端点。
+    编辑好的列表，对话仍使用原生 Gemini 字段；清空列表后仍经过同一个桥做流式兼容。
 15. Models 里填一个带斜杠的 id（如 `deepseek/deepseek-v4.1-flash`）→ 在模型面板选中它 →
     发一条消息：必须正常回复，不能出现 `⚠ unknown gateway route`。
 16. 端点回答带 `reasoning_content`（DeepSeek 系）→ 发一条消息必须正常回复，思考文本出现在

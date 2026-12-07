@@ -208,3 +208,120 @@ func TestRealAgyCuratedModels(t *testing.T) {
 		t.Fatalf("the bridge queried the endpoint's catalog %d times", hits)
 	}
 }
+
+// TestRealAgyGeminiJSONBridge checks native JSON-to-SSE compatibility with real
+// agy and a loopback-only mock model endpoint; it spends no model quota.
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGeminiJSONBridge -v -count=1
+func TestRealAgyGeminiJSONBridge(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	for _, tc := range []struct {
+		name     string
+		mode     agybridge.StreamingMode
+		fallback bool
+	}{
+		{"always", agybridge.StreamingAlways, false},
+		{"auto JSON", agybridge.StreamingAuto, false},
+		{"auto fallback", agybridge.StreamingAuto, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				if r.Method != http.MethodPost {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tc.fallback && strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"error":{"code":400,"message":"stream is not supported","status":"INVALID_ARGUMENT"}}`)
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, ":generateContent") && r.URL.Query().Get("alt") == "sse" {
+					t.Error("non-streaming request kept alt=sse")
+				}
+				fmt.Fprint(w, `{"candidates":[{"index":0,"content":{"role":"model","parts":[
+				  {"text":"native bridge thinking","thought":true},
+				  {"text":"native JSON bridge reply"}]},"finishReason":"STOP"}],
+				  "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"totalTokenCount":8}}`)
+			}))
+			defer endpoint.Close()
+			gateway, err := agybridge.Start(agybridge.Config{
+				Protocol: agybridge.ProtocolGemini, Streaming: tc.mode, BaseURL: endpoint.URL,
+				Models: []string{"native-bridge-model"},
+			})
+			if err != nil {
+				t.Fatalf("start bridge: %v", err)
+			}
+			defer gateway.Close()
+			spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+				Enabled: true, Protocol: agyprovider.ProtocolGemini, BaseURL: gateway.URL,
+				Models: []string{"native-bridge-model"},
+			})
+			if err != nil {
+				t.Fatalf("agy launch spec: %v", err)
+			}
+			// Isolate mock conversations/logs from the user's actual agy history.
+			spec.Args = append(spec.Args, "--gemini-dir", t.TempDir(), "--app-data-dir", "antigravity-cli", "--disable-telemetry")
+			updates := make(chan Event, 256)
+			s, err := Start(ctx, Config{
+				Launch: spec, Workspace: t.TempDir(),
+				OnUpdate: func(ev Event) { updates <- ev },
+			})
+			if err != nil {
+				t.Fatalf("start agy: %v", err)
+			}
+			defer closeSession(t, s)
+			if _, err := s.Prompt(ctx, "say hi without tools"); err != nil {
+				t.Fatalf("prompt: %v", err)
+			}
+			var text, thought strings.Builder
+			deadline := time.After(5 * time.Second)
+			for !strings.Contains(text.String(), "native JSON bridge reply") || !strings.Contains(thought.String(), "native bridge thinking") {
+				select {
+				case ev := <-updates:
+					switch ev.Kind {
+					case UpdateMessageChunk:
+						text.WriteString(ev.Text)
+					case UpdateThoughtChunk:
+						thought.WriteString(ev.Text)
+					}
+				case <-deadline:
+					t.Fatalf("native JSON not replayed to ACP: text=%q thought=%q", text.String(), thought.String())
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			// Auxiliary title calls can interleave with the user call: validate
+			// action counts rather than assuming a global request ordering.
+			counts := make(map[string]int)
+			for _, path := range paths {
+				counts[path]++
+			}
+			streamCount := counts["/models/native-bridge-model:streamGenerateContent"]
+			generateCount := counts["/models/native-bridge-model:generateContent"]
+			if len(paths) == 0 || streamCount+generateCount != len(paths) {
+				t.Fatalf("unexpected upstream requests: %v", paths)
+			}
+			switch {
+			case tc.mode == agybridge.StreamingAlways && streamCount != 0:
+				t.Fatalf("Always sent streaming requests: %v", paths)
+			case tc.fallback && (streamCount == 0 || generateCount == 0):
+				t.Fatalf("fallback did not use both actions: %v", paths)
+			case tc.mode == agybridge.StreamingAuto && !tc.fallback && generateCount != 0:
+				t.Fatalf("Auto JSON unnecessarily retried: %v", paths)
+			}
+			t.Logf("native text and thoughts reached ACP; %d local upstream requests", len(paths))
+		})
+	}
+}

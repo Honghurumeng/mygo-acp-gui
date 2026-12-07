@@ -2342,9 +2342,51 @@ func (a *App) replayMessage(chat *Chat, role MessageRole, forceNew bool) *Messag
 	return message
 }
 
+// turnHasOutput checks only this turn, not replayed history or adapter notices.
+// Thinking, images, tools and child activity all count even without reply text.
+func turnHasOutput(chat *Chat, turn *turnState) bool {
+	if chat == nil || turn == nil {
+		return false
+	}
+	for i := turn.startMessage; i < len(chat.Messages); i++ {
+		message := chat.Messages[i]
+		if message == nil {
+			continue
+		}
+		switch message.Role {
+		case RoleAssistant:
+			if strings.TrimSpace(message.Text) != "" || strings.TrimSpace(message.Thought) != "" || len(message.Attachments) > 0 {
+				return true
+			}
+		case RoleTool, RoleSubagent, RoleError:
+			// An existing error already explains the failure; do not duplicate it.
+			return true
+		case RoleSystem:
+			if message.NoticeLevel == "error" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResult, err error) {
 	if chat == nil || chat.Session == nil || chat.turn != turn {
 		return
+	}
+	// Some agents (agy 1.5.24 included) swallow provider failures and return
+	// end_turn with no output. Treat that as a local failure, including for
+	// notifications and task runners, without inventing an upstream cause.
+	normalEnd := res.StopReason == "" || strings.EqualFold(strings.TrimSpace(res.StopReason), "end_turn")
+	if err == nil && normalEnd && !chat.Cancelling && !chat.hasLiveSubagentsFor(turn) && !turnHasOutput(chat, turn) {
+		err = errors.New(T("The agent ended the turn without any output. Please retry or check the model and provider settings."))
+		a.appendAgentLog(chat.Agent.ID, []byte("[prompt] session="+chat.Info.SessionID+" ended without output\n"))
+		// Remove empty eager/whitespace rows so the warning is the visible result.
+		for i := len(chat.Messages) - 1; i >= turn.startMessage; i-- {
+			if message := chat.Messages[i]; message != nil && message.Role == RoleAssistant {
+				chat.Messages = append(chat.Messages[:i], chat.Messages[i+1:]...)
+			}
+		}
 	}
 	chat.markActive()
 	turn.finishAssistants()

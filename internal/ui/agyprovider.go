@@ -210,13 +210,10 @@ func (a *App) agyProviderModelNote() string {
 	if len(a.agyDraftModels()) > 0 {
 		return T("agy is served exactly this list. The endpoint's own catalog is not read, so a model that is not here cannot be picked.")
 	}
-	switch a.AgyProviderDraft.EffectiveProtocol() {
-	case agyprovider.ProtocolOpenAI:
-		return T("Model list: with the editor empty, the local gateway reads GET <base>/models and hands it to agy. If that call fails, agy keeps its three built-in gateway models, so fetching or typing the ids here is the reliable choice.")
-	case agyprovider.ProtocolAnthropic:
+	if a.AgyProviderDraft.EffectiveProtocol() == agyprovider.ProtocolAnthropic {
 		return T("Model list: Anthropic's API has no catalog call, so type the model ids here. With the editor empty agy keeps its three built-in gateway models.")
 	}
-	return T("Model list: with the editor empty, agy reads GET <base>/models itself. Fetching here fills the editor from the same endpoint, and saving serves that list instead. If the endpoint lists nothing, agy offers three built-in gateway models.")
+	return T("Model list: with the editor empty, the local gateway reads GET <base>/models and hands it to agy. If that call fails, agy keeps its three built-in gateway models, so fetching or typing the ids here is the reliable choice.")
 }
 
 func agyProviderProtocolLabel(protocol agyprovider.Protocol) string {
@@ -276,9 +273,6 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 					a.agyProviderChoice(c, "streaming", string(mode), agyProviderStreamingLabel(mode))
 				}
 			})
-			if a.AgyProviderDraft.EffectiveProtocol() == agyprovider.ProtocolGemini && a.AgyProviderDraft.EffectiveStreaming() == agyprovider.StreamingAlways {
-				mutedText(c, T("Streaming and Tools only apply to the OpenAI and Anthropic protocols."), 9)
-			}
 		})
 
 		mui.Column(c).Gap(4).Children(func() {
@@ -288,7 +282,9 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 					a.agyProviderChoice(c, "tools", string(policy), agyProviderToolsLabel(policy))
 				}
 			})
-			if a.AgyProviderDraft.EffectiveTools() == agyprovider.ToolDrop {
+			if a.AgyProviderDraft.EffectiveProtocol() == agyprovider.ProtocolGemini {
+				mutedText(c, T("Streaming applies to all protocols. Tools settings only apply to OpenAI and Anthropic; Gemini keeps agy's tools unchanged."), 9)
+			} else if a.AgyProviderDraft.EffectiveTools() == agyprovider.ToolDrop {
 				mutedText(c, T("With tools dropped a turn can only answer in text; agy's editing, search and terminal tools are unavailable."), 9)
 			}
 		})
@@ -302,7 +298,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 		}
 
 		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, T("Models"), T("The list agy shows in its model picker. When it is not empty, agy gets exactly these ids and this endpoint's own catalog is not read; when it is empty, agy asks the endpoint (Gemini) or the local gateway (OpenAI, Anthropic). Fetch fills the list from the endpoint once, so you can start from what it serves and then remove entries."))
+			settingsHeading(c, T("Models"), T("The list agy shows in its model picker. When it is not empty, agy gets exactly these ids and the endpoint's own catalog is not read; when it is empty, the local gateway reads the endpoint's catalog (Gemini, OpenAI), or agy uses fallback models (Anthropic). Fetch fills the list from the endpoint once, so you can start from what it serves and then remove entries."))
 			a.agyProviderModelList(c)
 			mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
 				fetching := a.fetchingAgyModels()

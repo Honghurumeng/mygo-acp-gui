@@ -55,12 +55,23 @@ Command Code 的 `ask_user_question` 被适配器桥接成权限请求，但使�
 
 pi-acp 的启动信息（pi 版本、Extensions、Skills 等）、重试、自动压缩和排队状态不是模型回答。fork 给这些 `agent_message_chunk` 打 `_meta.piAcp.startupInfo` 或 `_meta.piAcp.notice`；GUI 丢弃启动信息，把 notice 画成居中的系统行，同一次重试/压缩/排队的开始和结束更新同一行。扩展 `ctx.ui.notify` 也按系统提示显示。状态行会结束当前 assistant 行，状态之后的文本另起一行，不会把“Retrying…”和回答粘在一起。这些 `_meta.piAcp.*` 是 pi-acp fork 的私有扩展，不是 ACP 标准，其他 agent 不保证；完整清单见 [acp-conformance.md](acp-conformance.md)。
 
+## 空回复告警
+
+`session/prompt` 没有返回 RPC 错误、stop reason 为 `end_turn` 或缺省，但整轮没有正文、思考、图片、
+工具调用或子代理活动时，GUI 显示错误：“agent 已结束本回合，但没有返回任何内容。请重试，或检查模型和供应商设置。”
+英文/中文都走 i18n；移除空 assistant 占位行，不将 adapter 的 retry/usage/config 信息当成有效回复。
+只检查当前 turn 的行，不使用历史回复判断。用户取消（包括取消已请求但 agent 回 `end_turn`）、
+已有错误、后台子代理仍在运行时不误报。此告警是本地检测，不是 ACP 错误或具体上游失败原因；
+保留原 stop reason，但把本地错误传给系统/Webhook 失败通知及任务 runner，避免空输出被当成成功。
+诊断另写 `[prompt] session=<id> ended without output` 到 agent 日志，不记录 prompt 或凭据。
+agy 1.5.24 的静默失败与 Gemini JSON/SSE 兼容细节见 [agy.md](agy.md#已知限制)。
+
 ## 系统通知
 
 权限请求和一轮回答结束时会发系统通知（`internal/ui/notify.go`，`mygo.NewNotification`），只在用户看不到应用内提示时才发：窗口已关闭/失去焦点，或事件发生在非当前会话。当前会话 + 前台窗口里，权限弹窗、侧栏标记和 `Took` 行已经足够。
 
 - 权限：标题 `Permission needed`，副标题是会话名，正文优先用工具的 `rawInput.description`，其次 `title`；同一会话复用通知 ID，后来的请求替换前者。
-- 完成：标题 `Task complete`，失败为 `Task failed`；正文是最后一条 assistant 回答压成单行并截断，没有正文时显示 `Finished in …`。用户自己 Stop 的 `cancelled` 回合不发通知。任务 executor 的中间回合不发通知，整个任务结束（pass 或 failure）时按任务 ID 发一次通知（副标题是任务标题）。
+- 完成：标题 `Task complete`，失败（包括整轮空回复）为 `Task failed`；正文是最后一条 assistant 回答压成单行并截断，只有工具/思考等有效活动而没有正文时显示 `Finished in …`。用户自己 Stop 的 `cancelled` 回合不发通知。任务 executor 的中间回合不发通知，整个任务结束（pass 或 failure）时按任务 ID 发一次通知（副标题是任务标题）。
 - `Group` 按 agent + ACP session ID（草稿按 chat ID）分会话，完成和权限各自用稳定 ID，重复事件不会堆叠同一类通知。
 - 通知在后台 goroutine 调 `Show`，不阻塞 UI；macOS 需要打包应用（`mygo dev` / `mygo build`），Linux 走 D-Bus，Windows 是通知气球；`NotificationsSupported` 为 false 时静默跳过。点击通知会打开/聚焦窗口，应用变为 active 时 `ClearNotifications` 清掉已看过的通知。
 - 测试通过 `App.notify` 注入记录器，不启动桌面后端。

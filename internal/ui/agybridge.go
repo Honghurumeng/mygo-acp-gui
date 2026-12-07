@@ -9,9 +9,8 @@ import (
 	"github.com/reed/acp-gui/internal/agyprovider"
 )
 
-// agyBridge runs the local Gemini gateway agy needs when the Antigravity
-// provider speaks a different protocol than agy's own, or when the provider
-// serves a model list the settings panel curates. Once started, its address
+// agyBridge runs the local Gemini gateway for every custom Antigravity
+// provider, including native Gemini streaming compatibility. Its address
 // stays valid until shutdown. Saves update its configuration atomically so
 // existing processes keep working and use the saved effort on their next call.
 type agyBridge struct {
@@ -20,10 +19,8 @@ type agyBridge struct {
 	server *agybridge.Server
 }
 
-// agyGatewayURL returns the URL agy has to use for this provider. A Gemini
-// endpoint with no curated model list is used directly; anything else gets a
-// loopback gateway, which is started on first use. An empty URL with a nil
-// error means no bridge is needed.
+// agyGatewayURL returns the loopback gateway URL for an enabled provider.
+// An empty URL with a nil error means the provider is disabled.
 func (a *App) agyGatewayURL(provider agyprovider.Config) (string, error) {
 	if !provider.Enabled {
 		// Existing processes still need their gateway after the provider is
@@ -58,18 +55,10 @@ func (a *App) agyGatewayURL(provider agyprovider.Config) (string, error) {
 	return a.agyBridge.server.URL, nil
 }
 
-// needsAgyBridge reports whether agy must talk to a local gateway. A translated
-// protocol always needs one. A Gemini endpoint needs one to serve the model list
-// the settings panel curated, and to force a reasoning effort on a model: agy
-// picks the effort itself there, so only a listener in between can replace it.
+// needsAgyBridge includes plain Gemini providers so Auto can adapt JSON replies
+// and Always can request generateContent even without a local model list.
 func needsAgyBridge(provider agyprovider.Config) bool {
-	if !provider.Enabled {
-		return false
-	}
-	if provider.NeedsBridge() {
-		return true
-	}
-	return len(provider.Models) > 0 || agyprovider.ForcedCount(provider.ModelEntries) > 0
+	return provider.Enabled
 }
 
 // closeAgyBridge stops the gateway at application shutdown.
