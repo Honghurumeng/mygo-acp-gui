@@ -282,15 +282,27 @@ func permissionModal(c *mui.Context, title string, content func()) {
 }
 
 // toolDescription returns the agent's short explanation of a tool call.
-// Command Code puts it in rawInput.description for shell-like tools.
+// Command Code puts it in rawInput.description for shell-like tools, and
+// Antigravity (agy) puts it in rawInput.toolSummary.
 func toolDescription(raw json.RawMessage) string {
-	var input struct {
-		Description string `json:"description"`
-	}
-	if err := json.Unmarshal(raw, &input); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return ""
 	}
-	return strings.TrimSpace(input.Description)
+	for _, key := range []string{"toolSummary", "description"} {
+		value, ok := fields[key]
+		if !ok {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			continue
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 // toolTitleAddsInfo reports whether the title still carries information once

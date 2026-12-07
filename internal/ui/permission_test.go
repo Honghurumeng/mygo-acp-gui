@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/session"
 )
 
 func TestToolDescription(t *testing.T) {
@@ -12,8 +15,15 @@ func TestToolDescription(t *testing.T) {
 		want string
 	}{
 		{`{"command":"ls","description":"  List files  "}`, "List files"},
+		{`{"CommandLine":"wc -l AGENTS.md \u0026\u0026 go vet ./...","WaitMsBeforeAsync":10000,"toolSummary":"Check AGENTS.md length and go vet"}`, "Check AGENTS.md length and go vet"},
+		{`{"CommandLine":"ls","toolSummary":"  List workspace files  "}`, "List workspace files"},
+		{`{"description":"Fallback description","toolSummary":"Preferred summary"}`, "Preferred summary"},
+		{`{"description":"Fallback description","toolSummary":"   "}`, "Fallback description"},
+		{`{"description":42,"toolSummary":"Summary survives invalid description"}`, "Summary survives invalid description"},
+		{`{"description":"Description survives invalid summary","toolSummary":42}`, "Description survives invalid summary"},
 		{`{"command":"ls"}`, ""},
 		{`{"description":42}`, ""},
+		{`{"toolSummary":42}`, ""},
 		{`null`, ""},
 		{``, ""},
 		{`not json`, ""},
@@ -22,6 +32,48 @@ func TestToolDescription(t *testing.T) {
 		if got := toolDescription(json.RawMessage(tc.raw)); got != tc.want {
 			t.Errorf("toolDescription(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
+	}
+}
+
+func TestPermissionDialogUsesToolSummaryHeadline(t *testing.T) {
+	app, tt := newFakeApp(t)
+	notes := recordNotifications(app)
+	chat := current(app)
+	p := &permissionPrompt{
+		Chat: chat,
+		Request: session.PermissionRequest{
+			ToolCall: session.ToolCall{
+				Title:    "run_command: wc -l AGENTS.md && go vet ./...",
+				Kind:     "execute",
+				Status:   "pending",
+				RawInput: json.RawMessage(`{"CommandLine":"wc -l AGENTS.md \u0026\u0026 go vet ./...","WaitMsBeforeAsync":10000,"toolSummary":"Check AGENTS.md length and go vet"}`),
+			},
+			Options: []acp.PermissionOption{
+				{OptionID: "allow_once", Name: "Allow once", Kind: "allow_once"},
+			},
+		},
+		result: make(chan acp.RequestPermissionResult, 1),
+	}
+	app.enqueuePermission(p)
+	tt.Frame()
+
+	texts := tt.Texts()
+	summaryAt, titleAt, inputAt := -1, -1, -1
+	for i, text := range texts {
+		switch text {
+		case "Check AGENTS.md length and go vet":
+			summaryAt = i
+		case "run_command: wc -l AGENTS.md && go vet ./...":
+			titleAt = i
+		case "Input":
+			inputAt = i
+		}
+	}
+	if summaryAt < 0 || titleAt < 0 || inputAt < 0 || summaryAt > titleAt || titleAt > inputAt {
+		t.Fatalf("expected toolSummary headline above title and input; texts: %q", texts)
+	}
+	if len(*notes) != 1 || (*notes)[0].Body != "Check AGENTS.md length and go vet" {
+		t.Fatalf("permission notification = %+v, want toolSummary body", *notes)
 	}
 }
 
