@@ -116,7 +116,7 @@ fork 额外暴露了私有方法 `piAcp/session/*`（`new`/`fork`/`fork-messages
 
 GUI 从 Finder 启动时 PATH 往往不含 `/usr/local/bin`、`~/.npm-global/bin`。`internal/agent` 已实现：
 
-1. 用 `$SHELL -lc`（默认 zsh/bash/sh，5 秒超时）导出登录 shell 的完整 NUL 分隔环境，再用 `command -v node` / `command -v pi` 解析绝对路径。若 PATH 只写在 `.zshrc` 这类交互配置里，再用 `-ilc` 重试一次；仍找不到则检查 npm 全局 bin 和常见安装目录。
+1. 用 `$SHELL -ilc`（默认 zsh/bash/sh，每次 5 秒超时）导出交互式登录 shell 的完整 NUL 分隔环境，再用 `command -v node` / `command -v pi` 解析绝对路径，让 `.zshrc` / nvm 的安装选择与终端一致。失败或个别工具缺失时用 `-lc` 补齐，保留已有交互环境；仍找不到则检查 npm 全局 bin 和常见安装目录。
 2. 支持显式覆盖：`ACP_GUI_NODE`、`ACP_GUI_PI`（必须是绝对路径），`ACP_GUI_SHELL` 可换登录 shell。
 3. 启动前校验 Node 22+、bundle 存在、pi 可执行；把 node/pi 所在目录补进子进程 PATH。
 4. 把解析到的完整环境和绝对路径传给 agent 子进程；`PI_CODING_AGENT_DIR` 等变量自然透传。

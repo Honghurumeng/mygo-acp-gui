@@ -49,7 +49,7 @@ pi / codex 是特例：命令由解析后的 `node` + 各自的 vendored bundle 
 
 对内置表逐条执行：
 
-1. 解析绝对路径：继承登录 shell 环境；pi 需要 node、bundle 和 `pi`，command-code 用 `command -v command-code`，codex 需要 node、bundle 和 `codex`，opencode 用 `command -v opencode`（兜底 `~/.opencode/bin`），agy 用 `command -v agy`（兜底 `~/.local/bin`）。
+1. 解析绝对路径：优先继承交互式登录 shell（`-ilc`）的环境和 `command -v` 结果，使 `.zshrc` / nvm 选择的安装与终端一致；即使非交互 shell 也能找到同名旧版本，仍采用交互结果。交互启动失败或个别工具缺失时，用非交互登录 shell（`-lc`）补齐；已有交互环境不被回退环境覆盖。仍缺失时再查 `PATH`、npm 全局 bin 和常见目录。pi 需要 node、bundle 和 `pi`，command-code 用 `command -v command-code`，codex 需要 node、bundle 和 `codex`，opencode 用 `command -v opencode`（兜底 `~/.opencode/bin`），agy 用 `command -v agy`（兜底 `~/.local/bin`）。
 2. 版本：node / pi / command-code / codex / opencode / agy 的 `--version` **并发**执行，每个 3 秒上限；失败只影响版本显示。并发让这段耗时约等于最慢的一个而不是相加，排在最后探测的 agent 也不会因为前面几步慢就丢掉版本号（六个探测共用启动探测的 20 秒预算）。warning 在所有探测结束后按表内顺序追加，文本顺序稳定。
 3. `initialize` 探测（5 秒），确认它真的是 ACP agent。
 4. 结果写入内存状态；启动异步执行，不阻塞窗口。

@@ -61,7 +61,7 @@ CODEX_PATH=/absolute/path/to/codex node resources/agents/codex-acp/codex-acp.bun
 
 与 pi / command-code 共用 `internal/agent.ResolveEnvironment`：
 
-1. 登录 shell（`-lc`，必要时 `-ilc`）里 `command -v node`、`command -v codex`。
+1. 优先在交互式登录 shell（`-ilc`）里 `command -v node`、`command -v codex`，与终端里的 nvm / PATH 选择一致；失败或缺失时再用非交互登录 shell（`-lc`）补齐。不会因 `-lc` 已找到 Homebrew 旧版而跳过交互环境中的新版。
 2. 找不到时查 `PATH`、npm 全局 bin、`~/.codex/bin`、`~/.local/bin`、Homebrew 等常见目录。
 3. 环境变量覆盖：`ACP_GUI_NODE`、`ACP_GUI_CODEX`（必须绝对路径）；`ACP_GUI_SHELL` 可换登录 shell。
 4. `settings.json` 的 `paths.node` / `paths.codex` 是第二优先级；无效覆盖保留 shell 结果并警告。

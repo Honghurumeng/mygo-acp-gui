@@ -865,7 +865,91 @@ func fakeExecutable(t *testing.T, dir, name string) string {
 	return path
 }
 
-func TestResolveEnvironmentInteractiveFallback(t *testing.T) {
+func TestResolveEnvironmentUsesTerminalPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("login-shell resolution is Unix-only")
+	}
+	for _, tc := range []struct {
+		name               string
+		interactiveFailure bool
+		missingAgy         bool
+		overrideCodex      bool
+	}{
+		{name: "interactive paths win even when login finds every tool"},
+		{name: "explicit codex override wins", overrideCodex: true},
+		{name: "failed interactive shell falls back", interactiveFailure: true},
+		{name: "missing tool keeps interactive environment", missingAgy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loginBin, interactiveBin := t.TempDir(), t.TempDir()
+			for _, name := range []string{"node", "pi", "command-code", "codex", "opencode", "agy"} {
+				fakeExecutable(t, loginBin, name)
+				if name != "agy" || !tc.missingAgy {
+					fakeExecutable(t, interactiveBin, name)
+				}
+			}
+			writeExecutable(t, filepath.Join(loginBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.171.0'\n")
+			writeExecutable(t, filepath.Join(interactiveBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.174.0'\n")
+			shell := filepath.Join(t.TempDir(), "fake-shell")
+			writeExecutable(t, shell, `#!/bin/sh
+if [ "$1" = "-ilc" ]; then
+  if [ "$ACP_GUI_TEST_INTERACTIVE_FAILURE" = "true" ]; then exit 1; fi
+  PATH="$ACP_GUI_TEST_INTERACTIVE_BIN:/usr/bin:/bin"
+  ACP_GUI_TEST_SHELL=interactive
+else
+  PATH="$ACP_GUI_TEST_LOGIN_BIN:/usr/bin:/bin"
+  ACP_GUI_TEST_SHELL=login
+fi
+export PATH ACP_GUI_TEST_SHELL
+exec /bin/sh -c "$2"
+`)
+			opts := ResolveOptions{
+				Shell: shell,
+				Env: []string{
+					"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(),
+					"ACP_GUI_TEST_LOGIN_BIN=" + loginBin,
+					"ACP_GUI_TEST_INTERACTIVE_BIN=" + interactiveBin,
+				},
+				Timeout: 2 * time.Second,
+			}
+			if tc.interactiveFailure {
+				opts.Env = append(opts.Env, "ACP_GUI_TEST_INTERACTIVE_FAILURE=true")
+			}
+			if tc.overrideCodex {
+				opts.CodexPath = filepath.Join(loginBin, "codex")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			env := ResolveEnvironment(ctx, opts)
+			wantBin, wantShell := interactiveBin, "interactive"
+			if tc.interactiveFailure {
+				wantBin, wantShell = loginBin, "login"
+			}
+			wantCodex, wantVersion := filepath.Join(wantBin, "codex"), "0.174.0"
+			if tc.interactiveFailure || tc.overrideCodex {
+				wantCodex, wantVersion = filepath.Join(loginBin, "codex"), "0.171.0"
+			}
+			if env.CodexPath != wantCodex || env.CodexVersion != wantVersion {
+				t.Errorf("codex = %q %q, want %q %q", env.CodexPath, env.CodexVersion, wantCodex, wantVersion)
+			}
+			if env.NodePath != filepath.Join(wantBin, "node") || envValue(env.Env, "ACP_GUI_TEST_SHELL") != wantShell {
+				t.Errorf("node/environment did not follow %s shell: node=%q shell=%q", wantShell, env.NodePath, envValue(env.Env, "ACP_GUI_TEST_SHELL"))
+			}
+			wantAgy := filepath.Join(wantBin, "agy")
+			if tc.missingAgy {
+				wantAgy = filepath.Join(loginBin, "agy")
+			}
+			if env.AgyPath != wantAgy {
+				t.Errorf("agy = %q, want %q", env.AgyPath, wantAgy)
+			}
+			if len(env.Warnings) != 0 {
+				t.Errorf("warnings = %v", env.Warnings)
+			}
+		})
+	}
+}
+
+func TestResolveEnvironmentInteractivePATH(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("login-shell resolution is Unix-only")
 	}

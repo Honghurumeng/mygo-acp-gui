@@ -14,7 +14,7 @@ Command Code 是用户自备的 CLI，应用只定位已有安装，不安装、
 | 运行时 | Node.js 22+（command-code 的 bin 通过 `env node` 启动） |
 | 登录提示 | `command-code login`（只在 UI 展示，不代跑） |
 
-路径解析顺序与 pi 共用：登录 shell（`-lc`，必要时 `-ilc`）→ `PATH` → npm 全局 bin / 常见安装目录。启动时把 `command-code` 和 node 所在目录补进子进程 `PATH`，其余环境原样透传。Node 缺失或低于 22 时不把 command-code 列为可启动。
+路径解析顺序与 pi 共用：交互式登录 shell（`-ilc`，失败或缺失时用 `-lc` 补齐）→ `PATH` → npm 全局 bin / 常见安装目录。启动时把 `command-code` 和 node 所在目录补进子进程 `PATH`，其余环境原样透传。Node 缺失或低于 22 时不把 command-code 列为可启动。
 
 `resources/` 不参与 Command Code 启动；它没有 vendored 资源。
 

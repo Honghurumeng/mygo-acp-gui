@@ -118,10 +118,11 @@ func (e Environment) Summary() string {
 
 // ResolveEnvironment asks the user's login shell for its environment and for
 // node/pi/command-code/codex/opencode/agy, so a Finder-launched app sees the
-// same PATH as a terminal. If PATH comes only from an interactive rc file
-// (common with nvm and custom npm prefixes), it retries with an interactive
-// login shell, then checks common install locations. Explicit absolute
-// overrides win.
+// same PATH as a terminal. The interactive login shell takes priority because
+// rc files (common with nvm and custom npm prefixes) can select a different
+// installation even when the non-interactive shell finds every tool. Missing
+// tools fall back to the non-interactive login shell, then common install
+// locations. Explicit absolute overrides win.
 func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 	base := append([]string(nil), opts.Env...)
 	if base == nil {
@@ -148,39 +149,31 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 			env.Warnings = append(env.Warnings, warning)
 		}
 		if shell != "" {
-			result := shellEnvDump(ctx, shell, base, timeout, "-lc")
+			result := shellEnvDump(ctx, shell, base, timeout, "-ilc")
 			if result.node == "" || result.pi == "" || result.commandCode == "" || result.codex == "" || result.openCode == "" || result.agy == "" {
-				// Some PATHs live only in .zshrc/.bashrc, which a
-				// non-interactive login shell does not source.
-				alt := shellEnvDump(ctx, shell, base, timeout, "-ilc")
-				useAlternative := (result.node == "" && alt.node != "") ||
-					(result.pi == "" && alt.pi != "") ||
-					(result.commandCode == "" && alt.commandCode != "") ||
-					(result.codex == "" && alt.codex != "") ||
-					(result.openCode == "" && alt.openCode != "") ||
-					(result.agy == "" && alt.agy != "")
-				if useAlternative {
-					if result.node == "" {
-						result.node = alt.node
-					}
-					if result.pi == "" {
-						result.pi = alt.pi
-					}
-					if result.commandCode == "" {
-						result.commandCode = alt.commandCode
-					}
-					if result.codex == "" {
-						result.codex = alt.codex
-					}
-					if result.openCode == "" {
-						result.openCode = alt.openCode
-					}
-					if result.agy == "" {
-						result.agy = alt.agy
-					}
-					if alt.env != nil {
-						result.env = alt.env
-					}
+				// Interactive startup may fail without a terminal. Only fill
+				// missing paths; keep the terminal's environment when available.
+				alt := shellEnvDump(ctx, shell, base, timeout, "-lc")
+				if result.node == "" {
+					result.node = alt.node
+				}
+				if result.pi == "" {
+					result.pi = alt.pi
+				}
+				if result.commandCode == "" {
+					result.commandCode = alt.commandCode
+				}
+				if result.codex == "" {
+					result.codex = alt.codex
+				}
+				if result.openCode == "" {
+					result.openCode = alt.openCode
+				}
+				if result.agy == "" {
+					result.agy = alt.agy
+				}
+				if result.env == nil && alt.env != nil {
+					result.env = alt.env
 					result.warning = alt.warning
 				}
 			}
