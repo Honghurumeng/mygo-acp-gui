@@ -217,6 +217,9 @@ type Selection struct {
 	// agents never write them.
 	SubagentModel    string `json:"subagentModel,omitempty"`
 	SubagentThinking string `json:"subagentThinking,omitempty"`
+	// AutoApprove automatically approves permission requests for Antigravity
+	// (agy) chats instead of opening the permission dialog.
+	AutoApprove bool `json:"autoApprove,omitempty"`
 }
 
 // File is the on-disk settings document. Workspaces keeps every known folder
@@ -550,6 +553,7 @@ func sanitizeSelections(selections map[string]Selection) map[string]Selection {
 			Mode:             strings.TrimSpace(selection.Mode),
 			SubagentModel:    strings.TrimSpace(selection.SubagentModel),
 			SubagentThinking: strings.TrimSpace(selection.SubagentThinking),
+			AutoApprove:      selection.AutoApprove,
 		}
 		for id, value := range selection.ConfigOptions {
 			id = strings.TrimSpace(id)
@@ -563,7 +567,7 @@ func sanitizeSelections(selections map[string]Selection) map[string]Selection {
 			out.ConfigOptions[id] = value
 		}
 		if len(out.ConfigOptions) == 0 && out.Mode == "" &&
-			out.SubagentModel == "" && out.SubagentThinking == "" {
+			out.SubagentModel == "" && out.SubagentThinking == "" && !out.AutoApprove {
 			continue
 		}
 		clean[agentID] = out

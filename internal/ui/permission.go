@@ -8,6 +8,7 @@ import (
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/session"
 )
 
@@ -44,6 +45,10 @@ func (a *App) askPermission(chat *Chat, ctx context.Context, req session.Permiss
 			// request cannot be cancelled before the announcement reaches the
 			// UI thread.
 			a.ensureSubagent(chat, req.SessionID, chat.Info.SessionID)
+		}
+		if optionID, ok := autoApproveOption(chat, req); ok {
+			p.respond(acp.SelectedPermission(optionID))
+			return
 		}
 		a.enqueuePermission(p)
 	})
@@ -319,4 +324,85 @@ func toolTitleAddsInfo(title, description string) bool {
 		}
 	}
 	return true
+}
+
+// autoApproveOption returns the permission option to pick automatically when
+// an Antigravity (agy) chat has auto-approve enabled. User questions are never
+// auto-approved, and allow_once wins over allow_always so turning the switch
+// off restores prompts immediately instead of leaving an agent-side permanent
+// allow rule.
+func autoApproveOption(chat *Chat, req session.PermissionRequest) (string, bool) {
+	if chat == nil || chat.Agent.ID != agent.AgyID || !chat.AutoApprove {
+		return "", false
+	}
+	if _, isQuestion := parseAskQuestion(req); isQuestion {
+		return "", false
+	}
+	fallback := ""
+	for _, option := range req.Options {
+		if option.OptionID == "" {
+			continue
+		}
+		kind := strings.ToLower(option.Kind)
+		switch {
+		case kind == "allow_once":
+			return option.OptionID, true
+		case fallback == "" && strings.Contains(kind, "allow"):
+			fallback = option.OptionID
+		}
+	}
+	if fallback != "" {
+		return fallback, true
+	}
+	return "", false
+}
+
+// setAutoApprove updates an Antigravity chat's auto-approve switch, remembers
+// the choice for future agy drafts and immediately settles any queued
+// permission prompts owned by that chat.
+func (a *App) setAutoApprove(chat *Chat, on bool) {
+	if chat == nil || chat.Agent.ID != agent.AgyID || chat.AutoApprove == on {
+		return
+	}
+	chat.AutoApprove = on
+	a.rememberSelection(chat)
+	if on {
+		a.autoApprovePendingPermissions(chat)
+	}
+}
+
+func (a *App) autoApprovePendingPermissions(chat *Chat) {
+	if chat == nil {
+		return
+	}
+	type approval struct {
+		prompt   *permissionPrompt
+		optionID string
+	}
+	var approved []approval
+	kept := a.permissionQueue[:0]
+	for _, p := range a.permissionQueue {
+		if p.Chat == chat {
+			if optionID, ok := autoApproveOption(chat, p.Request); ok {
+				approved = append(approved, approval{prompt: p, optionID: optionID})
+				continue
+			}
+		}
+		kept = append(kept, p)
+	}
+	a.permissionQueue = kept
+	if a.Permission != nil && a.Permission.Chat == chat {
+		if optionID, ok := autoApproveOption(chat, a.Permission.Request); ok {
+			approved = append(approved, approval{prompt: a.Permission, optionID: optionID})
+			a.Permission = nil
+			a.PermissionOpen = false
+		}
+	}
+	for _, item := range approved {
+		item.prompt.respond(acp.SelectedPermission(item.optionID))
+	}
+	if len(approved) > 0 {
+		a.refreshAttention(chat)
+		a.showNextPermission()
+	}
 }

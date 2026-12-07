@@ -31,6 +31,9 @@ func (a *App) restoreSelection(chat *Chat) {
 		chat.SubagentModel = selection.SubagentModel
 		chat.SubagentThinking = selection.SubagentThinking
 	}
+	if chat.Agent.ID == agent.AgyID {
+		chat.AutoApprove = selection.AutoApprove
+	}
 }
 
 // rememberSelection records what a chat currently uses: the live session's
@@ -72,8 +75,11 @@ func (a *App) rememberSelection(chat *Chat) {
 		selection.SubagentModel = chat.SubagentModel
 		selection.SubagentThinking = chat.SubagentThinking
 	}
+	if chat.Agent.ID == agent.AgyID {
+		selection.AutoApprove = chat.AutoApprove
+	}
 	if len(selection.ConfigOptions) == 0 && selection.Mode == "" &&
-		selection.SubagentModel == "" && selection.SubagentThinking == "" {
+		selection.SubagentModel == "" && selection.SubagentThinking == "" && !selection.AutoApprove {
 		// Everything inherited again: forget the old pick instead of keeping
 		// it around for the next restore to apply. Otherwise clearing the
 		// subagent model would come back after a restart.
@@ -114,7 +120,8 @@ func selectionFromOptions(options []acp.ConfigOption) map[string]string {
 
 func sameSelection(a, b settings.Selection) bool {
 	if a.Mode != b.Mode || a.SubagentModel != b.SubagentModel ||
-		a.SubagentThinking != b.SubagentThinking || len(a.ConfigOptions) != len(b.ConfigOptions) {
+		a.SubagentThinking != b.SubagentThinking || a.AutoApprove != b.AutoApprove ||
+		len(a.ConfigOptions) != len(b.ConfigOptions) {
 		return false
 	}
 	for id, value := range a.ConfigOptions {

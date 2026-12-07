@@ -2,11 +2,16 @@ package ui
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/session"
+	"github.com/reed/acp-gui/internal/settings"
 )
 
 func TestToolDescription(t *testing.T) {
@@ -115,5 +120,295 @@ func TestToolTitleAddsInfo(t *testing.T) {
 		if got := toolTitleAddsInfo(tc.title, tc.description); got != tc.want {
 			t.Errorf("toolTitleAddsInfo(%q, %q) = %v, want %v", tc.title, tc.description, got, tc.want)
 		}
+	}
+}
+
+func TestAutoApproveOption(t *testing.T) {
+	agyOn := &Chat{Agent: agent.LaunchSpec{ID: agent.AgyID}, AutoApprove: true}
+	agyOff := &Chat{Agent: agent.LaunchSpec{ID: agent.AgyID}, AutoApprove: false}
+	piOn := &Chat{Agent: agent.LaunchSpec{ID: agent.PiID}, AutoApprove: true}
+
+	t.Run("prefers allow_once over allow_always", func(t *testing.T) {
+		req := session.PermissionRequest{
+			Options: []acp.PermissionOption{
+				{OptionID: "always", Name: "Always allow", Kind: "allow_always"},
+				{OptionID: "once", Name: "Allow once", Kind: "allow_once"},
+				{OptionID: "reject", Name: "Reject", Kind: "reject_once"},
+			},
+		}
+		if got, ok := autoApproveOption(agyOn, req); !ok || got != "once" {
+			t.Fatalf("autoApproveOption = (%q, %v), want (once, true)", got, ok)
+		}
+	})
+
+	t.Run("falls back to allow_always when allow_once is absent", func(t *testing.T) {
+		req := session.PermissionRequest{
+			Options: []acp.PermissionOption{
+				{OptionID: "always", Name: "Always allow", Kind: "allow_always"},
+				{OptionID: "reject", Name: "Reject", Kind: "reject_once"},
+			},
+		}
+		if got, ok := autoApproveOption(agyOn, req); !ok || got != "always" {
+			t.Fatalf("autoApproveOption = (%q, %v), want (always, true)", got, ok)
+		}
+	})
+
+	t.Run("skips when no allow option exists", func(t *testing.T) {
+		req := session.PermissionRequest{
+			Options: []acp.PermissionOption{
+				{OptionID: "reject", Name: "Reject", Kind: "reject_once"},
+			},
+		}
+		if got, ok := autoApproveOption(agyOn, req); ok || got != "" {
+			t.Fatalf("autoApproveOption = (%q, %v), want empty/false", got, ok)
+		}
+	})
+
+	t.Run("never auto-approves ask_user_question", func(t *testing.T) {
+		req := session.PermissionRequest{
+			ToolCall: session.ToolCall{
+				Kind:     "other",
+				RawInput: json.RawMessage(`{"question":"Proceed?","options":["Yes","No"]}`),
+			},
+			Options: []acp.PermissionOption{
+				{OptionID: "option_0", Name: "Yes", Kind: "allow_once"},
+				{OptionID: "option_1", Name: "No", Kind: "allow_once"},
+			},
+		}
+		if got, ok := autoApproveOption(agyOn, req); ok || got != "" {
+			t.Fatalf("autoApproveOption approved a question: (%q, %v)", got, ok)
+		}
+	})
+
+	t.Run("disabled or non-agy chats never auto-approve", func(t *testing.T) {
+		req := session.PermissionRequest{
+			Options: []acp.PermissionOption{
+				{OptionID: "once", Name: "Allow once", Kind: "allow_once"},
+			},
+		}
+		if got, ok := autoApproveOption(agyOff, req); ok || got != "" {
+			t.Fatalf("disabled agy auto-approved: (%q, %v)", got, ok)
+		}
+		if got, ok := autoApproveOption(piOn, req); ok || got != "" {
+			t.Fatalf("non-agy auto-approved: (%q, %v)", got, ok)
+		}
+	})
+}
+
+func TestAutoApproveChipIsAgyOnly(t *testing.T) {
+	t.Cleanup(func() { i18n.Set(i18n.English) })
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		DataDir:   t.TempDir(),
+		Agents: []agent.LaunchSpec{
+			{ID: agent.PiID, Name: "pi"},
+			{ID: agent.CommandCodeID, Name: "Command Code"},
+			{ID: agent.AgyID, Name: "Antigravity"},
+		},
+	})
+	tt := mui.NewTester(app.View, 1060, 760)
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+
+	// Starts on pi: the switch must not be shown.
+	tt.Frame()
+	if tt.HasText("Auto-approve") {
+		t.Fatalf("auto-approve switch shown for pi; texts: %q", tt.Texts())
+	}
+
+	// Switch to Command Code: still hidden.
+	current(app).Agent = app.Agents[1]
+	tt.Frame()
+	if tt.HasText("Auto-approve") {
+		t.Fatalf("auto-approve switch shown for command-code; texts: %q", tt.Texts())
+	}
+
+	// Switch to Antigravity: shown, off by default, aligned with composerControlHeight.
+	current(app).Agent = app.Agents[2]
+	tt.Frame()
+	chip, ok := tt.Find("Auto-approve permissions: Off")
+	if !ok {
+		t.Fatalf("auto-approve switch missing for agy; texts: %q", tt.Texts())
+	}
+	if chip.H != composerControlHeight {
+		t.Errorf("auto-approve chip height = %v, want %v", chip.H, composerControlHeight)
+	}
+
+	// Clicking turns it on.
+	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !current(app).AutoApprove {
+		t.Fatal("clicking switch did not enable AutoApprove")
+	}
+	if _, ok := tt.Find("Auto-approve permissions: On"); !ok {
+		t.Fatalf("auto-approve switch label did not update to On; texts: %q", tt.Texts())
+	}
+
+	// Chinese UI shows localized label.
+	i18n.Set(i18n.Chinese)
+	tt.Frame()
+	if !tt.HasText("自动确认") {
+		t.Fatalf("Chinese auto-approve label missing; texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("自动确认权限：开"); !ok {
+		t.Fatalf("Chinese auto-approve accessible label missing; texts: %q", tt.Texts())
+	}
+}
+
+func TestAgyAutoApproveSettlesPermissionWithoutDialog(t *testing.T) {
+	app, tt := newFakeApp(t)
+	notes := recordNotifications(app)
+	app.Agents[0].ID = agent.AgyID
+	app.Agents[0].Name = "Antigravity"
+	chat := current(app)
+	chat.Agent = app.Agents[0]
+	tt.Frame()
+
+	// Enable auto-approve through the composer switch.
+	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !chat.AutoApprove {
+		t.Fatal("AutoApprove not enabled")
+	}
+
+	// Trigger a permission request: it must settle automatically with allow_once.
+	chat.Input = "/permission"
+	tt.Frame()
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool {
+		return !chat.Streaming && lastAssistantHas(app, "permission granted")
+	})
+	if app.Permission != nil || app.PermissionOpen {
+		t.Fatalf("permission dialog stayed open: %+v", app.Permission)
+	}
+	if chat.Attention {
+		t.Error("auto-approved permission set attention flag")
+	}
+	for _, note := range *notes {
+		if note.Kind == notificationPermission {
+			t.Errorf("auto-approved permission sent a permission notification: %+v", note)
+		}
+	}
+
+	// Turn auto-approve back off: the next permission request opens the dialog again.
+	if err := tt.Click("Auto-approve permissions: On"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	chat.Input = "/permission"
+	tt.Frame()
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool { return app.Permission != nil && app.PermissionOpen })
+	tt.Frame()
+	if err := tt.Click("Allow once"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, app, tt, func() bool {
+		return !chat.Streaming && app.Permission == nil
+	})
+}
+
+func TestAgyAutoApproveSettlesQueuedPermissionWhenEnabled(t *testing.T) {
+	app, tt := newFakeApp(t)
+	app.Agents[0].ID = agent.AgyID
+	app.Agents[0].Name = "Antigravity"
+	chat := current(app)
+	chat.Agent = app.Agents[0]
+	p := &permissionPrompt{
+		Chat: chat,
+		Request: session.PermissionRequest{
+			ToolCall: session.ToolCall{Title: "run_command", Kind: "execute", Status: "pending"},
+			Options: []acp.PermissionOption{
+				{OptionID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+				{OptionID: "reject-once", Name: "Reject", Kind: "reject_once"},
+			},
+		},
+		result: make(chan acp.RequestPermissionResult, 1),
+	}
+	app.enqueuePermission(p)
+	tt.Frame()
+	if app.Permission != p || !chat.Attention {
+		t.Fatalf("expected queued permission before enabling auto-approve; permission=%v attention=%v", app.Permission, chat.Attention)
+	}
+
+	app.setAutoApprove(chat, true)
+	tt.Frame()
+	select {
+	case res := <-p.result:
+		if res.Outcome.Outcome != "selected" || res.Outcome.OptionID != "allow-once" {
+			t.Fatalf("result = %+v, want selected allow-once", res)
+		}
+	default:
+		t.Fatal("queued permission was not settled when auto-approve turned on")
+	}
+	if app.Permission != nil || app.PermissionOpen || chat.Attention {
+		t.Fatalf("permission state not cleared: permission=%v open=%v attention=%v", app.Permission, app.PermissionOpen, chat.Attention)
+	}
+}
+
+func TestAgyAutoApprovePersistsAcrossRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	newApp := func() (*App, *mui.Tester) {
+		app := New(Options{
+			Version:   "test",
+			Workspace: workspace,
+			DataDir:   dataDir,
+			Agents:    []agent.LaunchSpec{{ID: agent.AgyID, Name: "Antigravity"}},
+		})
+		tt := mui.NewTester(app.View, 1060, 760)
+		t.Cleanup(func() {
+			app.Shutdown()
+			app.Flush()
+		})
+		return app, tt
+	}
+
+	_, tt := newApp()
+	tt.Frame()
+	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	file, err := settings.Open(filepath.Join(dataDir, "settings.json")).Load()
+	if err != nil {
+		t.Fatalf("Load settings: %v", err)
+	}
+	if !file.LastSelections[agent.AgyID].AutoApprove {
+		t.Fatalf("settings.json did not persist agy autoApprove: %+v", file.LastSelections)
+	}
+
+	restarted, tt2 := newApp()
+	tt2.Frame()
+	if !current(restarted).AutoApprove {
+		t.Fatal("restarted agy chat did not restore AutoApprove")
+	}
+	if _, ok := tt2.Find("Auto-approve permissions: On"); !ok {
+		t.Fatalf("restarted composer switch is not On; texts: %q", tt2.Texts())
+	}
+
+	// Turning it off forgets the selection cleanly.
+	if err := tt2.Click("Auto-approve permissions: On"); err != nil {
+		t.Fatal(err)
+	}
+	tt2.Frame()
+	file, err = settings.Open(filepath.Join(dataDir, "settings.json")).Load()
+	if err != nil {
+		t.Fatalf("Load settings after turning off: %v", err)
+	}
+	if file.LastSelections[agent.AgyID].AutoApprove {
+		t.Fatalf("settings.json kept autoApprove after turning off: %+v", file.LastSelections)
 	}
 }

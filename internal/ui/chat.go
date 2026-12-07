@@ -135,6 +135,10 @@ type Chat struct {
 	SubagentThinking string
 	SubagentProvider string
 
+	// AutoApprove automatically approves permission requests for an
+	// Antigravity (agy) chat instead of opening the permission dialog.
+	AutoApprove bool
+
 	// PendingConfig holds config choices made while this chat is still a
 	// draft: the composer shows the discovery cache, and Connect applies the
 	// picks right after session/new.
@@ -361,6 +365,7 @@ func (c *Chat) clearDraftConfig() {
 	c.SubagentModel = ""
 	c.SubagentThinking = ""
 	c.SubagentProvider = ""
+	c.AutoApprove = false
 }
 
 // draftMode returns the mode picked while this chat is still a draft.

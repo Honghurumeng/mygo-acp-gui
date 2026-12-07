@@ -420,6 +420,10 @@ func TestLastSelectionsRoundTrip(t *testing.T) {
 			// Only the subagent pick is set, which must survive on its own.
 			SubagentModel: "demo/large",
 		},
+		"agy": {
+			// AutoApprove alone keeps the selection entry.
+			AutoApprove: true,
+		},
 	}
 	if err := store.Save(File{LastSelections: want}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -428,7 +432,7 @@ func TestLastSelectionsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(got.LastSelections) != 2 {
+	if len(got.LastSelections) != 3 {
 		t.Fatalf("lastSelections = %+v", got.LastSelections)
 	}
 	pi := got.LastSelections["pi"]
@@ -440,6 +444,9 @@ func TestLastSelectionsRoundTrip(t *testing.T) {
 	}
 	if codex := got.LastSelections["codex"]; codex.SubagentModel != "demo/large" {
 		t.Errorf("subagent-only selection was dropped: %+v", got.LastSelections)
+	}
+	if agy := got.LastSelections["agy"]; !agy.AutoApprove {
+		t.Errorf("autoApprove-only selection was dropped: %+v", got.LastSelections)
 	}
 }
 

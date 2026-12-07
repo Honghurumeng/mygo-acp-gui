@@ -8,6 +8,7 @@ import (
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
 )
 
 const (
@@ -145,6 +146,7 @@ func (a *App) composer(c *mui.Context) {
 					a.gitBranchChip(c, chat)
 
 					a.modeChip(c, chat)
+					a.autoApproveChip(c, chat)
 				})
 				mui.Spacer(c)
 				mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
@@ -267,6 +269,67 @@ func modeLabel(mode acp.Mode) string {
 		return mode.Name
 	}
 	return mode.ID
+}
+
+// autoApproveChip draws a compact toggle switch in the composer for
+// Antigravity (agy) chats. Other agents expose their own permission modes or
+// never prompt here, so only agy shows this control.
+func (a *App) autoApproveChip(c *mui.Context, chat *Chat) {
+	if chat == nil || chat.Agent.ID != agent.AgyID {
+		return
+	}
+	t := c.Theme()
+	on := chat.AutoApprove
+	state := T("Off")
+	if on {
+		state = T("On")
+	}
+	chip := a.composerControl(chipBase(c).Padding(3, 7)).Shrink(0).
+		Label(Tf("Auto-approve permissions: %s", state))
+	if on {
+		fill := t.Accent.Alpha(0.14)
+		switch {
+		case chip.Pressed():
+			fill = t.Accent.Alpha(0.24)
+		case chip.Hovered():
+			fill = t.Accent.Alpha(0.19)
+		}
+		chip.Background(fill)
+	}
+	chip.Children(func() {
+		track := mui.Box(c).Size(a.composerFont(20), a.composerFont(11)).Shrink(0)
+		track.Draw(func(p *mui.Painter, r mui.Rect) {
+			drawMiniSwitch(p, r, on, t.TextMuted.Alpha(0.45), t.Accent, t.Background, t.AccentText)
+		})
+		label := mui.Text(c, T("Auto-approve")).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
+		if on {
+			label.TextColor(t.Accent)
+		}
+	})
+	chip.Tooltip(T("Automatically approve Antigravity permission requests"))
+	chip.Disabled(chat.taskActive)
+	if chip.Clicked() {
+		a.setAutoApprove(chat, !chat.AutoApprove)
+	}
+}
+
+func drawMiniSwitch(p *mui.Painter, r mui.Rect, on bool, offTrack, onTrack, offThumb, onThumb mui.Color) {
+	radius := r.H / 2
+	trackColor, thumbColor := offTrack, offThumb
+	if on {
+		trackColor, thumbColor = onTrack, onThumb
+	}
+	p.Fill(r, trackColor, radius)
+	pad := max(float32(1.5), r.H*0.14)
+	knob := r.H - 2*pad
+	if knob < 2 {
+		return
+	}
+	x := r.X + pad
+	if on {
+		x = r.X + r.W - pad - knob
+	}
+	p.Fill(mui.Rect{X: x, Y: r.Y + pad, W: knob, H: knob}, thumbColor, knob/2)
 }
 
 func (a *App) modelChip(c *mui.Context, chat *Chat) {

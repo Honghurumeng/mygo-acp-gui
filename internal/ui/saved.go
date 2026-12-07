@@ -468,7 +468,11 @@ func (a *App) openSavedSession(item savedSession) {
 	default:
 		a.selectChat(chat)
 	}
+	prevAgentID := chat.Agent.ID
 	chat.Agent = spec
+	if !reuse || prevAgentID != spec.ID {
+		chat.AutoApprove = spec.ID == agent.AgyID && a.lastSelections[agent.AgyID].AutoApprove
+	}
 	a.AgentIndex = a.agentIndex(spec.ID)
 	if workspace != "" {
 		chat.Workspace = workspace

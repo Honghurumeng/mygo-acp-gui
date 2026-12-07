@@ -316,6 +316,7 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 - 不向 `agy` 传 `--dangerously-skip-permissions`、`--sandbox`、`--mode` 等会话级参数：
   模式走 ACP `set_mode`，权限走 ACP `session/request_permission`，保持和用户 CLI 设置一致。
   权限弹窗与通知优先使用 `toolCall.rawInput.toolSummary` 作为主标题，工具 `title` 降为次行，完整入参仍在 JSON 块中。
+  选中 Antigravity 时，输入框操作行在模式 chip 旁显示「自动确认 / Auto-approve」开关（其它 agent 不显示，选择记入 `lastSelections.agy.autoApprove`）；开启后由客户端自动选择 `allow_once`（缺省时退回其它 `allow` 选项）应答权限请求，不弹窗、不发通知，但永不自动跳过 `ask_user_question` 或无允许选项的请求；关闭后立即恢复手动确认。
   `--env-file` 是唯一可能附加的参数，且只在供应商开启、env 文件存在、构建支持时才用。
 
 ## 版本与更新
