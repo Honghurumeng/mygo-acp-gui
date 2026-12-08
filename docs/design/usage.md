@@ -2,7 +2,8 @@
 
 ## 目标
 
-按模型统计 token 用量和估算花费，默认展示本月完整日历的按天堆叠柱状图，也可切到本年的按月堆叠图。
+按模型统计 token 用量和估算花费，默认展示本月完整日历的按天堆叠柱状图，也可切到本年的按月堆叠图；
+所选日/月的前 10 个模型列表下方同时显示各 Agent 在相同范围的用量。
 同一个模型通过不同供应商接入时（如 `openrouter/anthropic/claude-sonnet-4` 与
 `direct/anthropic/claude-sonnet-4`），未分组模型默认按裸模型名合并，也可拆开；用户通过显式分配建立自定义分组，
 每百万 token 的分组价格由用户在模型分组内填写。入口是侧栏左下角 `Settings` 正下方的柱状图按钮；图表只看用量，编辑放在独立的 `Usage settings` 弹窗。
@@ -108,6 +109,19 @@
 （一次性任务没有会话可借），直接留空让面板显示 `unknown`。`Aggregate` 里 `Subagent` 与 `OneOff` 互斥且都
 不调 `withTurn`，两者可以出现在同一行（同一个模型既跑过子代理又跑过一次性任务）。
 图表和全历史模型列表各自缓存，刷新规则见下文「Go 接入与缓存」；切换设置标签不要求重新读取账本，更不需要连接 agent。
+
+### Agent 归属与汇总
+
+Agent 表与模型表读取同一个日/月桶的已校验 entries，不另查账本，也不从前 10 个模型行反推：
+
+- 用户回合按会话的 `agentId` 归属，子代理同样归属父会话的 Agent；子代理的模型仍按它实际运行的模型取价。
+- 一次性任务按顶层 `oneOffs[].agentId` 归属，当前是 pi，不借用正在查看的会话。
+- `AggregateAgents` 只去除 Agent ID 首尾空白，不根据模型、供应商或当前已安装 Agent 猜归属；缺失 ID 保留为未知行。
+  只列所选桶里有统计记录的 Agent，按 token 总量降序、并列按 ID 排序，不截前 10。
+- 每个 `AgentBucket.Models` 保留该 Agent 的全部模型/分组行及完整模型 parts，复用既有回合/运行计数与价格优先级。
+  Agent 合计与同桶模型合计一致；成本也按完整模型各自取价、多货币分别求和，不将 Agent 表再加进顶部总量。
+
+没有新的持久化字段或账本副本；日期无效、无日期、其它年月的记录与模型表一样不进入所选桶。
 
 ## 文件格式
 
@@ -243,8 +257,12 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   从当前主题派生，排名或月/年切换不会改变同一 key 的颜色。图表保留所有系列，不把第 11 个以后裁掉或改成 Other。
 - 汇总卡片覆盖整期的 token、用户回合、子代理/一次性运行、计数器拆项和 `Estimated spend`；子代理和一次性任务只加各自运行数，
   不加 `Turns`。整期总量、每个日/月桶总量、堆叠高度和花费都不做 top-N 截断。
-- 下方表格仅展示当前 hover 日/月的**最多前 10 行**，按 `Tokens.Total()` 降序；一行可以是一个组或合并模型，
+- 下方模型表格仅展示当前 hover 日/月的**最多前 10 行**，按 `Tokens.Total()` 降序；一行可以是一个组或合并模型，
   不等于只保留 10 个原始模型。列为 Model / Tokens / Input / Output / Cost，超出时显示 top-N 提示；桶总量仍包括隐藏行。
+- 模型列表下方的 `Agent usage` 表与模型表共用一个滚动区域，列为 Agent / Tokens / Input / Output / Cost，内置 Agent
+  显示品牌图标和名称，其它 ID 原样显示、空 ID 显示本地化的 Unknown。范围严格跟随同一 hover 日/月，包含全部模型，
+  即使某 Agent 的模型都排在前 10 之外也不遗漏；总 token 的 tooltip 展示回合/子代理/一次性任务次数与 token 拆项。
+  空桶显示对应日/月的 Agent 无用量提示；没有用量的 Agent 不补零行。
 - 第一次打开/切换 period 时默认选今天（日图）或当前月（月图）；保留最后 hover 的 key，鼠标离开柱子去点下方行时不清空。
   hover 换桶时收起旧行详情；切换 period 重置 hover/图表索引/选中行并保存 period；跨期旧 key 失效时回退到当前日/月。
 - 点击行在其下方展开**只读明细**：token 计数、Turns、非零 Subagents / One-off runs / 输入 / 输出 / 缓存 / Thought，
@@ -286,9 +304,12 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
 - `internal/usage/usage.go`：纯数据层（`Entry` / `Tokens` / `File` / `Price` / `Group` / `Bucket`）、`Aggregate`、
   显式分配/旧匹配规则、分组生命周期、`PriceFor` / `Costs`、v2 设置清洗与原子读写；不依赖 UI 或 archive。
   `Entry.Subagent` / `OneOff` 分别只计 `SubagentRuns` / `OneOffRuns`，不增加 `Turns`。
-- `internal/usage/series.go`：`Series` / `Point`，构建完整本地月/年日历、校验日期上下界，按桶和整期聚合全部模型。
+- `internal/usage/series.go`：`Series` / `Point`，构建完整本地月/年日历、校验日期上下界，按桶和整期聚合全部模型；
+  `Point.Agents` 由同桶 entries 构建，随 Series 一起缓存。
+- `internal/usage/agents.go`：`AgentBucket` / `AggregateAgents`，按 Agent ID 分开全部用量，保留完整模型 parts 供成本计算，
+  复用 `Aggregate` 的分组和运行计数规则。
 - `internal/ui/usagepanel.go`：`loadUsage` / `saveUsage`、只读 `usageEntries()`、`usageSeries()` 与 `usageRecordedModels()` 缓存、
-  总览、默认/最后 hover 选择、top-10 表格和只读详情。
+  总览、默认/最后 hover 选择、top-10 模型表与只读详情、同范围 Agent 表；两张表共用列样式与数值格式。
 - `internal/ui/usagechart.go`：整期统一系列顺序与堆叠几何缓存（`buildUsageChartData`）、主题 key 配色、坐标轴、柱列命中和 hover。
 - `internal/ui/usagesettings.go`：独立设置 modal、groups/assignments 标签、空组/改名/删除与全历史模型下拉分配。
 - `internal/ui/usagerates.go`：分组费率草稿、finite nonnegative 校验与组价表单；不包含独立价格分页。
@@ -322,6 +343,9 @@ go test ./internal/archive -v       # 账本清洗、子代理/一次性任务�
 分组/运行计数以及超过 10 个模型仍保留所有行和总量；`groups_test.go` 的显式分配优先、取消阻止通配回退、旧匹配、
 空组/改名/删除与精确价格 key 迁移、不改 entry/token；`prices_test.go` 的有限非负校验与清洗；`store_test.go` 的 v1→v2、
 旧 period→month、空组/分配 round-trip、悬空分配置空与未来版本警告；`TestOldDayRowsAreIgnored` 防止 days 重复导入。
+`agents_test.go` 覆盖跨 Agent 同模型分离、回合/子代理/一次性计数、未知/空白 ID、排序及输入不变、分组与 Merge 不改
+Agent 总量、完整值/组价/裸名优先级与多货币合计、日/月日期边界及空桶，以及超过 10 个模型和 Agent 仍全部汇总。
+每个 `Point.Agents` 的 token 合计均验证与 `Point.Tokens` 一致。
 
 带冒号模型回归集中在 `internal/usage/usage_test.go`：
 
@@ -347,6 +371,9 @@ UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交�
 
 - `usagechart_test.go`：`TestUsageHoverShowsTopTenModels`、`TestUsageChartStacksIncludeEveryModel`、
   `TestUsageSeriesCacheFollowsCorrectionsSettingsAndCalendar`、`TestUsageChartsFitTheWindow`。
+- `usageagents_test.go`：`TestUsageAgentUsageIncludesModelsOutsideTopTen` 验证下方表格位置、全部模型的 Agent 合计/花费与滚动可达；
+  `TestUsageAgentUsageTracksDayAndMonth` 验证日/月 hover、离开图表保留选择、隐藏会话/子代理/一次性任务归属、组价与完整值覆盖、
+  空桶清除旧 Agent；`TestUsageAgentUsageLocalizedNamesAndEmptyStates` 覆盖内置/自定义/未知名称和中英文空日/月提示。
 - `usagesettings_test.go`：分组四费率载入/改名/清零/删除与持久化、账本不变、全历史与无日期模型分配、
   显式取消覆盖通配、旧通配组删除、名称/费率原子校验、价格 key 冲突、两标签切换保留组草稿、英文/中文均无独立价格分页、旧标签回退、Esc/Close。
 - `usagepanel_test.go`：本月/本年切换与月 hover、设置独立于总览、Merge 与组价只在设置、既有模型价格仍生效并持久化、
@@ -355,7 +382,8 @@ UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交�
 手动检查与预览重点：
 
 1. 首开本月/今天、切本年/当前月；旧四按钮消失，完整空槽位保留；移动 hover 后离开图去点行，选择不丢。
-2. 至少 11 个模型/组：只截下方前 10 行，柱高、桶/整期总量和多货币花费不变；组详情仍列全原始模型且无价格输入。
+2. 至少 11 个模型/组：只截下方模型前 10 行，柱高、桶/整期总量和多货币花费不变；组详情仍列全原始模型且无价格输入。
+   向下滚动查看 Agent 表，前 10 之外模型的 Agent 也出现；日/月 hover 切换同步更新 Agent 用量，空桶不保留上一桶的行。
 3. 设置替换总览且每帧只构建一张 modal；仅模型分组/模型分配两页，没有独立价格页；Back 回图、Close 关全部、Esc 仅关设置；鼠标离开图时保留最后选择。
 4. 空组创建；组名和四费率/货币一起保存；改名迁移显式成员/精确价格，独立价格 key 冲突和重复组名被拒绝且无部分修改。
 5. 删除组不改账本/总 token；当前记录的旧通配成员显式取消，不滑入下一个通配组；剩余旧 Models 规则继续保留。

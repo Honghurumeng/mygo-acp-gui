@@ -224,7 +224,7 @@ func (a *App) usageDialog(c *mui.Context) {
 			mui.Row(c).Gap(8).AlignItems(mui.Center).Shrink(0).Children(func() {
 				mui.Text(c, usageSeriesTitle(*series)).FontSize(12).Bold()
 				mui.Spacer(c)
-				mutedText(c, T("Hover a bar to see its top 10 models."), 10)
+				mutedText(c, T("Hover a bar to see its top 10 models and agent usage."), 10)
 			})
 			// Keep the last hovered slot selected so the pointer can move
 			// down to inspect its rows. Before a hover, show today/this month.
@@ -302,8 +302,8 @@ func usagePointIndex(series *usage.Series, key string) int {
 	return -1
 }
 
-// Only this list is truncated: chart stacks, period totals, selected slot
-// totals and estimated spend always include every model.
+// Only the model list is truncated: agent rows, chart stacks, period totals,
+// selected slot totals and estimated spend always include every model.
 func (a *App) usageHoverModels(c *mui.Context, series *usage.Series, now time.Time) {
 	point := a.usageActivePoint(series, now)
 	rows := point.Rows[:min(usageTopModels, len(point.Rows))]
@@ -316,32 +316,31 @@ func (a *App) usageHoverModels(c *mui.Context, series *usage.Series, now time.Ti
 		mui.Spacer(c)
 		mutedText(c, usageSummaryLabel(point.Tokens), 10)
 	})
-	mui.Column(c).Grow(1).MinHeight(0).FillWidth().Gap(2).Children(func() {
-		a.usageModelHeader(c)
-		mui.Scroll(c).Grow(1).Children(func() {
-			mui.Column(c).Gap(1).FillWidth().Children(func() {
-				if len(rows) == 0 {
-					message := T("No usage recorded for this day.")
-					if series.Period == usage.PeriodYear {
-						message = T("No usage recorded for this month.")
+	mui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		mui.Column(c).Gap(1).FillWidth().Children(func() {
+			a.usageTableHeader(c, T("Model"))
+			if len(rows) == 0 {
+				message := T("No usage recorded for this day.")
+				if series.Period == usage.PeriodYear {
+					message = T("No usage recorded for this month.")
+				}
+				if len(series.Rows) == 0 {
+					message = T("No token usage recorded yet. Counts appear after a finished turn.")
+				}
+				mutedText(c, message, 10).Padding(12, 8)
+			}
+			for _, row := range rows {
+				mui.Column(c).Key(row.Key).FillWidth().Children(func() {
+					a.usageModelRow(c, row)
+					if a.UsageRow == row.Key {
+						a.usageModelDetail(c, row)
 					}
-					if len(series.Rows) == 0 {
-						message = T("No token usage recorded yet. Counts appear after a finished turn.")
-					}
-					mutedText(c, message, 10).Padding(12, 8)
-				}
-				for _, row := range rows {
-					mui.Column(c).Key(row.Key).FillWidth().Children(func() {
-						a.usageModelRow(c, row)
-						if a.UsageRow == row.Key {
-							a.usageModelDetail(c, row)
-						}
-					})
-				}
-				if len(point.Rows) > usageTopModels {
-					mutedText(c, Tf("Showing top %d of %d models.", usageTopModels, len(point.Rows)), 9).Padding(6, 8)
-				}
-			})
+				})
+			}
+			if len(point.Rows) > usageTopModels {
+				mutedText(c, Tf("Showing top %d of %d models.", usageTopModels, len(point.Rows)), 9).Padding(6, 8)
+			}
+			a.usageAgents(c, point.Agents, series.Period)
 		})
 	})
 }
@@ -357,9 +356,9 @@ func usageRowExists(rows []usage.Bucket, key string) bool {
 
 const usageColumnWidth float32 = 82
 
-func (a *App) usageModelHeader(c *mui.Context) {
+func (a *App) usageTableHeader(c *mui.Context, title string) {
 	mui.Row(c).FillWidth().Gap(8).Padding(4, 8).Shrink(0).Children(func() {
-		mutedText(c, T("Model"), 9).Bold().Grow(1)
+		mutedText(c, title, 9).Bold().Grow(1)
 		for i, title := range []string{T("Tokens"), T("Input"), T("Output"), T("Cost")} {
 			width := usageColumnWidth
 			if i == 3 {
@@ -389,18 +388,7 @@ func (a *App) usageModelRow(c *mui.Context, row usage.Bucket) {
 				mutedText(c, Tf("%d models", len(row.Parts)), 9).Shrink(0)
 			}
 		})
-		values := []string{formatCount(row.Tokens.Total()), formatCount(row.Tokens.Input),
-			formatCount(row.Tokens.Output), usageCostLabel(a.Usage.CostLabel(row))}
-		for i, value := range values {
-			width := usageColumnWidth
-			if i == 3 {
-				width = 105
-			}
-			text := mui.Text(c, value).FontSize(10).Width(width).Shrink(0).TextAlign(mui.End).SingleLine()
-			if i == 3 {
-				text.Tooltip(value)
-			}
-		}
+		usageTableValues(c, row.Tokens, a.Usage.CostLabel(row))
 	})
 	if item.Clicked() {
 		a.UsageRow = row.Key
@@ -408,6 +396,63 @@ func (a *App) usageModelRow(c *mui.Context, row usage.Bucket) {
 			a.UsageRow = ""
 		}
 	}
+}
+
+func usageTableValues(c *mui.Context, tokens usage.Tokens, costs []usage.Cost) {
+	values := []string{formatCount(tokens.Total()), formatCount(tokens.Input),
+		formatCount(tokens.Output), usageCostLabel(costs)}
+	for i, value := range values {
+		width := usageColumnWidth
+		if i == 3 {
+			width = 105
+		}
+		text := mui.Text(c, value).FontSize(10).Width(width).Shrink(0).TextAlign(mui.End).SingleLine()
+		if i == 0 {
+			text.Tooltip(usageSummaryLabel(tokens) + "\n" + usageTokenBreakdown(tokens))
+		} else if i == 3 {
+			text.Tooltip(value)
+		}
+	}
+}
+
+func (a *App) usageAgents(c *mui.Context, agents []usage.AgentBucket, period string) {
+	mui.Column(c).Key("usage-agents").FillWidth().Gap(2).Padding(12, 0, 0, 0).
+		Label(T("Agent usage")).Role(mui.RoleGroup).
+		Description(T("Includes turns, subagents and one-off calls attributed to each agent.")).Children(func() {
+		mui.Text(c, T("Agent usage")).FontSize(12).Bold()
+		a.usageTableHeader(c, T("Agent"))
+		if len(agents) == 0 {
+			message := T("No agent usage recorded for this day.")
+			if period == usage.PeriodYear {
+				message = T("No agent usage recorded for this month.")
+			}
+			mutedText(c, message, 10).Padding(12, 8)
+		}
+		for _, row := range agents {
+			name := usageAgentName(row.AgentID)
+			mui.Row(c).Key("usage-agent:"+row.AgentID).FillWidth().Gap(8).Padding(5, 8).
+				Label(Tf("Usage agent: %s", name)).Role(mui.RoleGroup).
+				Description(usageSummaryLabel(row.Tokens)).Children(func() {
+				mui.Row(c).Gap(6).Grow(1).MinWidth(0).AlignItems(mui.Center).Children(func() {
+					if icon := agentIcon(row.AgentID); icon != nil {
+						mui.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(c.Theme().TextMuted).AccessHidden(true)
+					}
+					mui.Text(c, name).FontSize(11).Grow(1).MinWidth(0).SingleLine().Tooltip(name)
+				})
+				usageTableValues(c, row.Tokens, a.Usage.Costs(row.Models))
+			})
+		}
+	})
+}
+
+func usageAgentName(id string) string {
+	if name := agentIconName(id); name != "" {
+		return name
+	}
+	if id = strings.TrimSpace(id); id != "" {
+		return id
+	}
+	return T("Unknown")
 }
 
 // A row can disclose counters and original model values, but cannot edit

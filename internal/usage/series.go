@@ -13,11 +13,13 @@ type Series struct {
 }
 
 // Point is one local day in a month series or one local month in a year series.
-// Key is YYYY-MM-DD for a day and YYYY-MM for a month.
+// Key is YYYY-MM-DD for a day and YYYY-MM for a month. Rows and Agents both
+// cover every entry in this validated slot, independently of a rendered top N.
 type Point struct {
 	Key    string
 	Start  time.Time
 	Rows   []Bucket
+	Agents []AgentBucket
 	Tokens Tokens
 }
 
@@ -71,6 +73,7 @@ func (f File) Series(entries []Entry, period string, now time.Time) Series {
 	for i := range series.Points {
 		point := &series.Points[i]
 		point.Rows = f.Aggregate(byPoint[i], f.MergeModels, "")
+		point.Agents = f.AggregateAgents(byPoint[i])
 		point.Tokens = sumRows(point.Rows)
 	}
 	series.Rows = f.Aggregate(kept, f.MergeModels, "")
