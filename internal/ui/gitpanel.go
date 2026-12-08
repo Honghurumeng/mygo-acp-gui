@@ -50,6 +50,10 @@ type gitPanelState struct {
 	Changes    []git.File
 	Commits    []git.LogCommit
 
+	// BranchCommitCount is HEAD's total reachable history, independent of
+	// the loaded graph page; -1 hides an unavailable count.
+	BranchCommitCount int
+
 	// CommitsMore reports older commits than the graph has read. Loading one
 	// more page is CommitsBusy; CommitsErr says why it failed. CommitsGen
 	// guards that page against a full reload or a workspace change, as Gen
@@ -277,6 +281,7 @@ func (a *App) startGitLoad(workspace string, clearFeedback bool) {
 				a.Git.HasCommits = false
 				a.Git.Staged, a.Git.Changes = nil, nil
 				a.Git.Commits = nil
+				a.Git.BranchCommitCount = -1
 				a.Git.CommitsMore = false
 				a.Git.Stat = git.DiffStat{}
 				return
@@ -289,6 +294,7 @@ func (a *App) startGitLoad(workspace string, clearFeedback bool) {
 				a.Git.HasCommits = false
 				a.Git.Staged, a.Git.Changes = nil, nil
 				a.Git.Commits = nil
+				a.Git.BranchCommitCount = -1
 				a.Git.CommitsMore = false
 				a.Git.Stat = git.DiffStat{}
 				if clearFeedback {
@@ -310,6 +316,7 @@ func (a *App) startGitLoad(workspace string, clearFeedback bool) {
 			a.Git.Staged = state.Staged()
 			a.Git.Changes = state.Changes()
 			a.Git.Commits = state.Commits
+			a.Git.BranchCommitCount = state.BranchCommitCount
 			a.Git.CommitsMore = state.HistoryMore
 			a.Git.Stat = state.Stat
 			a.pruneCommitFiles()
@@ -1226,34 +1233,53 @@ func (a *App) gitGraph(c *mui.Context) {
 	t := c.Theme()
 	busy := a.Git.Busy != "" || a.Git.Loading
 	mui.Column(c).FillHeight().BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-		mui.Row(c).Gap(2).AlignItems(mui.Center).Padding(4, 8, 4, 8).Children(func() {
-			a.gitToolButton(c, T("Fetch"), T("Fetch from the remote"), busy, func() {
-				a.runGitAction("Fetch", true, func(ctx context.Context, root string) error {
-					return git.Fetch(ctx, root)
+		mui.Row(c).FillWidth().Gap(6).AlignItems(mui.Start).Padding(4, 8, 4, 8).Children(func() {
+			// Give the total its own right-hand space. At narrow widths or
+			// larger fonts, wrap the actions instead of clipping the count.
+			mui.Row(c).Grow(1).Basis(0).MinWidth(0).Wrap().Gap(2).AlignItems(mui.Center).Children(func() {
+				a.gitToolButton(c, T("Fetch"), T("Fetch from the remote"), busy, func() {
+					a.runGitAction("Fetch", true, func(ctx context.Context, root string) error {
+						return git.Fetch(ctx, root)
+					})
+				})
+				a.gitToolButton(c, T("Pull"), T("Pull the current branch; uses a same-named remote branch when it has no upstream"), busy, func() {
+					a.runGitAction("Pull", true, func(ctx context.Context, root string) error {
+						return git.PullBranch(ctx, root)
+					})
+				})
+				a.gitToolButton(c, T("Push"), T("Push the current branch; sets its upstream when it has none"), busy, func() {
+					a.runGitAction("Push", true, func(ctx context.Context, root string) error {
+						return git.PushBranch(ctx, root)
+					})
+				})
+				a.gitToolButton(c, T("Refresh"), T("Reload status and graph"), busy, func() {
+					a.startGitLoad(a.Git.Workspace, true)
+				})
+				a.gitToolButton(c, T("Undo"), T("Undo the last commit (soft reset); its message goes back to the commit box"), busy || !a.Git.HasCommits, func() {
+					a.runGitActionResult("Undo last commit", true, git.UndoLastCommit)
 				})
 			})
-			a.gitToolButton(c, T("Pull"), T("Pull the current branch; uses a same-named remote branch when it has no upstream"), busy, func() {
-				a.runGitAction("Pull", true, func(ctx context.Context, root string) error {
-					return git.PullBranch(ctx, root)
-				})
-			})
-			a.gitToolButton(c, T("Push"), T("Push the current branch; sets its upstream when it has none"), busy, func() {
-				a.runGitAction("Push", true, func(ctx context.Context, root string) error {
-					return git.PushBranch(ctx, root)
-				})
-			})
-			a.gitToolButton(c, T("Refresh"), T("Reload status and graph"), busy, func() {
-				a.startGitLoad(a.Git.Workspace, true)
-			})
-			a.gitToolButton(c, T("Undo"), T("Undo the last commit (soft reset); its message goes back to the commit box"), busy || !a.Git.HasCommits, func() {
-				a.runGitActionResult("Undo last commit", true, git.UndoLastCommit)
-			})
+			a.gitGraphCommitCount(c)
 		})
 		mui.Scroll(c).Grow(1).Padding(5, 0, 8, 6).TrackScroll(&a.Git.GraphScroll).Children(func() {
 			a.gitGraphBody(c)
 		})
 		a.autoLoadMoreCommits()
 	})
+}
+
+// gitGraphCommitCount is the toolbar's right-aligned current-branch total.
+// A refresh hides the old number until HEAD's new count has been read.
+func (a *App) gitGraphCommitCount(c *mui.Context) {
+	if a.Git.Loading || a.Git.BranchCommitCount < 0 {
+		return
+	}
+	label := Tf("%d commits", a.Git.BranchCommitCount)
+	if a.Git.BranchCommitCount == 1 {
+		label = T("1 commit")
+	}
+	mutedText(c, label, a.gitFont(8)).SingleLine().Shrink(0).MarginTop(4).
+		Tooltip(T("Total commits reachable from HEAD, including merged history"))
 }
 
 // autoLoadMoreCommits reads the next page once the history is scrolled near

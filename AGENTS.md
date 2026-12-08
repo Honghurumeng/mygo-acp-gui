@@ -28,7 +28,7 @@
 - `docs/design/mermaid.md`：Markdown 里的 Mermaid 图表：streameraid / go-mermaid SVG、主题调色板、尺寸、缓存、回退。
 - `docs/design/multi-session.md`：pi / Command Code / OpenCode 单进程多会话能力调查与结论。
 - `docs/design/group-chat.md`：Grok Bot 群聊调研、共享事件日志 + 每 Bot 独立 runtime 的推断，以及本应用群聊 MVP（路由、handoff、权限、成本）。
-- `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、提交、fetch/pull/push）与 Files 文件树（懒加载、Git 状态、右键、拖动移动）。
+- `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、当前分支提交总数、提交、fetch/pull/push）与 Files 文件树（懒加载、Git 状态、右键、拖动移动）。
 - `docs/design/tasks.md`：右侧 Tasks 面板、任务持久化、串行执行/检查双 agent、成功提交与失败回滚。
 - `docs/design/usage.md`：Settings 下方的本月/本年日历堆叠图、hover 日/月前 10 行明细与同范围 Agent 汇总、独立用量设置（模型分组含价格/模型分配两页）、模型冒号标签解析、usage.json v2 设置与只读 archive 账本、缓存失效。
 - `docs/design/components.md`：本地 UI 组件层（widgets.go 样式、components.go 有状态组件、图标子集）、交互约定。

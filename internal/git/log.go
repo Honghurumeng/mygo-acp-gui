@@ -151,6 +151,17 @@ func readCommits(ctx context.Context, root string, limit int) ([]LogCommit, bool
 	return commits, more, nil
 }
 
+// readBranchCommitCount counts HEAD's full reachable history, not the
+// bounded graph (which also includes other local branches and remote refs).
+func readBranchCommitCount(ctx context.Context, root string) (int, error) {
+	out, err := run(ctx, root, []string{"GIT_OPTIONAL_LOCKS=0"},
+		"rev-list", "--count", "HEAD")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(out)))
+}
+
 // readIncoming lists the commits the current branch's upstream has and HEAD
 // does not: what a fetch downloaded and a pull would integrate. A branch
 // without an upstream, or a detached HEAD, has none. The read is best effort:

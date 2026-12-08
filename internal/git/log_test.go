@@ -244,12 +244,18 @@ func TestReadCommitsReadsPages(t *testing.T) {
 	if len(state.Commits) != 2 || !state.HistoryMore {
 		t.Errorf("LoadHistory page = %d commits, more = %v", len(state.Commits), state.HistoryMore)
 	}
+	if state.BranchCommitCount != total {
+		t.Errorf("first page's branch total = %d, want %d", state.BranchCommitCount, total)
+	}
 	state, err = LoadHistory(ctx, dir, total)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(state.Commits) != total || state.HistoryMore {
 		t.Errorf("LoadHistory full = %d commits, more = %v", len(state.Commits), state.HistoryMore)
+	}
+	if state.BranchCommitCount != total {
+		t.Errorf("full history's branch total = %d, want %d", state.BranchCommitCount, total)
 	}
 }
 

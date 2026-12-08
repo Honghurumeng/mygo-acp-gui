@@ -90,6 +90,11 @@ type State struct {
 	Behind     int
 	HasCommits bool
 	Files      []File
+	// BranchCommitCount is the total number of commits reachable from HEAD,
+	// including merged history, independent of the graph's page and other
+	// refs. It is 0 before the first commit, and -1 when unavailable or when
+	// LoadStatus did not request it.
+	BranchCommitCount int
 	// Ignored lists workspace paths Git ignores, slash-separated and relative
 	// to Root. A directory is listed once, without a trailing slash, so the
 	// whole subtree counts as ignored. Only LoadStatus fills it; the Git panel
@@ -179,6 +184,16 @@ func LoadHistory(ctx context.Context, workspace string, limit int) (State, error
 		}
 		state.Commits = commits
 		state.HistoryMore = more
+		// The total is cosmetic: a failing count must not hide the graph or
+		// pretend the branch has no commits.
+		state.BranchCommitCount = -1
+		if count, err := readBranchCommitCount(ctx, root); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return State{}, ctxErr
+			}
+		} else {
+			state.BranchCommitCount = count
+		}
 	}
 	return state, nil
 }
@@ -207,13 +222,14 @@ func LoadStatus(ctx context.Context, workspace string) (State, error) {
 	// cost the statuses: the panel just shows every path as tracked.
 	ignored, _ := readIgnored(ctx, root)
 	return State{
-		Root:       root,
-		Branch:     status.branch,
-		Ahead:      status.ahead,
-		Behind:     status.behind,
-		HasCommits: status.hasCommits,
-		Files:      status.files,
-		Ignored:    ignored,
+		Root:              root,
+		Branch:            status.branch,
+		Ahead:             status.ahead,
+		Behind:            status.behind,
+		HasCommits:        status.hasCommits,
+		Files:             status.files,
+		BranchCommitCount: -1,
+		Ignored:           ignored,
 	}, nil
 }
 

@@ -43,6 +43,9 @@ func TestGitPanelPromptsForRepositoryAndInitializes(t *testing.T) {
 	if !tt.HasText("No commits yet.") {
 		t.Errorf("empty repository graph hint missing; texts: %q", tt.Texts())
 	}
+	if app.Git.BranchCommitCount != 0 || !tt.HasText("0 commits") {
+		t.Errorf("empty repository count = %d; texts: %q", app.Git.BranchCommitCount, tt.Texts())
+	}
 }
 
 func TestGitPanelPromptsWhenGitIsMissing(t *testing.T) {
@@ -219,6 +222,9 @@ func TestGitPanelStagesAndCommits(t *testing.T) {
 	}
 	if len(app.Git.Commits) != 1 || app.Git.Commits[0].Lane != 0 {
 		t.Errorf("commits = %+v", app.Git.Commits)
+	}
+	if app.Git.BranchCommitCount != 1 || !tt.HasText("1 commit") {
+		t.Errorf("new commit count = %d; texts: %q", app.Git.BranchCommitCount, tt.Texts())
 	}
 }
 
@@ -744,6 +750,10 @@ func TestGitPanelPagesThroughHistory(t *testing.T) {
 	if !app.Git.CommitsMore {
 		t.Fatalf("the first page does not report older commits: %d commits", len(app.Git.Commits))
 	}
+	if app.Git.BranchCommitCount != total || !tt.HasText(fmt.Sprintf("%d commits", total)) {
+		t.Errorf("first page count = %d, want full branch total %d; texts: %q",
+			app.Git.BranchCommitCount, total, tt.Texts())
+	}
 	if newest := app.Git.Commits[0].Message; newest != fmt.Sprintf("history %d", total) {
 		t.Errorf("newest commit = %q", newest)
 	}
@@ -760,6 +770,9 @@ func TestGitPanelPagesThroughHistory(t *testing.T) {
 	})
 	if app.Git.CommitsMore {
 		t.Error("the complete history still reports older commits")
+	}
+	if app.Git.BranchCommitCount != total {
+		t.Errorf("pagination changed the branch total to %d, want %d", app.Git.BranchCommitCount, total)
 	}
 	if oldest := app.Git.Commits[total-1].Message; oldest != "history 1" {
 		t.Errorf("oldest commit = %q, want history 1", oldest)

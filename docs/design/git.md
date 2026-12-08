@@ -21,6 +21,9 @@
   包含 commit 输入框、提示行和暂存/更改列表，而不只是列表：输入框长高、提交后出现 Notice、刷新后 Notice 消失时，
   只让列表让位，分割线和图表都不动（否则提交/刷新会把分割线推上推下）。列表用 `Grow(1)` 吃上半区剩下的高度，
   拖动到最小的 10 DIP 时输入框会被裁掉，把分割线拖回来即可恢复。
+- 图表工具栏左侧为 Fetch / Pull / Push / Refresh / Undo，右上角以灰色文字显示当前分支的提交总数：
+  英文 `N commits`（单数 `1 commit`），中文 `N 个提交`，字号跟随 Git 面板设置。
+  默认单行；窄面板或大字号下只让左侧按钮折行，总数固定在第一行右侧，不挤出面板。
 - 状态区在 workspace 切换时立即清空并异步重读，避免显示上一个仓库的内容。
 
 ## 探测与提示
@@ -50,6 +53,11 @@
   和 Stage all / Unstage all 不被滚动条盖住。
 - 图表用 `git log --topo-order --all -n <limit+1> --pretty=format:%H%x1f%P%x1f%an%x1f%s%x1f%D%x1f%cI` 读一页（`internal/git.CommitPageSize` = 80；`limit` 是当前要读的条数，多读 1 条用于判断还有没有更旧的提交），解析成 `internal/git.LogCommit`（hash、parents、author、subject、refs、committer time），由 `internal/git` 计算 lane，界面由 `internal/ui/gitgraph.go` 自绘泳道、分支/标签芯片和提交行。
   不用通用提交图组件：它的行高固定、行不可点，没法缩间距或插入文件列表。
+- 当前分支提交总数单独用 `git rev-list --count HEAD` 读取，包含 HEAD 可追溯的全部父链和已合并历史，
+  每个提交只计一次；不是 `--all` 的所有分支总和，也不是图表已加载的行数。detached HEAD 同样按当前 HEAD 统计，
+  unborn 分支显示 0。结果为 `State.BranchCommitCount`，完整刷新、切换分支、提交/撤销及其他操作后一起重读；
+  续读图表页不改变总数。读取中隐藏旧值，计数命令失败时用 -1 表示不可用并隐藏数字，不阻塞图表；
+  `LoadStatus` 不执行计数，保持 Files 面板的轻量读取。
 - 历史分页：首次只读一页，滚到列表底部（距底 2 行以内）自动异步续读下一页，列表在当前位置追加；滚不动时用列表末尾的 `Load more` 按钮，读取中显示 spinner 和 `Loading more commits…`，失败在页脚显示 git 错误和 `Retry`。
   续读只替换 `Commits`/`CommitsMore`，不动状态、暂存列表、分割线和滚动位置；`CommitsGen` 守卫旧页，全量刷新（Refresh、焦点、提交、动作完成）会让在途的页结果失效。
   Refresh / 焦点 / 提交后的完整读取按“已加载条数”取历史（至少一页），不会把已滚到 300 条的图缩回 80 条；切换 workspace 才回到一页。
@@ -208,6 +216,10 @@
 go test ./internal/git -v
 go test ./internal/ui -run 'TestGitPanel' -v -count=1
 ```
+
+提交总数测试覆盖首提交前的 0、完整历史与分页无关、只计当前分支而非全部 refs、合并历史去重、detached HEAD、
+其他 refs 存在时的 unborn 分支、计数失败仍保留图表、切换分支/提交/撤销后更新、workspace 切换后清空，
+以及中英文、220/300 DIP 面板与 100%/150% 字号下右上角对齐且不与按钮重叠。
 
 `internal/git` 测试覆盖状态/重命名解析、分支头解析、init、stage/unstage（含 `UnstageAll` 和首提交前）、commit、首提交撤销、discard all（已暂存/未暂存/未跟踪/首提交前、忽略文件保留）、嵌套工作区，以及 diff 两侧（未暂存/已暂存/未跟踪/新增/删除/重命名、二进制与超大文件、越界路径）、提交日志解析（含 committer time、HEAD 标记）、refs 解析、fetch 未 pull 的 `Incoming` 标记与 pull 后清除、未 push 的 `Unpushed` 标记与 push 后清除（含无 upstream 回退与无 remote 不标记）、commit 文件列表与提交 diff 两侧（首提交/单文件/重命名/删除）、提交文件数与增删行数统计、merge 的 lane 分配与 8 lane 上限、父提交必须在子提交之后、本地分支读取/新建/切换（含 unborn 分支与非法名字）、`SwitchBranchCarryingChanges` 的干净/冲突恢复、新分支首次 `PushBranch` 自动设置 upstream、无 upstream 时 `PullBranch` 匹配同名远端分支；`TestFetchPullPushAndUnstageAll` 用临时 bare remote 跑通 Fetch/Pull/Push/UnstageAll；UI 测试覆盖无仓库提示与 init、无 git 提示、窗口获得焦点后刷新、一轮对话结束后刷新、Stage all + Commit 全链路、Fetch/Pull/Push/Undo/Unstage all 按钮与 notice、Discard all 确认/取消与位置（含确认时后台刷新进行中也不吞点击）、切 tab 不打断进行中的操作、分割线不随更长的 commit 输入框和出现/消失的提示行上下移动（列表让位）、共享卡片打开（位于 Git 面板左侧、面板仍可见、点外部关闭）、响应式布局（窄卡片
 Unified/宽卡片 Split、点阈值宽度）、未暂存文件编辑保存、暂存与历史只读、fetch 后 `↓N` 芯片与描边远端芯片、pull 后芯片和徽标消失、未推送提交的紫色圆点与 push 后恢复 lane 色，以及二进制报错、提交图渲染与窄面板裁剪、点击提交展开/收起文件列表、从展开列表打开提交 diff、hover 详情卡（位于图表左侧、无短 hash/父提交、含文件与行数统计）与复制 hash、提交右键创建分支（不切换、非法名留在对话框）、Git 标题行和 composer 草稿的分支选择器、切换失败时完整显示错误（含 `Aborting`）与 `Stash & switch` 三步说明、切换失败后列表仍可见、`Stash & switch` 携带本地修改切换（含冲突留 stash 的完整警告与 `git stash drop` 提示）、切换后面板/芯片刷新、新分支首次 Push 设置 upstream。
