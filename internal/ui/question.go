@@ -163,21 +163,15 @@ func (a *App) questionOption(c *mui.Context, p *permissionPrompt, option askQues
 	if label == "" {
 		label = option.OptionID
 	}
-	button := mui.ButtonBase(c).FillWidth().AlignItems(mui.Start).Padding(7, 10).Radius(8).
-		Border(1, t.Border).Label(label)
-	fill := t.Background
-	switch {
-	case button.Pressed():
-		fill = t.SurfacePressed
-	case button.Hovered():
-		fill = t.SurfaceHover
-	}
-	button.Background(fill)
+	// This row already reserved a 1 DIP border, so keep its wrapping
+	// geometry and padding while replacing only the host-aware decoration.
+	button := mui.ButtonBase(c).FillWidth().AlignItems(mui.Start).Padding(7, 10).Radius(8).Label(label)
+	styleQuietButton(c, button, t.Surface)
 	button.Children(func() {
 		mui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			mui.Text(c, label).FontSize(a.composerFont(11)).Bold()
 			if option.Description != "" {
-				mutedText(c, option.Description, a.composerFont(9))
+				mui.Text(c, option.Description).FontSize(a.composerFont(9))
 			}
 		})
 	})

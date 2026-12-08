@@ -120,7 +120,10 @@ func codeBlock(c *mui.Context, lang, code, title string) mui.Element {
 // button.
 func copyButton(c *mui.Context, code string) mui.Element {
 	t := c.Theme()
-	b := buttonBase(c, T("Copy")).Gap(6).Border(1, t.Border).Background(t.Surface)
+	b := buttonBase(c, T("Copy")).Gap(6)
+	// codeBlock's title bar is SurfaceHover, not Surface. Reuse the same
+	// host-aware states without changing the Local identity or copy feedback.
+	styleQuietButton(c, b, t.SurfaceHover)
 	copied := mui.Local(b, "copied", func() bool { return false })
 	until := mui.Local(b, "until", func() time.Time { return time.Time{} })
 	if *copied {

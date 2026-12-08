@@ -360,7 +360,7 @@ func (a *App) savedSessionRow(c *mui.Context, item savedSession) {
 						a.SavedMenuOpen = ""
 						a.setArchivedShow(item.AgentID, item.SessionID, true)
 					}
-				} else if quietButton(c, T("Delete")).FillWidth().FontSize(a.workspaceFont(11)).TextColor(t.Danger).Clicked() {
+				} else if dangerButton(c, T("Delete")).FillWidth().FontSize(a.workspaceFont(11)).Clicked() {
 					open = false
 					a.SavedMenuOpen = ""
 					a.hideArchivedRecord(item.AgentID, item.SessionID, item.Cwd, item.Title)

@@ -453,26 +453,15 @@ func (a *App) fileHeaderLine() (string, string) {
 	return truncate(line, 36), tip
 }
 
-// fileIconButton is the header's icon-only action. It uses buttonBase like
-// the rail buttons and keeps a full-sentence label for tests and assistive
-// technology.
+// fileIconButton is the header's outlined icon-only action, distinct from
+// the rail's special look. Its fixed footprint and full-sentence label stay
+// intact; the icon inherits safe ink and MyGo dims disabled controls once.
 func (a *App) fileIconButton(c *mui.Context, icon *mui.SVG, label string, disabled bool) bool {
 	t := c.Theme()
 	b := buttonBase(c, label).Size(22, 22).Center().Tooltip(label).Disabled(disabled)
-	fill := t.Surface
-	switch {
-	case b.Pressed():
-		fill = t.SurfacePressed
-	case b.Hovered():
-		fill = t.SurfaceHover
-	}
-	b.Background(fill)
-	fg := t.TextMuted
-	if disabled {
-		fg = fg.Alpha(0.5)
-	}
+	styleQuietButton(c, b, t.Surface)
 	b.Children(func() {
-		mui.Icon(c, icon).Size(14, 14).TextColor(fg)
+		mui.Icon(c, icon).Size(14, 14)
 	})
 	return b.Clicked()
 }

@@ -241,8 +241,7 @@ func (a *App) workspaceGroup(c *mui.Context, workspace string) {
 					}
 					return
 				}
-				if quietButton(c, T("Remove workspace")).FillWidth().FontSize(a.workspaceFont(11)).
-					TextColor(t.Danger).Clicked() {
+				if dangerButton(c, T("Remove workspace")).FillWidth().FontSize(a.workspaceFont(11)).Clicked() {
 					open = false
 					a.removeWorkspace(workspace)
 				}
@@ -324,7 +323,9 @@ func (a *App) conversationRow(c *mui.Context, chat *Chat) {
 			a.selectChat(chat)
 		}
 
-		menu := menuTrigger(c, Tf("Conversation actions for %s", chat.name()), background, a.workspaceFont(11))
+		// Keep the row's selection/finished tint in the menu fill, but the
+		// menu is the row button's sibling: its actual exterior is Surface.
+		menu := tintedMenuTrigger(c, Tf("Conversation actions for %s", chat.name()), background.Over(t.Surface), t.Surface, a.workspaceFont(11))
 		if menu.Clicked() {
 			chat.MenuOpen = !chat.MenuOpen
 		}
@@ -334,13 +335,13 @@ func (a *App) conversationRow(c *mui.Context, chat *Chat) {
 					chat.MenuOpen = false
 					a.openRename(chat)
 				}
-				forceStop := quietButton(c, T("Force stop")).FillWidth().FontSize(a.workspaceFont(11))
+				forceStop := dangerButton(c, T("Force stop")).FillWidth().FontSize(a.workspaceFont(11))
 				forceStop.Disabled(!chat.canForceStop())
 				if forceStop.Clicked() {
 					chat.MenuOpen = false
 					a.openForceStop(chat)
 				}
-				if quietButton(c, T("Delete")).FillWidth().FontSize(a.workspaceFont(11)).TextColor(t.Danger).Clicked() {
+				if dangerButton(c, T("Delete")).FillWidth().FontSize(a.workspaceFont(11)).Clicked() {
 					chat.MenuOpen = false
 					a.removeChat(chat)
 				}
@@ -480,24 +481,15 @@ func (a *App) sidebarStatus(c *mui.Context) {
 	})
 }
 
-// sidebarFooterButton is one icon button of the sidebar's footer: the same
-// 8 DIP pill as the gear, filled only while pressed or hovered. label is the
-// tooltip and the accessible name, so tests and assistive technology find the
-// action by a sentence rather than by a glyph.
+// sidebarFooterButton is one outlined quiet icon button of the sidebar's
+// footer. Padding includes its 1 DIP border in the original 28 × 24 footprint;
+// label remains both the tooltip and accessible name.
 func (a *App) sidebarFooterButton(c *mui.Context, icon *mui.SVG, label string, action func()) {
-	t := c.Theme()
-	b := buttonBase(c, label).Padding(5, 7).Radius(8).Shrink(0)
-	switch {
-	case b.Pressed():
-		b.Background(t.SurfacePressed)
-	case b.Hovered():
-		b.Background(t.SurfaceHover)
-	default:
-		b.Background(t.Background)
-	}
+	b := buttonBase(c, label).Padding(4, 6).Radius(8).Shrink(0)
+	styleQuietButton(c, b, c.Theme().Surface)
 	b.Label(label).Tooltip(label)
 	b.Children(func() {
-		mui.Icon(c, icon).Size(14, 14).TextColor(t.TextMuted)
+		mui.Icon(c, icon).Size(14, 14)
 	})
 	if b.Clicked() {
 		action()

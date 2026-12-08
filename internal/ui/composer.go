@@ -217,9 +217,17 @@ func (a *App) modeChip(c *mui.Context, chat *Chat) {
 			for _, mode := range modes {
 				mode := mode
 				item := mui.ButtonBase(c).FillWidth().Padding(4, 8).Radius(6)
-				if mode.ID == currentID {
-					item.Background(c.Theme().Surface)
+				t := c.Theme()
+				fill := t.Background
+				switch {
+				case item.Pressed():
+					fill = t.SurfacePressed
+				case item.Hovered():
+					fill = t.SurfaceHover
+				case mode.ID == currentID:
+					fill = t.Surface
 				}
+				item.Background(fill).TextColor(controlTextColor(t.Text, fill))
 				item.Children(func() {
 					mui.Text(c, modeLabel(mode)).FontSize(a.composerFont(11)).SingleLine()
 				})
@@ -284,27 +292,22 @@ func (a *App) autoApproveChip(c *mui.Context, chat *Chat) {
 	if on {
 		state = T("On")
 	}
-	chip := a.composerControl(chipBase(c).Padding(3, 7)).Shrink(0).
-		Label(Tf("Auto-approve permissions: %s", state))
+	chip := a.composerControl(chipBase(c).Padding(2, 6)).Shrink(0).
+		Label(Tf("Auto-approve permissions: %s", state)).Role(mui.RoleSwitch).Checked(on)
+	colors := quietButtonColors(t, t.Surface, buttonStateOf(chip), c.Preferences().HighContrast)
 	if on {
-		fill := t.Accent.Alpha(0.14)
-		switch {
-		case chip.Pressed():
-			fill = t.Accent.Alpha(0.24)
-		case chip.Hovered():
-			fill = t.Accent.Alpha(0.19)
-		}
-		chip.Background(fill)
+		// This is a persistent switch, so keep its selected accent even
+		// while the window is inactive, with the same safe ink as choices.
+		colors = accentButtonColors(t, t.Surface, buttonStateOf(chip), c.Preferences().HighContrast)
 	}
+	styleButtonColors(chip, colors)
 	chip.Children(func() {
 		track := mui.Box(c).Size(a.composerFont(20), a.composerFont(11)).Shrink(0)
 		track.Draw(func(p *mui.Painter, r mui.Rect) {
-			drawMiniSwitch(p, r, on, t.TextMuted.Alpha(0.45), t.Accent, t.Background, t.AccentText)
+			// Both thumb positions remain legible on the chip's actual fill.
+			drawMiniSwitch(p, r, on, colors.ink, colors.ink, colors.fill, colors.fill)
 		})
-		label := mui.Text(c, T("Auto-approve")).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
-		if on {
-			label.TextColor(t.Accent)
-		}
+		mui.Text(c, T("Auto-approve")).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
 	})
 	chip.Tooltip(T("Automatically approve Antigravity permission requests"))
 	chip.Disabled(chat.taskActive)
@@ -363,7 +366,7 @@ func (a *App) modelChip(c *mui.Context, chat *Chat) {
 		agentBadge(c, chat.Agent.ID, 11)
 		mui.Text(c, model).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
 		if thinking != "" {
-			a.composerCaption(c, "· "+thinking).Shrink(0)
+			mui.Text(c, "· "+thinking).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
 		}
 	})
 	chip.Tooltip(T("Agent, provider, model and thinking"))
@@ -560,18 +563,22 @@ func (a *App) modelColumn(c *mui.Context, title string, build func(*mui.Context)
 func (a *App) modelItem(c *mui.Context, label string, selected, disabled bool) mui.Element {
 	t := c.Theme()
 	item := mui.ButtonBase(c).FillWidth().Gap(4).Padding(3, 6).Radius(6).Justify(mui.Start).Disabled(disabled)
+	fill := t.Background
 	switch {
+	case item.Pressed():
+		fill = t.SurfacePressed
 	case selected:
-		item.Background(t.SurfaceHover)
+		fill = t.SurfaceHover
 	case item.Hovered():
-		item.Background(t.Surface)
+		fill = t.Surface
 	}
+	item.Background(fill).TextColor(controlTextColor(t.Text, fill))
 	item.Children(func() {
 		// The column is as wide as its content, so a long model name shows
 		// in full instead of being cut with an ellipsis.
 		mui.Text(c, label).FontSize(a.composerFont(10)).SingleLine()
 		if selected {
-			mui.Text(c, "✓").FontSize(a.composerFont(9)).TextColor(t.Accent)
+			mui.Text(c, "✓").FontSize(a.composerFont(9)).TextColor(controlTextColor(t.Accent, fill))
 		}
 	})
 	return item

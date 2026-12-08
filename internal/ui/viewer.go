@@ -205,11 +205,9 @@ func (a *App) viewerHeader(c *mui.Context, spec viewerSpec, state *viewerCardSta
 				continue
 			}
 			active := spec.Mode == mode
-			b := quietButton(c, viewerModeLabel(mode)).FontSize(a.gitFont(9))
+			b := choiceButton(c, viewerModeLabel(mode), active).FontSize(a.gitFont(9)).
+				Role(mui.RoleTab).AccessSelected(active)
 			b.Label(viewerModeAction(mode)).Tooltip(viewerModeTooltip(mode))
-			if active {
-				b.Background(t.Accent.Alpha(0.14)).TextColor(t.Accent)
-			}
 			if b.Clicked() && spec.OnMode != nil && !active {
 				spec.OnMode(mode)
 			}

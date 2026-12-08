@@ -205,8 +205,10 @@ func (a *App) branchPopover(c *mui.Context, anchor mui.Element, state *branchPic
 					if state.SwitchFailed != "" {
 						name := state.SwitchFailed
 						carry := quietButton(c, T("Stash & switch")).Label("Stash local changes and switch to " + name).
-							FontSize(font(8)).TextColor(t.Warning).
+							FontSize(font(8)).
 							Tooltip(T("Stash staged, unstaged and untracked changes, switch, then restore them. A conflicting restore keeps them in stash@{0}."))
+						fill := quietButtonColors(t, t.Background, buttonStateOf(carry), c.Preferences().HighContrast).fill
+						carry.TextColor(controlTextColor(t.Warning, fill))
 						carry.Disabled(disabled || state.Busy != "")
 						if carry.Clicked() && !disabled && state.Busy == "" {
 							onSwitch(name, true)
@@ -237,9 +239,14 @@ func (a *App) branchPopover(c *mui.Context, anchor mui.Element, state *branchPic
 						selected := branch.Current || branch.Name == current
 						item := mui.ButtonBase(c).FillWidth().Gap(6).Padding(4, 8).
 							Radius(6).Justify(mui.Start)
-						if selected {
-							item.Background(t.SurfaceHover)
+						fill := t.Background
+						switch {
+						case item.Pressed():
+							fill = t.SurfacePressed.Over(t.Background)
+						case selected || item.Hovered():
+							fill = t.SurfaceHover.Over(t.Background)
 						}
+						item.Background(fill).TextColor(controlTextColor(t.Text, fill))
 						label := Tf("Switch to branch %s", branch.Name)
 						if selected {
 							label = Tf("Current branch %s", branch.Name)
@@ -249,10 +256,10 @@ func (a *App) branchPopover(c *mui.Context, anchor mui.Element, state *branchPic
 							mui.Text(c, truncate(branch.Name, 30)).FontSize(font(10)).
 								Grow(1).MinWidth(0).SingleLine()
 							if branch.Upstream != "" {
-								mutedText(c, "→ "+truncate(branch.Upstream, 18), font(8)).Shrink(0)
+								mutedText(c, "→ "+truncate(branch.Upstream, 18), font(8)).TextColor(controlTextColor(t.TextMuted, fill)).Shrink(0)
 							}
 							if selected {
-								mui.Text(c, "✓").FontSize(font(9)).TextColor(t.Accent).Shrink(0)
+								mui.Text(c, "✓").FontSize(font(9)).TextColor(controlTextColor(t.Accent, fill)).Shrink(0)
 							}
 						})
 						item.Disabled(disabled || state.Busy != "")

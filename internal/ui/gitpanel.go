@@ -592,24 +592,23 @@ func (a *App) gitHeaderLine() (string, string) {
 
 // gitHeaderBranch makes the header's "repo · branch" line the branch
 // picker: the panel is 300 DIP wide, so a separate branch button would cost a
-// row. The line keeps its muted look until the pointer rests on it.
+// row. A compact host-aware outline makes the existing line an obvious action.
 func (a *App) gitHeaderBranch(c *mui.Context, line, tip string) {
 	t := c.Theme()
 	state := &a.Git.BranchPicker
-	button := buttonBase(c, T("Switch Git branch")).Padding(0, 0).Radius(4)
+	button := buttonBase(c, T("Switch Git branch")).Padding(0, 2).Radius(4).MinWidth(0)
 	if tip != "" {
 		button.Tooltip(tip + " · " + T("Click to switch branch"))
 	} else {
 		button.Tooltip(T("Click to switch branch"))
 	}
-	if button.Hovered() || state.Open {
-		button.Background(t.SurfaceHover)
+	visual := buttonStateOf(button)
+	if state.Open && visual == buttonNormal {
+		visual = buttonHover
 	}
+	styleButtonColors(button, quietButtonColors(t, t.Surface, visual, c.Preferences().HighContrast))
 	button.Children(func() {
-		text := a.gitCaption(c, line)
-		if button.Hovered() || state.Open {
-			text.TextColor(t.Text)
-		}
+		mui.Text(c, line).FontSize(a.gitFont(9)).SingleLine()
 	})
 	if button.Clicked() {
 		a.toggleBranchPicker(state, a.Git.RepoRoot)

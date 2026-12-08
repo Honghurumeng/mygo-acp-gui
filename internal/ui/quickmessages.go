@@ -63,8 +63,7 @@ func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) 
 	button.Disabled(!chat.canType())
 	button.Children(func() {
 		mui.Icon(c, messagesSquareIcon).
-			Size(a.composerFont(13), a.composerFont(13)).
-			TextColor(t.TextMuted)
+			Size(a.composerFont(13), a.composerFont(13))
 	})
 	if button.Clicked() {
 		chat.QuickMessagesOpen = !chat.QuickMessagesOpen
@@ -101,13 +100,19 @@ func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) 
 					item := mui.ButtonBase(c).FillWidth().Gap(8).AlignItems(mui.Center).
 						Justify(mui.Start).Padding(4, 8).Radius(6).
 						Label(Tf("Insert quick message: %s", title))
-					if item.Hovered() {
-						item.Background(t.Surface)
+					fill := t.Background
+					switch {
+					case item.Pressed():
+						fill = t.SurfacePressed
+					case item.Hovered():
+						fill = t.Surface
 					}
+					item.Background(fill).TextColor(controlTextColor(t.Text, fill))
 					item.Children(func() {
 						mui.Text(c, truncate(title, 30)).
 							FontSize(a.composerFont(10)).MaxWidth(180).Shrink(0).SingleLine()
 						mutedText(c, singleLine(message.Text), a.composerFont(9)).
+							TextColor(controlTextColor(t.TextMuted, fill)).
 							Grow(1).MinWidth(0).Shrink(1).SingleLine().
 							Tooltip(message.Text)
 					})
@@ -236,8 +241,7 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 		mui.Row(c).FillWidth().Gap(8).AlignItems(mui.Center).Children(func() {
 			mui.Text(c, T("Saved quick messages")).FontSize(12).Bold()
 			mui.Spacer(c)
-			restore := quietButton(c, T("Restore built-in messages")).FontSize(9).
-				Border(1, t.Border)
+			restore := quietButton(c, T("Restore built-in messages")).FontSize(9)
 			restore.Tooltip(T("Restores all built-in messages without changing your custom messages."))
 			if restore.Clicked() {
 				a.restoreQuickMessages()
@@ -275,8 +279,7 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 					if edit.Clicked() {
 						a.editQuickMessage(i)
 					}
-					remove := quietButton(c, T("Delete")).FontSize(9).
-						TextColor(t.Danger)
+					remove := dangerButton(c, T("Delete")).FontSize(9)
 					remove.Label(Tf("Delete quick message: %s", title))
 					if remove.Clicked() {
 						a.deleteQuickMessage(i)

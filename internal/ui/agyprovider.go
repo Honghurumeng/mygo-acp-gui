@@ -173,13 +173,7 @@ func (a *App) agyProviderChoice(c *mui.Context, field, value, label string) {
 	case "tools":
 		selected = string(a.AgyProviderDraft.EffectiveTools()) == value
 	}
-	t := c.Theme()
-	choice := quietButton(c, label).FontSize(11).Role(mui.RoleRadio).AccessSelected(selected)
-	if selected {
-		choice.Background(t.Accent).TextColor(t.AccentText)
-	} else {
-		choice.Border(1, t.Border)
-	}
+	choice := choiceButton(c, label, selected).FontSize(11).Role(mui.RoleRadio).AccessSelected(selected)
 	if !choice.Clicked() {
 		return
 	}
@@ -408,7 +402,6 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 
 // agyProviderModelList draws the model ids and their reasoning input fields.
 func (a *App) agyProviderModelList(c *mui.Context) {
-	t := c.Theme()
 	entries := a.AgyProviderDraft.ModelEntries
 	mui.Column(c).Gap(1).Children(func() {
 		if len(entries) == 0 {
@@ -422,7 +415,7 @@ func (a *App) agyProviderModelList(c *mui.Context) {
 					mui.Text(c, entry.ID).
 						FontSize(10).Bold().Grow(1).MinWidth(0).Shrink(1).SingleLine().
 						Tooltip(entry.ID)
-					remove := quietButton(c, T("Remove")).FontSize(9).TextColor(t.Danger)
+					remove := dangerButton(c, T("Remove")).FontSize(9)
 					remove.Label(Tf("Remove %s from the model list", entry.ID))
 					if remove.Clicked() {
 						a.agyRemoveModel(i)

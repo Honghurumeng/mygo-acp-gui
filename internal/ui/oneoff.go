@@ -121,12 +121,12 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			} else {
 				mutedText(c, T("Using pi's default model"), 10).Grow(1)
 			}
-			refresh := quietButton(c, T("Refresh")).FontSize(10).Border(1, t.Border)
+			refresh := quietButton(c, T("Refresh")).FontSize(10)
 			refresh.Disabled(a.agentConfigBusy[agent.PiID])
 			if refresh.Clicked() {
 				a.probeAgentConfig(spec, true)
 			}
-			reset := quietButton(c, T("Use pi's default")).FontSize(10).Border(1, t.Border)
+			reset := quietButton(c, T("Use pi's default")).FontSize(10)
 			reset.Disabled(a.OneOff.Model == "" && a.OneOff.Thinking == "")
 			if reset.Clicked() {
 				a.OneOff = settings.OneOff{}

@@ -16,18 +16,12 @@ func (a *App) jumpToLatestButton(c *mui.Context, chat *Chat) {
 	button := buttonBase(c, T("Jump to latest")).
 		Padding(5, 11).
 		Radius(14).
-		Background(t.Surface).
 		BorderWidth(1).
-		BorderColor(t.Border).
 		Shadow(0, 2, 10, 0, mui.RGBA(0, 0, 0, 0.18))
-	switch {
-	case button.Pressed():
-		button.Background(t.SurfacePressed)
-	case button.Hovered():
-		button.Background(t.SurfaceHover)
-	}
+	// The existing border already contributes to its padding/footprint.
+	styleQuietButton(c, button, t.Background)
 	button.Children(func() {
-		mui.Text(c, T("↓ Latest")).FontSize(a.chatFont(10)).TextColor(t.Text)
+		mui.Text(c, T("↓ Latest")).FontSize(a.chatFont(10))
 	})
 	if button.Clicked() {
 		chat.list.ScrollToEnd()

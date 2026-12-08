@@ -60,14 +60,9 @@ func (a *App) usageSettingsDialog(c *mui.Context) {
 }
 
 func (a *App) usageTabButton(c *mui.Context, id, label string) {
-	t := c.Theme()
-	b := buttonBase(c, label).Padding(5, 10).Role(mui.RoleTab).AccessSelected(a.UsageTab == id)
-	if a.UsageTab == id {
-		b.Background(t.Accent).TextColor(t.AccentText)
-	} else if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
-	b.Children(func() { mui.Text(c, label).FontSize(11) })
+	// Subtract the new outline from the old padding to keep the footprint.
+	b := choiceButton(c, label, a.UsageTab == id).Padding(4, 9).FontSize(11).
+		Role(mui.RoleTab).AccessSelected(a.UsageTab == id)
 	if b.Clicked() {
 		a.UsageTab = id
 		a.UsageNotice = ""
@@ -95,11 +90,13 @@ func (a *App) usageGroupsTab(c *mui.Context) {
 					for i, group := range slices.Clone(a.Usage.Groups) {
 						c.Key("group:" + group.Name)
 						row := mui.Row(c).FillWidth().Gap(6).AlignItems(mui.Center).Radius(6)
+						fill := t.Background
 						if a.UsageGroupIndex == i {
-							row.Background(t.Accent.Alpha(0.12))
+							fill = t.Accent.Alpha(0.12).Over(t.Background)
 						} else if row.Hovered() {
-							row.Background(t.SurfaceHover)
+							fill = t.SurfaceHover.Over(t.Background)
 						}
+						row.Background(fill).TextColor(controlTextColor(t.Text, fill))
 						row.Children(func() {
 							edit := mui.ButtonBase(c).Grow(1).MinWidth(0).Padding(6, 8).
 								Label(Tf("Edit group: %s", group.Name))
@@ -111,9 +108,9 @@ func (a *App) usageGroupsTab(c *mui.Context) {
 									if count == 1 {
 										label = T("1 assigned model")
 									}
-									mutedText(c, label, 9)
+									mutedText(c, label, 9).TextColor(controlTextColor(t.TextMuted, fill))
 									if price := a.Usage.PriceByKey(group.Name); price != nil {
-										mutedText(c, Tf("In %s · Out %s · %s", usageRate(price.Input), usageRate(price.Output), price.CleanCurrency()), 9).SingleLine()
+										mutedText(c, Tf("In %s · Out %s · %s", usageRate(price.Input), usageRate(price.Output), price.CleanCurrency()), 9).TextColor(controlTextColor(t.TextMuted, fill)).SingleLine()
 									}
 								})
 							})

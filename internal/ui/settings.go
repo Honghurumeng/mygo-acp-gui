@@ -87,7 +87,9 @@ func (a *App) settingsCategory(c *mui.Context, id, label string) {
 	item := mui.ButtonBase(c).FillWidth().Padding(7, 10).Radius(8).Label(label)
 	switch {
 	case a.SettingsSection == id:
-		item.Background(t.Accent).TextColor(t.AccentText)
+		item.Background(t.Accent).TextColor(controlTextColor(t.AccentText, t.Accent.Over(t.Surface)))
+	case item.Pressed():
+		item.Background(t.SurfacePressed)
 	case item.Hovered():
 		item.Background(t.SurfaceHover)
 	}
@@ -176,14 +178,8 @@ func (a *App) fontScaleRow(c *mui.Context, title, note string, value *int) {
 }
 
 func (a *App) appearanceChoice(c *mui.Context, value, label string) {
-	t := c.Theme()
 	selected := normalizeAppearance(a.Appearance) == value
-	choice := quietButton(c, label).FontSize(11).Role(mui.RoleRadio).AccessSelected(selected)
-	if selected {
-		choice.Background(t.Accent).TextColor(t.AccentText)
-	} else {
-		choice.Border(1, t.Border)
-	}
+	choice := choiceButton(c, label, selected).FontSize(11).Role(mui.RoleRadio).AccessSelected(selected)
 	if choice.Clicked() {
 		a.setAppearance(value)
 	}
@@ -194,12 +190,16 @@ func (a *App) themeChoice(c *mui.Context, family themeFamily, dark bool) {
 	selected := normalizeTheme(a.Theme) == family.id
 	row := mui.ButtonBase(c).FillWidth().Gap(8).Padding(4, 6).Radius(6).
 		Role(mui.RoleRadio).Label(Tf("Theme: %s", family.name)).AccessSelected(selected)
+	fill := t.Background
 	switch {
 	case selected:
-		row.Background(t.Accent.Alpha(0.14))
+		fill = t.Accent.Alpha(0.14).Over(t.Background)
+	case row.Pressed():
+		fill = t.SurfacePressed.Over(t.Background)
 	case row.Hovered():
-		row.Background(t.SurfaceHover)
+		fill = t.SurfaceHover.Over(t.Background)
 	}
+	row.Background(fill).TextColor(controlTextColor(t.Text, fill))
 	row.Children(func() {
 		preview := themePreview(family, dark)
 		mui.Row(c).Gap(3).Shrink(0).Children(func() {
@@ -212,10 +212,10 @@ func (a *App) themeChoice(c *mui.Context, family themeFamily, dark bool) {
 			mui.Row(c).Gap(5).AlignItems(mui.Center).Children(func() {
 				mui.Text(c, T(family.name)).FontSize(11).Bold()
 				if selected {
-					mui.Text(c, "✓").FontSize(9).TextColor(t.Accent)
+					mui.Text(c, "✓").FontSize(9).TextColor(controlTextColor(t.Accent, fill))
 				}
 			})
-			mutedText(c, T(family.note), 9).SingleLine()
+			mutedText(c, T(family.note), 9).TextColor(controlTextColor(t.TextMuted, fill)).SingleLine()
 		})
 	})
 	if row.Clicked() {
@@ -258,7 +258,7 @@ func (a *App) notificationSettings(c *mui.Context) {
 			}
 		})
 		mui.Row(c).Gap(10).AlignItems(mui.Center).Children(func() {
-			test := quietButton(c, T("Send test notification")).FontSize(11).Border(1, t.Border)
+			test := quietButton(c, T("Send test notification")).FontSize(11)
 			test.Disabled(!a.NotificationsEnabled)
 			if test.Clicked() {
 				a.sendTestNotification()
@@ -341,7 +341,7 @@ func (a *App) webhookSettings(c *mui.Context) {
 	})
 
 	mui.Row(c).Gap(10).AlignItems(mui.Center).Children(func() {
-		test := quietButton(c, T("Send test message")).FontSize(11).Border(1, t.Border)
+		test := quietButton(c, T("Send test message")).FontSize(11)
 		test.Disabled(!a.Webhook.Enabled)
 		if test.Clicked() {
 			a.sendTestWebhook()
@@ -367,12 +367,17 @@ func settingsHeading(c *mui.Context, title, note string) {
 	mui.Row(c).Gap(4).AlignItems(mui.Center).Children(func() {
 		mui.Text(c, title).FontSize(12).Bold()
 		help := mui.ButtonBase(c).Size(14, 14).Center().Radius(7).
-			Border(1, t.Border).Label(Tf("Explain %s", title))
-		if help.Hovered() {
-			help.Background(t.SurfaceHover)
-		}
+			Label(Tf("Explain %s", title))
+		// Headings occur on both Background and Surface settings rows.
+		// At 14 DIP the circular 1 DIP outline has no fully covered edge
+		// pixels; a small contrast margin keeps its rendered boundary at
+		// 3:1 (3.5 in high contrast) without enlarging the existing control.
+		colors := quietButtonColors(t, t.Background, buttonStateOf(help), c.Preferences().HighContrast)
+		colors.outline = controlContrastColor(t.Border, controlBoundaryContrast(c.Preferences().HighContrast)+0.3,
+			colors.fill, t.Background, t.Surface, t.SurfaceHover)
+		styleButtonColors(help, colors)
 		help.Children(func() {
-			mui.Text(c, "?").FontSize(9).Bold().TextColor(t.TextMuted)
+			mui.Text(c, "?").FontSize(9).Bold()
 		})
 		help.Tooltip(note)
 	})

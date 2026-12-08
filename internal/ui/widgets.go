@@ -6,7 +6,12 @@
 
 package ui
 
-import mui "github.com/egoist/mygo/ui"
+import (
+	"fmt"
+	"sync"
+
+	mui "github.com/egoist/mygo/ui"
+)
 
 // mutedText is secondary text in the theme's muted color. It returns the
 // element so callers add their own size, Selectable, Grow or Tooltip.
@@ -76,10 +81,10 @@ func sunkenSurface(t *mui.Theme) mui.Color {
 	return t.Surface.Mix(mui.Color{A: 255}, amount)
 }
 
-// buttonBase is the shape every button shares, taken from the sidebar's ⋯
-// action: a compact row with 8 DIP corners and no border. It sets the label
-// of the control for assistive technology and tests; the caller adds the text
-// or icon and the fill.
+// buttonBase only supplies compact geometry and the accessible label. Lists
+// and the icon rail also use it, so outlines/fills belong to the decorators,
+// never this base. Standalone variants subtract their 1 DIP border from the
+// padding to keep the original footprint and 8 DIP corners.
 func buttonBase(c *mui.Context, label string) mui.Element {
 	b := mui.ButtonBase(c).Padding(4, 6).Radius(8)
 	if label != "" {
@@ -88,29 +93,34 @@ func buttonBase(c *mui.Context, label string) mui.Element {
 	return b
 }
 
-// quietButton is the project's default button: the ⋯ action's flat pill on
-// the window background, with a hover and pressed fill and no border.
+func styleButtonColors(b mui.Element, colors buttonColors) mui.Element {
+	// Keep the border width in every state, including inactive windows.
+	// MyGo owns focus visibility and disabled dimming; do not dim here.
+	return b.Background(colors.fill).Border(1, colors.outline).
+		TextColor(colors.ink).FocusRingColor(colors.focus)
+}
+
+// styleQuietButton decorates an already-created buttonBase, without making
+// an element or adding children. host is the actual opaque container color;
+// unknown translucent hosts fall back to composition over Surface. Explicit
+// child TextColor/Draw inks still override the inherited, corrected ink.
+func styleQuietButton(c *mui.Context, b mui.Element, host mui.Color) mui.Element {
+	return styleButtonColors(b, quietButtonColors(c.Theme(), host, buttonStateOf(b), c.Preferences().HighContrast))
+}
+
+// quietButton is a compact, lightly filled pill with a thin readable outline
+// and distinct hover/pressed states. Use styleQuietButton for a special host.
 func quietButton(c *mui.Context, label string) mui.Element {
 	b := quietButtonBase(c, label)
 	b.Children(func() { mui.Text(c, label) })
 	return b
 }
 
-// quietButtonBase is quietButton before its text: the same pill, fill and
-// hover/pressed states, for a button whose face is a drawn glyph added by
-// the caller. label still names the action for assistive technology and
-// tests.
+// quietButtonBase leaves the face to the caller; text and currentColor icons
+// inherit its state-corrected ink. The label still names the action.
 func quietButtonBase(c *mui.Context, label string) mui.Element {
-	t := c.Theme()
-	b := buttonBase(c, label)
-	fill := t.Background
-	switch {
-	case b.Pressed():
-		fill = t.SurfacePressed
-	case b.Hovered():
-		fill = t.SurfaceHover
-	}
-	return b.Background(fill).TextColor(t.Text)
+	b := buttonBase(c, label).Padding(3, 5)
+	return styleQuietButton(c, b, c.Theme().Background)
 }
 
 // signButton is a quiet button whose face is a drawn + or −, for the font
@@ -123,64 +133,81 @@ func signButton(c *mui.Context, label string, plus bool, size float32) mui.Eleme
 	return b
 }
 
-// signGlyph draws + or − with the chevron's weight: two round-capped strokes
-// through the middle of a square box, each spanning 54% of its side, so the
-// glyph buttons and the disclosure arrows read as one icon set.
-func signGlyph(c *mui.Context, size float32, plus bool) mui.Element {
-	ink := c.Theme().Text
-	arm := size * 0.27
-	stroke := max(float32(1.2), size*0.12)
-	return mui.Box(c).Size(size, size).Shrink(0).AlignSelf(mui.Center).AccessHidden(true).
-		Draw(func(p *mui.Painter, r mui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			p.StrokePolyline([][2]float32{{cx - arm, cy}, {cx + arm, cy}}, stroke, ink)
-			if plus {
-				p.StrokePolyline([][2]float32{{cx, cy - arm}, {cx, cy + arm}}, stroke, ink)
-			}
-		})
+var signGlyphIcons = parseSignGlyphIcons(12)
+var smallSignGlyphIcons sync.Map // float32 size -> [2]*mui.SVG
+
+func parseSignGlyphIcons(stroke float32) [2]*mui.SVG {
+	var icons [2]*mui.SVG
+	for i, path := range []string{"M23 50H77", "M23 50H77M50 23V77"} {
+		icons[i] = mui.MustParseSVG([]byte(fmt.Sprintf(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="%s" fill="none" stroke="currentColor" stroke-width="%g" stroke-linecap="round" stroke-linejoin="round"/></svg>`, path, stroke)))
+	}
+	return icons
 }
 
-// primaryButton is the main action's button: the same shape filled with the
-// accent, gray in a window not drawn as active as MyGo's own primary button.
+// signGlyph preserves the two round-capped strokes spanning 54% of a square,
+// with max(1.2, size*0.12) weight. SVG currentColor, unlike a captured Draw
+// color, inherits the button's corrected ink and any later host decoration.
+func signGlyph(c *mui.Context, size float32, plus bool) mui.Element {
+	icons := signGlyphIcons
+	if size > 0 && size < 10 {
+		// Only unusually small glyphs need another stroke ratio. Parse once
+		// per size, not each frame, while retaining the minimum 1.2 DIP line.
+		cached, ok := smallSignGlyphIcons.Load(size)
+		if !ok {
+			cached, _ = smallSignGlyphIcons.LoadOrStore(size, parseSignGlyphIcons(120/size))
+		}
+		icons = cached.([2]*mui.SVG)
+	}
+	index := 0
+	if plus {
+		index = 1
+	}
+	return mui.Icon(c, icons[index]).Size(size, size).Shrink(0).
+		AlignSelf(mui.Center).AccessHidden(true)
+}
+
+// primaryButton preserves the accent fills and minimally corrects each
+// state's ink. An inactive window uses the outlined neutral variant instead
+// of a Surface fill that can disappear into its container.
 func primaryButton(c *mui.Context, label string) mui.Element {
 	t := c.Theme()
-	fill, fg := t.Accent, t.AccentText
-	hover, pressed := t.AccentHover, t.AccentPressed
 	if !c.WindowActive() && t.InactiveAccent != t.Accent {
-		fill, fg = t.Surface, t.Text
-		hover, pressed = t.SurfaceHover, t.SurfacePressed
+		return quietButton(c, label)
 	}
-	b := buttonBase(c, label)
-	switch {
-	case b.Pressed():
-		fill = pressed
-	case b.Hovered():
-		fill = hover
-	}
-	b.Background(fill).TextColor(fg)
+	b := buttonBase(c, label).Padding(3, 5)
+	styleButtonColors(b, accentButtonColors(t, t.Background, buttonStateOf(b), c.Preferences().HighContrast))
 	b.Children(func() { mui.Text(c, label) })
 	return b
 }
 
-// dangerButton is a destructive action: the quiet shape with the theme's
-// danger color for its text, flat like every other button.
-func dangerButton(c *mui.Context, label string) mui.Element {
-	return quietButton(c, label).TextColor(c.Theme().Danger)
+// choiceButton is a complete text button for a persistent choice, not a main
+// action. Selection keeps its accent even in an inactive window. The caller
+// adds Role/AccessSelected (tab, radio, etc.) appropriate to its semantics.
+func choiceButton(c *mui.Context, label string, selected bool) mui.Element {
+	if !selected {
+		return quietButton(c, label)
+	}
+	b := buttonBase(c, label).Padding(3, 5)
+	styleButtonColors(b, accentButtonColors(c.Theme(), c.Theme().Background, buttonStateOf(b), c.Preferences().HighContrast))
+	b.Children(func() { mui.Text(c, label) })
+	return b
 }
 
-// chipBase is the clickable pill used in the composer for the model, mode,
-// usage and branch chips: the buttons' shape, a little tighter.
+// dangerButton uses the quiet fill with hue-preserving, contrast-corrected
+// danger ink and outline, rather than the palette's untested raw red.
+func dangerButton(c *mui.Context, label string) mui.Element {
+	b := buttonBase(c, label).Padding(3, 5)
+	styleButtonColors(b, dangerButtonColors(c.Theme(), c.Theme().Background, buttonStateOf(b), c.Preferences().HighContrast))
+	b.Children(func() { mui.Text(c, label) })
+	return b
+}
+
+// chipBase is the clickable composer pill: the same outlined states, with
+// tighter padding (including the border) and inherited readable ink.
 func chipBase(c *mui.Context) mui.Element {
-	t := c.Theme()
-	chip := buttonBase(c, "").Padding(3, 8).Gap(3)
-	fill := t.Background
-	switch {
-	case chip.Pressed():
-		fill = t.SurfacePressed
-	case chip.Hovered():
-		fill = t.SurfaceHover
-	}
-	return chip.Background(fill)
+	chip := buttonBase(c, "").Padding(2, 7).Gap(3)
+	return styleQuietButton(c, chip, c.Theme().Background)
 }
 
 // composerControlHeight is the base height of every control in the
@@ -188,13 +215,19 @@ func chipBase(c *mui.Context) mui.Element {
 // different font sizes; one scaled height keeps their edges lined up.
 const composerControlHeight = 22
 
-// menuTrigger is the "⋯" row action that opens a popover. The label is for
-// assistive technology and tests, the background keeps the row's own fill,
-// and size lets the row's text scale move the dots with it.
+// menuTrigger is the "⋯" row action that opens a popover. background is its
+// actual host (compose selected/tinted row colors over their backdrop first).
+// The dots inherit the corrected ink instead of overriding it with TextMuted.
 func menuTrigger(c *mui.Context, label string, background mui.Color, size float32) mui.Element {
-	menu := buttonBase(c, label).Background(background)
-	menu.Children(func() {
-		mutedText(c, "⋯", size)
-	})
+	return tintedMenuTrigger(c, label, background, background, size)
+}
+
+// tintedMenuTrigger retains a row's tint without mistaking it for the menu's
+// exterior. In the sidebar the tinted row button and menu are siblings; Surface
+// is still what touches the menu outline and keyboard focus ring.
+func tintedMenuTrigger(c *mui.Context, label string, tint, host mui.Color, size float32) mui.Element {
+	menu := buttonBase(c, label).Padding(3, 5)
+	styleButtonColors(menu, quietButtonColorsOn(c.Theme(), tint, host, buttonStateOf(menu), c.Preferences().HighContrast))
+	menu.Children(func() { mui.Text(c, "⋯").FontSize(size) })
 	return menu
 }

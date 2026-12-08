@@ -38,7 +38,9 @@
 Markdown 里的 ` ```mermaid ` 代码块在 View 模式画成图（静态 SVG，见 [mermaid.md](mermaid.md)，点击可在图片预览里放大、
 拖动和下载；预览期间卡片本身隐藏，不接收预览的点击，关闭后回来）；流式写入未闭尾、未知类型或解析失败时仍显示源码。
 
-- 当前模式按钮用 Accent 浅底 + Accent 文字；点击其他模式切换，状态由调用方持有。
+- 模式按钮用统一 `choiceButton`：当前模式为 Accent 填充和对比度修正后的文字，未选中为有细轮廓的中性按钮，
+  hover/pressed 和非激活窗口仍可辨。按钮保留 `RoleTab` / `AccessSelected`、原 Label/Tooltip；点击其他模式切换，
+  状态由调用方持有。详见 [button-contrast.md](button-contrast.md)。
 - Git 的 View/Edit 标题为 `File · <path>` / `Edit · <path>`；Staged 的 diff 仍为 `Staged diff · <path>`，
   提交预览仍为 `Commit <7 位 hash> · <path>`。
 - Git 只有未暂存、非删除、非冲突的工作区文件可编辑；暂存区（index）和提交历史不能改写。

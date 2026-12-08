@@ -18,6 +18,8 @@
 - 默认仍打开 Git；切到 Files 时才开始读树。关闭右栏、切到其他 tab 或切换 workspace 会关闭 Files 的
   新建 / 重命名 / 删除对话框。
 - 面板头部：`Files` 标题、加载 spinner、`New file`、`New folder`、`Refresh files` 三个图标按钮；
+  按钮保留 22 × 22 DIP，用宿主感知的轻填充和 1 DIP 轮廓，图标继承修正后的 ink；禁用只让 MyGo 淡化一次，
+  不再单独把图标 Alpha 乘 0.5。见 [button-contrast.md](button-contrast.md)。
   第二行是 workspace 目录名、`⑂ 分支`、`N changed`。没有 Git 时显示 `no Git`，Git 读取失败但树正常时
   显示 `status unavailable` 并把完整错误放在 tooltip。
 - 面板正文：错误 / 提示 / Git status 警告 → 文件树。workspace 根下的项目立即可见，文件夹默认折叠。

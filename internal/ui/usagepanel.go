@@ -240,16 +240,10 @@ func (a *App) usageDialog(c *mui.Context) {
 }
 
 func (a *App) usagePeriodButton(c *mui.Context, period string) {
-	t := c.Theme()
 	selected := usage.NormalizePeriod(a.Usage.Period) == period
-	b := buttonBase(c, usagePeriodLabel(period)).Padding(4, 8).
+	// Subtract the new outline from the old padding to keep the footprint.
+	b := choiceButton(c, usagePeriodLabel(period), selected).Padding(3, 7).FontSize(11).
 		Role(mui.RoleRadio).AccessSelected(selected)
-	if selected {
-		b.Background(t.Accent).TextColor(t.AccentText)
-	} else if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
-	b.Children(func() { mui.Text(c, usagePeriodLabel(period)).FontSize(11) })
 	if b.Clicked() && !selected {
 		a.Usage.Period = period
 		a.UsageHover = ""
@@ -374,18 +368,23 @@ func (a *App) usageModelRow(c *mui.Context, row usage.Bucket) {
 	selected := a.UsageRow == row.Key
 	item := mui.ButtonBase(c).FillWidth().Gap(8).Padding(5, 8).Radius(6).
 		Label(Tf("Usage model: %s", row.Label)).Expanded(selected)
-	if selected {
-		item.Background(t.Accent.Alpha(0.14))
-	} else if item.Hovered() {
-		item.Background(t.SurfaceHover)
+	fill := t.Background
+	switch {
+	case selected:
+		fill = t.Accent.Alpha(0.14).Over(t.Background)
+	case item.Pressed():
+		fill = t.SurfacePressed.Over(t.Background)
+	case item.Hovered():
+		fill = t.SurfaceHover.Over(t.Background)
 	}
+	item.Background(fill).TextColor(controlTextColor(t.Text, fill))
 	item.Children(func() {
 		mui.Box(c).Size(8, 8).Radius(2).Shrink(0).AlignSelf(mui.Center).
 			Background(usageModelInk(t, row.Key)).AccessHidden(true)
 		mui.Row(c).Gap(6).Grow(1).MinWidth(0).AlignItems(mui.Center).Children(func() {
 			mui.Text(c, row.Label).FontSize(11).Grow(1).MinWidth(0).SingleLine()
 			if len(row.Parts) > 1 {
-				mutedText(c, Tf("%d models", len(row.Parts)), 9).Shrink(0)
+				mutedText(c, Tf("%d models", len(row.Parts)), 9).TextColor(controlTextColor(t.TextMuted, fill)).Shrink(0)
 			}
 		})
 		usageTableValues(c, row.Tokens, a.Usage.CostLabel(row))

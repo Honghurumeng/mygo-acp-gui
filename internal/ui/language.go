@@ -50,14 +50,8 @@ func (a *App) languageSettings(c *mui.Context) {
 
 // languageChoice draws one radio row of the Language category.
 func (a *App) languageChoice(c *mui.Context, value, label string) {
-	t := c.Theme()
 	selected := i18n.Normalize(a.Language) == value
-	choice := quietButton(c, label).FontSize(11).Role(mui.RoleRadio).AccessSelected(selected)
-	if selected {
-		choice.Background(t.Accent).TextColor(t.AccentText)
-	} else {
-		choice.Border(1, t.Border)
-	}
+	choice := choiceButton(c, label, selected).FontSize(11).Role(mui.RoleRadio).AccessSelected(selected)
 	if choice.Clicked() {
 		a.setLanguage(value)
 	}

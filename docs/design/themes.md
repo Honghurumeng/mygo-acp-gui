@@ -95,6 +95,21 @@ One Light，Tokyo Night 浅色版为 Tokyo Night Day。Tokyo Night Day 的正文
   与其它按钮的状态方向一致。
 - 设置界面的主题预览仍只画 Background/Surface/Accent/Text 四个色块，不需要为图标栏加色块。
 
+## 按钮派生色与可辨边界
+
+独立按钮不直接把 `Background` / `Surface` 当成无边框底色，否则与所在面板相同或接近时会像普通文字。
+`internal/ui/buttoncolors.go` 在各家族 palette 之上统一派生三态填充、1 DIP 轮廓、ink 和焦点色，
+不增加每套 palette 的字段，也不改变整体面板配色。详见 [button-contrast.md](button-contrast.md)。
+
+- 普通按钮由实际宿主向可读文字方向混入 4% / 9% / 15%，分别表示普通 / hover / pressed；细轮廓常驻。
+- 使用线性 sRGB、实际 alpha 合成和字节舍入保障小字号文字至少 4.5:1，轮廓/图标/焦点至少 3:1；
+  高对比偏好的轮廓最低 3.5:1。轻量填充本身不需要 3:1。
+- 主按钮保留 Accent 三态填充并分别修正 ink，非激活窗口退为有轮廓的中性按钮；选择胶囊的选中态不随窗口退色。
+- 危险文字和轮廓在需要时最小调整 alpha / 亮度，保持色相；已合格的原色不变，不逐个修改主题目录。
+- 默认按钮轮廓兼顾 Background / Surface / SurfaceHover；选中行 tint 必须先在真实底色上合成，
+  且填充基色不等于外侧宿主：侧栏菜单保留行 tint，但边界/焦点按真实 Surface 计算。
+- 按钮状态不改布局，禁用淡化和键盘焦点环继续由 MyGo 处理。整行列表和右侧 rail 保留各自的轻量样式。
+
 ## 设置界面
 
 设置面板新增 `Appearance` 分类（默认仍打开 `Notifications`）：
@@ -123,6 +138,8 @@ One Light，Tokyo Night 浅色版为 Tokyo Night Day。Tokyo Night Day 的正文
 
 - `internal/settings`：`appearance` / `theme` 的保存读取往返。
 - `internal/ui/theme_test.go`：目录唯一性、归一化、各家族浅/深色解析、字号缩放、原生 source 映射。
+- `internal/ui/buttoncolors_test.go`：全部 22 套配色 × 三态的独立对比度校验、宿主合成、系统 Accent 和高对比偏好。
+- `internal/ui/buttonstyle_test.go` 等按钮回归：实际像素、hover/pressed/focus/inactive/disabled、尺寸与中英无障碍名。
 - `internal/ui/settings_test.go`：打开 `Appearance`、切换 `Dark` + 多个配色（含 Green / Green Soft / VS Code）、
   滚动到列表末尾切换 `Tokyo Night`、落盘、重启恢复。
 - 手动检查：System/Light/Dark × 十一个家族，重点看设置弹窗、权限弹窗、代码块、Git 图、侧栏状态色。

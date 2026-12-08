@@ -5,6 +5,7 @@
 界面全部由 MyGo 自绘，不依赖第三方 UI 库。通用外观分两层放在 `internal/ui`：
 
 - `widgets.go`：无状态样式函数，只抽颜色、尺寸、圆角等重复写法。
+- `buttoncolors.go`：按钮的宿主色合成、三态派生色与线性 sRGB 对比度修正；详见 [button-contrast.md](button-contrast.md)。
 - `components.go`：带跨帧状态或动画的组件，才用 `mui.Local`、`mui.Key`、`mui.Keyframes`。
 
 `go.mod` 直接依赖 MyGo、streameraid 和 go-mermaid（纯 Go Mermaid→SVG，见 [mermaid.md](mermaid.md)）；图标是 `internal/ui/icons/` 里的 SVG 子集，没有图标库。
@@ -61,26 +62,39 @@
 - `signButton(c, label, plus, size)`：面是画出来的 `+` / `−` 的安静按钮（`quietButtonBase` 去掉文字后
   加 `signGlyph`），用于字号步进、预览缩放、New task、Add workspace、附件和 Stage/Unstage。
   `signGlyph` 与 `expandArrow` 同一套规则：`size × size` 方块、线宽 `max(1.2, size*0.12)`、圆头圆角，
-  两条线各占方块 54%；不再混用 `＋` / `+` / `−` 字形。颜色取 `t.Text`，禁用时随按钮整体半透明。
+  两条线各占方块 54%；不再混用 `＋` / `+` / `−` 字形。用 `currentColor` SVG 继承按钮修正后的 ink，
+  不再在 Draw 闭包里固定捕获 `t.Text`；小于 10 DIP 的图标按尺寸缓存最小线宽，禁用时仅随 MyGo 整体半透明一次。
 - `surfaceCard(c, e)`：给任意元素加 8 DIP 圆角与 `t.Surface` 背景；Gap/Padding/方向仍由调用方决定，
   用于工具调用卡片和附件行。
 - `sunkenSurface(t)`：比面板 Surface 深一阶的派生色，用于窗口最右缘的图标栏；比例与原因见 [themes.md](themes.md)。
-- `buttonBase(c, label)`：所有按钮的共同形状，取自侧栏「⋯」按钮：8 DIP 圆角、`Padding(4, 6)`、无边框；
-  只设 label 与几何，文字和填充由下面三个变体加。
-- `quietButton(c, label)`：默认按钮（「⋯」那种扁平胶囊）：`t.Background` 填充、hover/pressed 变色、无边框；
-  `Cancel`、`Refresh`、菜单/弹窗里的普通动作都用它。`quietButtonBase` 是它去掉文字后的形状，供只有图标面的按钮复用。
-- `primaryButton(c, label)`：主操作，同一形状但用 `t.Accent` 填充；窗口非激活时退回 `quietButton` 的灰底，
-  与 MyGo 自带 `PrimaryButton` 行为一致。`Send`、`Save`、`Apply`、`Commit` 用它。
-- `dangerButton(c, label)`：破坏性操作，`quietButton` 形状 + `t.Danger` 文字颜色（`Delete`、`Stop`、拒绝授权）。
-- `chipBase(c)`：composer 的模型/模式/用量/分支胶囊，与按钮同形状、无边框，padding 收紧为 `3, 8`。
+- `buttonBase(c, label)`：共同几何，8 DIP 圆角、`Padding(4, 6)`，只设 label；不全局加背景或边框，
+  因为会话、文件等整行列表和右侧 rail 也使用它。
+- `styleQuietButton(c, b, host)`：给已有元素装饰三态填充、固定 1 DIP 轮廓、ink 和焦点色，不创建元素或 children；
+  `host` 传实际不透明宿主，Selection 等半透明色先与真实底色合成。显式尺寸不变，自适应按钮须预扣边框的 padding。
+- `quietButton(c, label)`：普通独立动作的轻填充胶囊，常态就有可辨细轮廓，hover/pressed 从宿主色派生；
+  `Cancel`、`Refresh`、菜单/弹窗里的普通动作都用它。`quietButtonBase` 留下面给调用方，图标继承同一 ink。
+- `primaryButton(c, label)`：`Send`、`Save`、`Apply`、`Commit` 的强调色三态填充，分别保障文字对比；
+  窗口非激活时按 MyGo 的 inactive accent 判定退回有轮廓的中性按钮，不再变成裸 Surface。
+- `choiceButton(c, label, selected)`：分段选择按钮，未选中为 quiet，选中为修正后的强调色三态；
+  非激活窗口也保留选中强调色，`Role` / `AccessSelected` 由调用方设置，不与主操作的 inactive 行为混用。
+- `dangerButton(c, label)`：中性填充 + 保留色相并修正对比度的 Danger 文字与轮廓，供 `Delete`、`Stop`、拒绝授权使用；
+  不要再用 `quietButton(...).TextColor(t.Danger)` 绕过保障。
+- `controlTextColor(preferred, fill)`：按真实不透明填充修正小字号文字到至少 4.5:1；已合格的颜色保持不变。
+- `chipBase(c)`：composer 的模型/模式/用量/分支胶囊，同一套轮廓和状态，padding 收紧为 `2, 7`（含边框后保留旧尺寸）。
 - `App.composerControl(e)`：把按钮/胶囊放进 composer 动作行，高度随 `fonts.composer` 缩放（默认 22 DIP），并去掉控件自身的纵向 padding。
-- `menuTrigger(c, label, background, size)`：行尾「⋯」菜单按钮；label 供无障碍与 `Tester` 使用，背景跟随所在行，size 让分区字号缩放按钮本身。
+- `menuTrigger(c, label, background, size)`：行尾「⋯」菜单按钮；label 供无障碍与 `Tester` 使用，
+  三态都可辨，dots 继承 ink，size 跟随分区字号。背景与填充基色不同时用 `tintedMenuTrigger(c, label, tint, host, size)`：
+  例如侧栏菜单与会话按钮是兄弟，保留选中 tint，但轮廓/焦点按实际外侧 Surface 计算。
+- `settingsHeading` 的 14 DIP `?` 帮助按钮同样用三态轮廓；小圆形边缘只有部分覆盖像素，局部增加 0.3 对比目标余量，
+  不改变尺寸或 tooltip，不把这个特例扩大到普通按钮。
 
 约定：
 
 - 只抽颜色、尺寸、圆角这类会被复制粘贴的样式，不抽业务状态和布局。函数返回 `mui.Element`，调用方
   继续链式覆盖，后写的生效（等价于外部覆盖 class）。
-- 这些样式函数保持无状态，不用 `mui.Local`；有跨帧状态的组件放 `components.go`。
+- 这些样式函数不持有业务状态，不用 `mui.Local`；有跨帧状态的组件放 `components.go`。SVG 解析缓存只保存图形。
+- 不要后写 `.Border(1, t.Border)`、原始 `.TextColor(t.Danger/AccentText)` 或固定 `.Background(...)` 覆盖对比度保障；
+  特殊宿主用装饰器，显式子文字/Draw 颜色要按实际 fill 修正。焦点环和禁用淡化交给 MyGo，避免重复绘环或二次 dim。
 - `caption` 强制 `SingleLine`，可能很长、需要换行的文本用 `mutedText`。
 - 可交互组件保留 label，`Tester` 断言（`tt.Click("Allow once")` 一类）不依赖具体样式。
 - 项目里不再直接调用 `mui.Button` / `mui.PrimaryButton`；新增按钮一律走上面几个变体，需要更宽的点击区或
@@ -110,7 +124,8 @@
   - 标题栏：`code` 图标 + 等宽加粗标题（`Input`）+ `copyButton`；标题文字在 description 之后，测试依赖顺序。
   - 代码体：`editor.LanguageNamed(lang)` 取 tokenizer，`editor.DefaultTheme(c.Theme())` 取颜色，逐行
     `Tokenize` 后转成 `mui.Span` 用 `RichText` 画；等宽 `t.Rem(0.8)`、行高 1.6、带行号、长行 `Wrap`。
-  - 复制：`c.WriteClipboard(code)`，`mui.Local` 记 2 秒「已复制」，期间图标换成 `check`；不播声音。
+  - 复制：按标题栏实际 `SurfaceHover` 宿主使用统一三态轮廓；`c.WriteClipboard(code)`，`mui.Local` 记 2 秒「已复制」，
+    期间图标换成 `check`，Label 仍为翻译后的 `Copy`；不播声音。
 - `viewerCard`（`viewer.go`）是 Git / Tasks / Files 共用的浮动查看卡片：统一标题栏、Diff/View/Edit 模式按钮、
   Save/Close、加载/错误/空状态，以及左缘拖动改宽度。内容和保存由调用方提供，卡片只持有编辑 buffer、diff state
   和 Markdown 视图；详见 [viewer.md](viewer.md)。
