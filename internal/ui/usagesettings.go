@@ -11,17 +11,15 @@ import (
 const (
 	usageTabGroups      = "groups"
 	usageTabAssignments = "assignments"
-	usageTabPrices      = "prices"
 )
 
 func (a *App) openUsageSettings() {
-	if a.UsageTab == "" {
+	if a.UsageTab != usageTabGroups && a.UsageTab != usageTabAssignments {
 		a.UsageTab = usageTabGroups
 	}
 	a.UsageNotice = ""
 	a.UsageModelFilter = ""
 	a.resetUsageGroupDraft()
-	a.resetUsagePriceDraft()
 	a.UsageSettingsOpen = true
 }
 
@@ -44,15 +42,12 @@ func (a *App) usageSettingsDialog(c *mui.Context) {
 			mui.Row(c).Gap(4).Shrink(0).Children(func() {
 				a.usageTabButton(c, usageTabGroups, T("Model groups"))
 				a.usageTabButton(c, usageTabAssignments, T("Model assignments"))
-				a.usageTabButton(c, usageTabPrices, T("Prices"))
 			})
 			mui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				c.Key("usage-settings-tab:" + a.UsageTab)
 				switch a.UsageTab {
 				case usageTabAssignments:
 					a.usageAssignmentsTab(c)
-				case usageTabPrices:
-					a.usagePricesTab(c)
 				default:
 					a.usageGroupsTab(c)
 				}
@@ -152,9 +147,9 @@ func (a *App) usageGroupForm(c *mui.Context) {
 	mui.Column(c).Gap(6).Padding(10, 12).Radius(8).Background(c.Theme().Surface).Children(func() {
 		mui.Text(c, T("Price per million tokens")).FontSize(11).Bold()
 		mutedText(c, T("Leave all rates blank or zero to keep the group unpriced. Reasoning tokens are included in output."), 9)
-		a.usageRatesForm(c, &a.UsageGroupRates, true)
+		a.usageRatesForm(c, &a.UsageGroupRates)
 	})
-	mutedText(c, T("Full model prices override the group price."), 9)
+	mutedText(c, T("Saved full model prices override the group price."), 9)
 	if a.UsageGroupIndex >= 0 {
 		mutedText(c, T("Use Model assignments to choose which recorded models belong to this group."), 10)
 		if a.UsageGroupModels != "" {

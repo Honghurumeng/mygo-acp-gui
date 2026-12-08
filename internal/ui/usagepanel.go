@@ -32,7 +32,6 @@ func (a *App) loadUsage(dataDir string) {
 	a.Usage = file
 	a.UsageTab = usageTabGroups
 	a.UsageChartIndex = -1
-	a.resetUsagePriceDraft()
 	a.resetUsageGroupDraft()
 }
 

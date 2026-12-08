@@ -118,7 +118,7 @@
 
 ## 用量图与独立设置
 
-用量是领域组件，分别放在 `usagepanel.go` / `usagechart.go` / `usagesettings.go` / `usageprices.go`，
+用量是领域组件，分别放在 `usagepanel.go` / `usagechart.go` / `usagesettings.go` / `usagerates.go`，
 不把账本、分组或价格草稿塞进通用 `components.go`；样式仍复用 `mutedText`、`settingsHeading`、quiet/primary/danger 按钮。
 数据来源与 v2 设置见 [usage.md](usage.md)。
 
@@ -126,7 +126,7 @@
   两张使用不同 key（`usage-overview` / `usage-settings`）和 open 指针；设置 Back 只关设置回图，Close 同时关两者，
   Esc 只改变当前设置 modal 的 open 指针、下一帧返回图，不把总览一起关闭。
 - 总览最大 880 × 650 DIP，设置最大 880 × 530 DIP，都随窗口收缩。总览只有本月/本年切换、汇总、图、hover 表格和只读行详情；
-  Merge 与所有价格编辑都移到独立设置。period 按钮用 `RoleRadio` / `AccessSelected`，设置三标签用 `RoleTab`。
+  Merge 与组价编辑都放在独立设置。period 按钮用 `RoleRadio` / `AccessSelected`，设置仅 groups/assignments 两标签，用 `RoleTab`；独立 Prices 标签已移除。
 - 日历图使用 MyGo `ui/chart` 的 Band/Linear 坐标轴、`StackStandard`、`Plot`、`Rect` 和 `Select`，不是第三方图表库。
   本月实际 28/29/30/31 天、本年 12 月；所有模型/组进入统一系列顺序及堆叠几何缓存，不能为下方 top-10 表裁掉图表数据。
 - `usageModelInk` 按系列 key 的 FNV 哈希，从主题 Accent/Success/Warning/Danger 及混色组成的 12 色调色板取色；
@@ -135,11 +135,11 @@
   窄窗口可减少日轴文字，不能减少日槽位和命中目标。图/柱列保留 Usage chart、Usage day/month 和 token 汇总的无障碍 label/value。
 - `UsageHover` 初始今天/当前月，保留最后 hover key，方便鼠标移到下方点行；`UsageRow` 只展开当前桶前 10 行之一。
   行用 `ButtonBase.Expanded`，下面列计数和全部原始完整模型值，不使用价格表单；换桶/period 收起旧详情。只有列表截前 10，桶/整期总量不截。
-- groups/prices 标签是左侧列表 + 分隔线 + 右侧滚动表单；空组可先保存，组名、四费率和货币一起编辑。
+- groups 标签是左侧分组列表 + 分隔线 + 右侧滚动表单；空组可先保存，组名、四费率和货币一起编辑。
   assignments 是可搜索的全历史完整模型列表，不受图表 period/分组过滤；每行用 `mui.SelectBase` 下拉选择组或 Ungrouped，
   显式分配/取消立即保存。Merge 开关只影响未分组模型；旧 Groups.Models 规则保留而不再提供通配文本编辑器。
-- `UsageGroupRates` / `UsagePriceRates` 是两份独立草稿，共用 `usageRatesForm` 样式和有限非负校验，不能因切标签混写费率。
-  组全零费率表示移除可选价格，Prices 表单必须至少一项正费率；命名空间冲突/校验错误在对应表单下方显示。
+- `UsageGroupRates` 是唯一费率草稿，`usagerates.go` 提供 `usageRatesForm` 样式和有限非负校验；切换 groups/assignments 保留草稿，打开设置时重载。
+  组全零费率表示移除可选价格而保留组；命名空间冲突/校验错误在组表单下方显示。独立价格列表、表单和 `UsagePrice*` 状态已删除，已有模型价格仍保留并参与估算。
 - 新标题、提示、空态、表单与无障碍名称都走 `T` / `Tf`；格式动词顺序必须保留，日期格式用双语 `TS`，不把原始模型值翻译成文案。
 
 ## 提问面板（ask_user_question）
@@ -166,7 +166,7 @@ Command Code 的 `ask_user_question` 没有独立的 ACP 方法，适配器把�
   加载中 `busyLine`、错误 `dangerAlert`、Diff 两边相同与空 Markdown `emptyState`。
 - 权限弹窗：`permission.go`，`codeBlock` + `arrive`/`shade` 的遮罩与面板。
 - 提问面板：`question.go`，composer 上方的全宽卡片；问题与选项都用默认换行的 `Text`，选项为纵向 `ButtonBase` 行，不套 `DialogBase`。
-- 用量图/设置：四个 `usage*.go` 领域组件；总览和设置互斥 modal，图用 `ui/chart`，只读行详情与分组/分配/价格表单分离。
+- 用量图/设置：四个 `usage*.go` 领域组件；总览和设置互斥 modal，图用 `ui/chart`，只读行详情与分组（含价格）表单/模型分配列表分离。
 
 ## 不替换
 
@@ -210,4 +210,4 @@ go test ./internal/ui -count=5
 共享查看卡片的 Diff/View/Edit 与加载、错误、空状态，以及拖动左缘改宽度，每个外观和配色各看一遍
 （组件按 `c.Theme()` 取色，主题目录见 [themes.md](themes.md)）。
 用量改版另验完整月/年空槽位、超过 10 行不裁图/总量、最后 hover 保留且详情无价格输入、全历史模型搜索/下拉分配、
-空组与独立草稿校验，以及设置替换总览、Back/Close/Esc 的关闭边界；i18n AST 通过不代表这些 UI 交互已经通过。
+空组与组费率校验、两标签切换时草稿保留、英文/中文均无独立价格分页，以及设置替换总览、Back/Close/Esc 的关闭边界；i18n AST 通过不代表这些 UI 交互已经通过。

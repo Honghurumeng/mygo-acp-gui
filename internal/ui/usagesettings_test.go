@@ -8,6 +8,7 @@ import (
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/archive"
+	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/usage"
 )
 
@@ -226,32 +227,74 @@ func TestUsageGroupDraftValidationIsAtomic(t *testing.T) {
 	}
 }
 
-func TestUsageStandalonePriceRequiresPositiveFiniteRates(t *testing.T) {
-	app := &App{}
-	app.Usage.SetPrice(usage.Price{Model: "provider/model", Input: 1})
-	for _, invalid := range []string{"", "0", "-1", "NaN", "Inf", "1e999", "invalid"} {
-		app.startUsagePriceDraft("provider/model", "provider/model")
-		app.UsagePriceRates.Input = invalid
-		app.saveUsagePriceDraft()
-		if app.UsagePriceNotice == "" || len(app.Usage.Prices) != 1 || app.Usage.PriceByKey("provider/model").Input != 1 {
-			t.Fatalf("invalid standalone rate %q changed the saved price", invalid)
-		}
+func TestUsageSettingsOnlyHasGroupsAndAssignments(t *testing.T) {
+	for _, language := range []string{i18n.English, i18n.Chinese} {
+		t.Run(language, func(t *testing.T) {
+			app, tt, _ := newLanguageApp(t, t.TempDir(), []string{language})
+			app.UsageOpen = true
+			app.openUsageSettings()
+			tt.Frame()
+			for _, tab := range []struct{ id, label string }{
+				{usageTabGroups, "Model groups"}, {usageTabAssignments, "Model assignments"},
+			} {
+				if err := tt.Click(T(tab.label)); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+				var tabs []string
+				for _, item := range tt.AccessAll() {
+					if item.Role == mui.RoleTab {
+						tabs = append(tabs, item.Name)
+						if item.Selected != (item.Name == T(tab.label)) {
+							t.Fatalf("tab selection = %+v", item)
+						}
+					}
+				}
+				if !reflect.DeepEqual(tabs, []string{T("Model groups"), T("Model assignments")}) || app.UsageTab != tab.id {
+					t.Fatalf("settings tabs = %q, active = %q", tabs, app.UsageTab)
+				}
+				for _, removed := range []string{"Prices", "价格", "Saved prices", "已保存的价格", "New price", "新建价格", "Save price", "保存价格", "Price model", "价格模型"} {
+					if _, ok := tt.Find(removed); ok {
+						t.Fatalf("standalone price control %q is still present", removed)
+					}
+				}
+				if tab.id == usageTabGroups {
+					for _, label := range []string{"Group price input", "Group price output", "Group price cache read", "Group price cache write", "Group price currency"} {
+						if _, ok := tt.AccessByRole(mui.RoleTextField, T(label)); !ok {
+							t.Fatalf("group price field %q is missing", label)
+						}
+					}
+				}
+			}
+		})
 	}
 }
 
-func TestUsageRateDraftsRemainIndependent(t *testing.T) {
+func TestUsageSettingsNormalizesTab(t *testing.T) {
+	for _, tab := range []string{"", "prices", "unknown", usageTabGroups, usageTabAssignments} {
+		t.Run(tab, func(t *testing.T) {
+			app := &App{UsageTab: tab}
+			app.openUsageSettings()
+			want := usageTabGroups
+			if tab == usageTabAssignments {
+				want = tab
+			}
+			if app.UsageTab != want {
+				t.Fatalf("tab = %q, want %q", app.UsageTab, want)
+			}
+		})
+	}
+}
+
+func TestUsageGroupDraftSurvivesTabSwitch(t *testing.T) {
 	app, tt := newSettingsApp(t, t.TempDir(), t.TempDir())
+	app.Usage.SetPrice(usage.Price{Model: "provider/model", Input: 7})
+	app.saveUsage()
 	usageOpened(t, app, tt)
 	usageSettingsOpened(t, app, tt)
 	usageSetField(t, tt, "Group name", "Unsaved group")
 	usageSetField(t, tt, "Group price input", "3")
-	if err := tt.Click("Prices"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	usageSetField(t, tt, "Price model", "provider/model")
-	usageSetField(t, tt, "Price input", "7")
-	if err := tt.Click("Save price"); err != nil {
+	if err := tt.Click("Model assignments"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -259,15 +302,15 @@ func TestUsageRateDraftsRemainIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if app.UsageGroupName != "Unsaved group" || app.UsageGroupRates.Input != "3" || app.UsagePriceRates.Input != "7" {
-		t.Fatal("switching price/group tabs mixed editor drafts")
+	if app.UsageGroupName != "Unsaved group" || app.UsageGroupRates.Input != "3" || len(app.Usage.Groups) != 0 {
+		t.Fatal("switching tabs lost or saved the group draft")
 	}
 	if err := tt.Click("Save group"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if app.Usage.PriceByKey("Unsaved group").Input != 3 || app.Usage.PriceByKey("provider/model").Input != 7 {
-		t.Fatal("one editor wrote the other editor's rates")
+		t.Fatal("saving a group changed an unrelated saved model price")
 	}
 }
 

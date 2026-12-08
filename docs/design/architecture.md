@@ -20,7 +20,7 @@ MyGo 原生窗口 (Go + ui)
   │    ├─ Tasks：任务队列、executor / checker 双 agent、成功总结 + 每任务一次 commit、失败回滚
   │    └─ Files：workspace 文件树、Git 状态、查看/编辑文本、新建/重命名/删除、拖动移动
   ├─ 共享浮动查看卡片：Diff / View / Edit，可拖动左缘改宽度
-  ├─ 用量：Settings 下方入口 → 本月每日/本年每月堆叠图 → 独立 Usage settings（分组/模型分配/价格，替换总览）
+  ├─ 用量：Settings 下方入口 → 本月每日/本年每月堆叠图 → 独立 Usage settings（模型分组含价格/模型分配两页，替换总览）
   ├─ 窗口最右缘 38 DIP 图标栏：Git / Tasks / Files 无文字图标按钮，切换或关闭右侧面板
   ├─ ui/markdown.Stream / View      ← agent_message_chunk
   ├─ ui.List(FollowEnd)             ← 消息列表
@@ -196,7 +196,7 @@ pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`
 - 诊断：暂无查看面板；agent stderr、协议错误、探测失败与本地空回复告警仍写入 `logs/<agent>.log`。
 - 计划/会话用量：composer 上方 plan；上下文环形进度 + 会话 token 合计（`2% · 3.2M`）在 composer 右下角，hover 后上方弹出明细 panel（输入 / 缓存写入 / 缓存读取 / 输出 / 思考 / 会话合计 / 上下文 / 额度），会话标题在标题栏显示。
 - 用量图：侧栏 Settings 下方的 Usage modal 默认本月完整日历、按实际 28/29/30/31 天堆叠，可切本年 12 月；旧 Today/7d/30d/All time 按钮删除。每个系列是分组或未分组模型，图、日/月及整期总量、花费包含全部模型，只有下方 hover 日/月表按 token 总量截前 10 行。初始今天/当前月，保留最后 hover 方便点行；展开只读计数和全部原始完整模型值，不编辑价格。
-- 用量设置：Usage 标题行 Settings 打开独立 modal，替换总览且每帧只构建一张；Back 回图、Close 关全部、Esc 仅关设置回图。groups/assignments/prices 分别管理空组及组名+四费率+货币、可搜索的全历史完整模型下拉分配、完整值/裸名/组名价格。Merge 开关只影响未分组模型，放在 assignments；旧 Groups.Models 保留兼容，详见 [usage.md](usage.md)、[components.md](components.md)。
+- 用量设置：Usage 标题行 Settings 打开独立 modal，替换总览且每帧只构建一张；Back 回图、Close 关全部、Esc 仅关设置回图。只保留 groups/assignments 两个标签，分别管理空组及组名+四费率+货币、可搜索的全历史完整模型下拉分配；独立 Prices 标签及其表单已移除，已有完整值/裸名/组名价格保留并继续参与估算。Merge 开关只影响未分组模型，放在 assignments；旧 Groups.Models 保留兼容，详见 [usage.md](usage.md)、[components.md](components.md)。
 - 跨 goroutine 改状态：`win.Update(func(){ ... })`；没有窗口的测试用 `App.Flush` 排队应用。
 - 资源：`mygo.App.Path(mygo.PathResources)`；数据与设置：`mygo.App.Path(mygo.PathUserData)`。
 - 登录：只展示 agent 的 `authMethods` / 命令，由用户在外部终端自行解决；不内嵌终端。
@@ -229,7 +229,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - 会话索引单独放在 `sessions.json`，由 `internal/archive` 读写：`{version, sessions:[{agentId,sessionId,cwd,title,showName,createdAt,updatedAt,userTurns:[{number,sentAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite},model}],subagents:[{id,parentTurn,model,status,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}],usage:{used,size,cost:{amount,currency}},tokens:{total,input,output,thought,cachedRead,cachedWrite},show}], oneOffs:[{id,kind,agentId,model,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}]}`。`(agentId, sessionId)` 唯一；`show=false` 是软删除，`showName` 是本地重命名；`userTurns` 按用户轮次保存本地发送时间和该轮运行时间（prompt 发送到结果返回），供 Jump 和会话流在 `session/load` 重放后显示。pi 的 fork 回放会带每条消息的发送时间；Command Code 和旧 bundle 没有时间元数据，退回本地 `userTurns`（ACP 本身不提供消息时间或耗时）。`userTurns` 每行还带该回合的 `tokens` 与运行的 `model`，用量面板只读这些行，按本地日/月与分组或未分组模型汇总（见 [usage.md](usage.md)）。`subagents` 是已到终态的子代理运行的用量（pi 在 plan 的 `_meta.piAcp.subagent` 里上报，`id` 是 producer 的幂等键，`startedAt` 取父回合发送时间或本机启动时刻），面板把它的 token 按自己的 `model` 并入同名行、只计子代理次数不计回合（见 [pi-subagent.md](pi-subagent.md)）。顶层 `oneOffs` 是跑在任何会话之外的一次性任务调用（设置里的 One-off tasks，目前只有思考块总结；`kind` 说明是哪种任务，`id` 是每次运行的幂等键），它不属于任何会话，所以不放进 `Session`：既无 sessionId 也无用户回合序号，面板按它的 `provider/model` 并入同名行、只计 `OneOffRuns` 不计回合（见 [one-off.md](one-off.md)）。`model` 是会话最近一次报告 usage 时的模型值。`usage` 是最近一次 `usage_update` 的上下文快照；agent 在 `session/load` 时通常不重放 usage，所以重启后先用它显示上下文环，新报告到达后覆盖。`tokens` 是会话 token 总量：pi 通过 `usage_update._meta.piAcp.sessionTokens` 报告权威 session 统计时整体覆盖；其它 agent 把每轮 `PromptResponse.usage` 相加作为兜底。`session/load` 不重放这些报告，重启后同样先用存档恢复 composer 上下文环上的会话 token 合计。
 - 存档写入时机：session/new、load 成功，标题/轮次/上下文用量/累计 token 更新，重命名、删除/恢复。启动只读存档，且不会从存档补建 workspace；discovery 完成后，每个 ready agent 在后台自动调一次 `session/list` 合并（`cwd: null` 表示全部工作区并走完分页；有已连接进程时复用，否则临时 spawn；失败下次连接重试），之后该 agent 连接成功时再补一次。合并只保留 cwd 属于已添加 workspace 的会话，且绝不覆盖 `show/showName`。`session_info_update.title` 会立即写入存档；启动读存档时会把旧版本用首条 user 消息生成的图片临时路径标题清洗成正文或 `[Image]`，并把超过 15 个 rune 的 `title`/`showName` 截断（`internal/ui/title.go`，含 `…`、按 rune 切分），避免侧栏、标题栏和通知副标题被超长标题撑开。新增 workspace 时按该 cwd 过滤同步一次。文件为原子写入、0600；损坏 JSON 只在侧栏提示，不阻塞启动。
 - 用量设置单独放在 `usage.json`，由 `internal/usage` 读写：`{version:2, prices, groups, modelGroups, mergeModels, period}`，0600 原子保存；默认 Merge=true、period=month，旧 today/7d/30d/all 和未知范围迁移到 month，旧 days 不导入，坏设置不影响 archive 账本。`modelGroups` 以去首尾空白、转小写的完整模型值为 key，空值是显式未分组、优先于旧通配规则；完整模型列表从全历史用量生成，不受图表 period/分组过滤。
-  组改名迁移显式成员和精确价格 key；删除不删账本，并显式取消当前已记录的旧通配成员，保留其它组的旧 Models 规则。价格仍共用完整值/裸名/组名的旧 key 命名空间，UI 拒绝创建/改名到独立价格占用的组名；取价顺序是完整值 → 分组 → 裸名。四费率必须有限非负，组价可清零移除，Prices 表单至少一项正费率；thought 已含在 output，不重复计数/收费。
+  组改名迁移显式成员和精确价格 key；删除不删账本，并显式取消当前已记录的旧通配成员，保留其它组的旧 Models 规则。价格仍共用完整值/裸名/组名的旧 key 命名空间，UI 拒绝创建/改名到独立价格占用的组名；取价顺序是完整值 → 分组 → 裸名。价格编辑只在模型分组内提供；四费率必须有限非负，组价可清零移除而保留组。已有独立模型价格继续读取和保存，不提供独立增删改 UI；thought 已含在 output，不重复计数/收费。
 - 用量缓存：Series key 包含 period、本地月初/年初边界和 Merge；`loadArchive` 及 archive/用量设置保存前显式失效（先于 nil store 检查和磁盘保存），因此修改既有回合而行数不变、内存模式或保存错误也能刷新图与全历史模型列表，跨本地 period 边界在下一次绘制重建。只读 archive 聚合，不从会话累计补数、不写第二份账本；hover/展开/标签/草稿不落盘。
 - 任务索引单独放在 `tasks.json`，由 `internal/tasks` 读写：任务按 workspace 归属，状态固定为 `pending` / `ongoing` / `complete`，complete 带 `pass` / `failure` result；`summaryPath` 是 `tasks/<id>-<slug>.md` 的相对路径。创建、编辑、排序、删除和每次状态变化都原子落盘；启动时把遗留的 ongoing 改回 pending，旧的 complete 行补成 pass。成功总结会随任务 commit 提交；失败总结留在 workspace 但不提交。任务记录删除不删总结文件。
 - 不存 registry 快照，也不缓存探测结果：启动时重新检测。

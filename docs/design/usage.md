@@ -5,7 +5,7 @@
 按模型统计 token 用量和估算花费，默认展示本月完整日历的按天堆叠柱状图，也可切到本年的按月堆叠图。
 同一个模型通过不同供应商接入时（如 `openrouter/anthropic/claude-sonnet-4` 与
 `direct/anthropic/claude-sonnet-4`），未分组模型默认按裸模型名合并，也可拆开；用户通过显式分配建立自定义分组，
-每百万 token 的价格由用户填写。入口是侧栏左下角 `Settings` 正下方的柱状图按钮；图表只看用量，编辑放在独立的 `Usage settings` 弹窗。
+每百万 token 的分组价格由用户在模型分组内填写。入口是侧栏左下角 `Settings` 正下方的柱状图按钮；图表只看用量，编辑放在独立的 `Usage settings` 弹窗。
 
 统计完全本地：数字只读 `<data>/sessions.json`，`<data>/usage.json` 只存设置。不向 agent 或任何服务查询，
 离线、重启、agent 未安装时都能看。
@@ -137,7 +137,7 @@
 - `modelGroups`：完整模型值 → 分组名。模型 key 去首尾空白并转小写，值规范化为实际分组名；**空字符串是显式取消分组**，
   不是删除 key，不会退回旧通配规则。引用不存在的组时警告并保留空值。大小写/空白冲突优先规范 key，否则取原始 key 字典序首项。
 - `mergeModels` 只影响未分组模型，缺省 true（解码用 `*bool`，显式 false 保留）；`period` 只支持 `month` / `year`，缺省 `month`。
-  两者改变时立即保存；分组、分配和价格也在各自提交/变更时保存。
+  两者改变时立即保存；分组和组价一起提交/保存，模型分配变更立即保存。
 - 旧版本升级到 v2；旧 `today` / `7d` / `30d` / `all`、空值和未知时间范围统一迁移到 `month`，有效 `year` 保留。
   旧 `days` 列表**不导入、不计数**，下次保存也不写回：唯一账本已经是 archive，导入会重复统计。
 - 文件缺失或 nil store 用默认设置；坏 JSON 返回默认空设置 + `SettingsWarning`，不阻塞启动，存档账本不受影响。
@@ -186,7 +186,8 @@
 
 ## 价格与花费
 
-价格在 `Usage settings` 输入，四个费率分别是输入、输出、缓存读取、缓存写入，每百万 token 计价。
+分组价格在 `Usage settings → Model groups` 与组名一起编辑，四个费率分别是输入、输出、缓存读取、缓存写入，每百万 token 计价。
+独立 `Prices` 分页已移除；`usage.json` 中已有的完整模型值、裸模型名和组名价格仍读取、保存并参与估算，不提供独立模型价格增删改表单。
 货币去首尾空白、转大写，空值默认 USD；只展示、不做汇率换算。`PriceFor` 的实际优先级是：
 
 1. agent 原始完整模型值自己的价格；
@@ -208,11 +209,11 @@
 分组和价格继续共享 `prices[].model` 的旧 key 命名空间（去首尾空白、忽略大小写），没有另建 group-price 命名空间。
 同一 key 只有一条价格，不能同时保存组价与同名独立模型价，历史同名记录也不自动拆分。
 UI 拒绝创建或改名到已被独立保存价格占用的组名，不静默接管/覆盖该价格；编辑当前组自己的 key 仍允许。
-`Prices` 标签也可按组名编辑同一条价格，删除该价格不会删除组或成员。
+组价只在 `Model groups` 中编辑，清零该组的所有费率不会删除组或成员；移除价格分页不会删除或迁移已有价格记录。
 
 费率表单要求每项都是**有限、非负数**，空值按 0；解析错误、负数、NaN、正/负 Inf 都拒绝，并在修改设置前完成校验。
 分组价格可选：四项全部留空/为 0 时移除该组的价格，组仍存在；完整值或裸名的后备价格仍可能适用，不是强制免费。
-独立 `Prices` 表单至少一项费率 **> 0** 才能保存，不能用全零价格覆盖其它价格；读写清洗也不会保留全零价格。
+价格数据的读写清洗仍要求至少一项费率 **> 0**，不会保留全零价格。
 
 ```
 cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite + output*rate_out)
@@ -257,7 +258,7 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
 `Back to usage` 只关闭设置、回到图；`Close` 同时关闭设置和总览；**Esc 只关设置、下一帧返回图**，不能把两层一起关掉。
 回图保留最后 hover 选择；返回时鼠标若位于图内，会按当前鼠标位置更新选择。设置与应用的普通 `Settings` 分类面板不是同一个入口。
 
-设置有 `groups` / `assignments` / `prices` 三个标签，初始是 groups：
+设置只保留 `groups` / `assignments` 两个标签，初始是 groups；独立 Prices 标签已移除，价格编辑统一放在 Model groups 内：
 
 ### Model groups（groups）
 
@@ -274,14 +275,8 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   取消写入 `modelGroups[完整值] = ""`，覆盖旧通配匹配；不是移除记录，也不会删除任何用量。
 - `Merge same model names` 开关从总览移到此处，只改变未分组模型按裸名合并/按完整值拆开，已分组模型始终在一起。
 
-### Prices（prices）
-
-- 左侧所有已保存价格（包括组价），显示 key、四个费率与货币，支持 New / Edit / Delete。
-- 右侧可输入完整模型值、裸名或组名；保存同 key 替换原价，编辑时改 key 会移除旧 key，再保存新 key。
-- 这里的表单必须至少一项正费率；要把组价清空，使用 groups 表单的可选价格或 Delete。
-  `UsagePriceRates` / `UsageGroupRates` 是两份独立草稿，切换标签不能把上一组的费率误写成独立模型价。
-
-`UsageTab`、hover/索引、展开行、搜索和表单草稿只在内存里；打开设置时清搜索、重载两份草稿，保留设置标签，
+`UsageTab`、hover/索引、展开行、搜索和分组表单草稿只在内存里；切换 groups/assignments 保留 `UsageGroupRates` 草稿，
+打开设置时清搜索、重载分组草稿并保留有效标签，无效旧标签（如 prices）回退到 groups。独立价格列表、表单及 `UsagePrice*` 状态已删除。
 重新打开总览会重新初始化 hover。只有设置文档（含 Merge/period）落盘，没有新的 token 数据副本。
 
 ## Go 接入与缓存
@@ -296,7 +291,7 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   总览、默认/最后 hover 选择、top-10 表格和只读详情。
 - `internal/ui/usagechart.go`：整期统一系列顺序与堆叠几何缓存（`buildUsageChartData`）、主题 key 配色、坐标轴、柱列命中和 hover。
 - `internal/ui/usagesettings.go`：独立设置 modal、groups/assignments 标签、空组/改名/删除与全历史模型下拉分配。
-- `internal/ui/usageprices.go`：两份独立费率草稿、finite nonnegative 校验、可复用费率表单与 prices 标签。
+- `internal/ui/usagerates.go`：分组费率草稿、finite nonnegative 校验与组价表单；不包含独立价格分页。
 - `internal/ui/archive.go`：用户回合/子代理/一次性任务的既有写入点和幂等规则不变；`loadArchive` / `saveArchive` 显式使缓存失效。
   `setArchivedUsage` / `addArchivedTokens` 的会话级更新也经过 `saveArchive`，但会话总量仍不参加用量汇总。
 - `internal/ui/session.go`：回合结束用 `turnModel` 的启动快照调用 `recordUserTurnUsage`；plan 更新在 `trackAgentStarts` 之前
@@ -353,19 +348,19 @@ UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交�
 - `usagechart_test.go`：`TestUsageHoverShowsTopTenModels`、`TestUsageChartStacksIncludeEveryModel`、
   `TestUsageSeriesCacheFollowsCorrectionsSettingsAndCalendar`、`TestUsageChartsFitTheWindow`。
 - `usagesettings_test.go`：分组四费率载入/改名/清零/删除与持久化、账本不变、全历史与无日期模型分配、
-  显式取消覆盖通配、旧通配组删除、名称/费率原子校验、价格 key 冲突、独立草稿、Esc/Close。
-- `usagepanel_test.go`：本月/本年切换与月 hover、设置独立于总览、Merge 与价格只在设置、
+  显式取消覆盖通配、旧通配组删除、名称/费率原子校验、价格 key 冲突、两标签切换保留组草稿、英文/中文均无独立价格分页、旧标签回退、Esc/Close。
+- `usagepanel_test.go`：本月/本年切换与月 hover、设置独立于总览、Merge 与组价只在设置、既有模型价格仍生效并持久化、
   分组即图中模型，以及既有用户回合/子代理/一次性来源回归。
 
 手动检查与预览重点：
 
 1. 首开本月/今天、切本年/当前月；旧四按钮消失，完整空槽位保留；移动 hover 后离开图去点行，选择不丢。
 2. 至少 11 个模型/组：只截下方前 10 行，柱高、桶/整期总量和多货币花费不变；组详情仍列全原始模型且无价格输入。
-3. 设置替换总览且每帧只构建一张 modal；Back 回图、Close 关全部、Esc 仅关设置；鼠标离开图时保留最后选择。
+3. 设置替换总览且每帧只构建一张 modal；仅模型分组/模型分配两页，没有独立价格页；Back 回图、Close 关全部、Esc 仅关设置；鼠标离开图时保留最后选择。
 4. 空组创建；组名和四费率/货币一起保存；改名迁移显式成员/精确价格，独立价格 key 冲突和重复组名被拒绝且无部分修改。
 5. 删除组不改账本/总 token；当前记录的旧通配成员显式取消，不滑入下一个通配组；剩余旧 Models 规则继续保留。
 6. 历史上其它月/年及无日期的模型可搜索并通过下拉分配/取消，不受图表或组过滤；Merge 只拆未分组模型。
-7. 完整值 → 分组 → 裸名取价；组全零费率移除价格但保留组，Prices 全零被拒绝；负数/NaN/Inf 拒绝且不污染另一份草稿。
+7. 已有完整值/裸名价格保留，完整值 → 分组 → 裸名取价不变；组全零费率移除组价但保留组；负数/NaN/Inf 拒绝且不污染已保存设置，两页切换保留组草稿。
 8. 同行 token 修正、设置保存、nil store 与保存错误均失效缓存；跨所选本地 period 边界重建；坏 usage.json 和旧 days 不改变 archive 账本。
 
 ```bash

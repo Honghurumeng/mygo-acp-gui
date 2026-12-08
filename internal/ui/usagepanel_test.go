@@ -293,10 +293,16 @@ func TestAuthoritativeUsageIsNotCountedTwice(t *testing.T) {
 }
 
 // Two providers' copies of one model merge into one row; the switch keeps
-// them apart and the choice survives a restart.
-func TestUsageMergeSwitchAndPrices(t *testing.T) {
+// them apart and preserves previously saved model prices across a restart.
+func TestUsageMergeSwitchPreservesSavedPrices(t *testing.T) {
 	dataDir := t.TempDir()
 	workspace := t.TempDir()
+	if err := usage.Open(filepath.Join(dataDir, usageFileName)).Save(usage.File{
+		MergeModels: true,
+		Prices:      []usage.Price{{Model: "claude-sonnet-4", Input: 3, Output: 15}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	app, tt := newSettingsApp(t, dataDir, workspace)
 	tt.Frame()
 	seedUsageTurns(t, app,
@@ -337,38 +343,6 @@ func TestUsageMergeSwitchAndPrices(t *testing.T) {
 	}
 	tt.Frame()
 
-	// A price saved on the merged name is estimated into the summary.
-	if err := tt.Click("Prices"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	// The Add-a-price form needs its own model name; the merged row's name is
-	// what the panel prices, so type it here.
-	model, ok := tt.AccessByRole(mui.RoleTextField, "Price model")
-	if !ok {
-		t.Fatalf("price model field missing; texts: %q", tt.Texts())
-	}
-	tt.ClickAt(model.Bounds.X+6, model.Bounds.Y+model.Bounds.H/2)
-	tt.Frame()
-	tt.Type("claude-sonnet-4")
-	tt.Frame()
-	for i, value := range []string{"3", "15"} {
-		field, ok := tt.AccessByRole(mui.RoleTextField, []string{"Price input", "Price output"}[i])
-		if !ok {
-			t.Fatalf("price field %d missing; texts: %q", i, tt.Texts())
-		}
-		tt.ClickAt(field.Bounds.X+6, field.Bounds.Y+field.Bounds.H/2)
-		tt.Frame()
-		tt.Type(value)
-		tt.Frame()
-	}
-	if err := tt.Click("Save price"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if price := app.Usage.PriceByKey("claude-sonnet-4"); price == nil || price.Input != 3 || price.Output != 15 {
-		t.Fatalf("saved price = %+v", price)
-	}
 	usageBack(t, app, tt)
 	// 1.5M input at 3/M plus 0.2M output at 15/M = 4.5 + 3 = 7.5
 	if !tt.HasText("7.50 USD") {
@@ -502,57 +476,47 @@ func TestCorruptUsageLedgerWarnsAndStartsEmpty(t *testing.T) {
 	}
 }
 
-// Editing a saved price from the list fills the editor with it, and Save
-// replaces that entry instead of adding a second one.
-func TestUsagePriceEditReplacesTheEntry(t *testing.T) {
+// Editing a group's saved rates fills the editor with them, and Save
+// replaces that price entry instead of adding a second one.
+func TestUsageGroupPriceEditReplacesTheEntry(t *testing.T) {
 	dataDir := t.TempDir()
 	app, tt := newSettingsApp(t, dataDir, t.TempDir())
 	tt.Frame()
-	app.Usage.SetPrice(usage.Price{Model: "gpt-5", Input: 1.25, Output: 10})
+	app.Usage.SetGroup(-1, usage.Group{Name: "GPT"})
+	app.Usage.SetPrice(usage.Price{Model: "GPT", Input: 1.25, Output: 10})
 	app.saveUsage()
 
 	usageOpened(t, app, tt)
 	usageSettingsOpened(t, app, tt)
-	if err := tt.Click("Prices"); err != nil {
+	if err := tt.Click("Edit group: GPT"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("Edit price: gpt-5"); err != nil {
+	if app.UsageGroupName != "GPT" || app.UsageGroupRates.Input != "1.25" || app.UsageGroupRates.Output != "10" {
+		t.Fatalf("editor = %q / %q / %q", app.UsageGroupName, app.UsageGroupRates.Input, app.UsageGroupRates.Output)
+	}
+	usageSetField(t, tt, "Group price input", "2")
+	if err := tt.Click("Save group"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if app.UsagePriceModel != "gpt-5" || app.UsagePriceRates.Input != "1.25" || app.UsagePriceRates.Output != "10" {
-		t.Fatalf("editor = %q / %q / %q", app.UsagePriceModel, app.UsagePriceRates.Input, app.UsagePriceRates.Output)
+	file := loadPersistedUsage(t, dataDir)
+	if len(file.Prices) != 1 {
+		t.Fatalf("prices = %+v, want the edited entry alone", file.Prices)
 	}
-	input, ok := tt.AccessByRole(mui.RoleTextField, "Price input")
-	if !ok {
-		t.Fatalf("price input field missing; texts: %q", tt.Texts())
-	}
-	tt.ClickAt(input.Bounds.X+6, input.Bounds.Y+input.Bounds.H/2)
-	tt.Frame()
-	tt.Type("2")
-	tt.Frame()
-	if err := tt.Click("Save price"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if len(app.Usage.Prices) != 1 {
-		t.Fatalf("prices = %+v, want the edited entry alone", app.Usage.Prices)
-	}
-	// The typed digit lands at the test's caret, so only the entry and its
-	// untouched output rate are asserted here.
-	if price := app.Usage.PriceByKey("gpt-5"); price == nil || price.Output != 10 || price.Input == 1.25 {
+	if price := file.PriceByKey("GPT"); price == nil || price.Output != 10 || price.Input != 2 {
 		t.Fatalf("edited price = %+v", price)
 	}
 }
 
-// The chart's selected row is read-only. Prices are edited only in the
-// separate settings panel, and returning to the chart updates its estimate.
-func TestUsagePricesOnlyLiveInSettings(t *testing.T) {
+// The chart's selected row is read-only. Group prices are edited only in
+// Model groups, and returning to the chart updates its estimate.
+func TestUsageGroupPricesOnlyLiveInSettings(t *testing.T) {
 	dataDir := t.TempDir()
 	app, tt := newSettingsApp(t, dataDir, t.TempDir())
 	tt.Frame()
-	seedUsageTurns(t, app, usageTurn{session: "priced", model: "openrouter/anthropic/claude-sonnet-4", input: 2_000_000})
+	model := "openrouter/anthropic/claude-sonnet-4"
+	seedUsageTurns(t, app, usageTurn{session: "priced", model: model, input: 2_000_000})
 	usageOpened(t, app, tt)
 	if err := tt.Click("Usage model: claude-sonnet-4"); err != nil {
 		t.Fatal(err)
@@ -561,23 +525,24 @@ func TestUsagePricesOnlyLiveInSettings(t *testing.T) {
 	if !tt.HasText("Full model values") {
 		t.Fatal("selected model has no read-only details")
 	}
-	if _, ok := tt.AccessByRole(mui.RoleTextField, "Price input"); ok {
+	if _, ok := tt.AccessByRole(mui.RoleTextField, "Group price input"); ok {
 		t.Fatal("price editor remains on the usage chart")
 	}
 	usageSettingsOpened(t, app, tt)
-	if err := tt.Click("Prices"); err != nil {
+	usageSetField(t, tt, "Group name", "Claude")
+	usageSetField(t, tt, "Group price input", "4")
+	if err := tt.Click("Save group"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	usageSetField(t, tt, "Price model", "claude-sonnet-4")
-	usageSetField(t, tt, "Price input", "4")
-	if err := tt.Click("Save price"); err != nil {
+	if err := tt.Click("Model assignments"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	usageAssign(t, app, tt, model, "Claude")
 	usageBack(t, app, tt)
 	if !tt.HasText("8.00 USD") {
-		t.Fatalf("settings price was not applied to the chart; texts: %q", tt.Texts())
+		t.Fatalf("group price was not applied to the chart; texts: %q", tt.Texts())
 	}
 }
 

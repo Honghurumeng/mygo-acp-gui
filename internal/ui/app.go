@@ -627,22 +627,18 @@ type App struct {
 	// UsageHover is the last inspected day/month (initially today/this month),
 	// UsageRow discloses one of its top ten models, and UsageTab selects the
 	// settings category. These are UI state, not ledger entries.
-	UsageOpen          bool
-	UsageSettingsOpen  bool
-	UsageTab           string
-	UsageHover         string
-	UsageChartIndex    int
-	UsageRow           string
-	UsageModelFilter   string
-	UsagePriceDraftKey string
-	UsagePriceModel    string
-	UsagePriceRates    usageRateDraft
-	UsagePriceNotice   string
-	UsageGroupIndex    int
-	UsageGroupName     string
-	UsageGroupModels   string
-	UsageGroupRates    usageRateDraft
-	UsageGroupNotice   string
+	UsageOpen         bool
+	UsageSettingsOpen bool
+	UsageTab          string
+	UsageHover        string
+	UsageChartIndex   int
+	UsageRow          string
+	UsageModelFilter  string
+	UsageGroupIndex   int
+	UsageGroupName    string
+	UsageGroupModels  string
+	UsageGroupRates   usageRateDraft
+	UsageGroupNotice  string
 	// UsageNotice is the last settings write problem, shown under the panel.
 	UsageNotice string
 	// Archive/settings writes invalidate these caches, even when an existing
