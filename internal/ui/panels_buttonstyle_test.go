@@ -299,7 +299,18 @@ func TestPanelsButtonStyleFilesIconsAndSingleDisabledDim(t *testing.T) {
 					t.Errorf("%s footprint %v, want 22 × 22", icon.label, r)
 				}
 				if icon.icon == probe {
-					buttonTestPixel(t, tt.Image().RGBAAt(int(r.X+11), int(r.Y+11)), colors.ink.Over(colors.fill), "Files inherited ink")
+					ink := colors.ink.Over(colors.fill)
+					buttonTestPixel(t, tt.Image().RGBAAt(int(r.X+11), int(r.Y+11)), ink, "Files inherited ink")
+					// A centered 14 DIP icon in a 22 DIP button has a 4 DIP
+					// gutter on every side, regardless of the inherited padding.
+					for _, offset := range []int{3, 4, 17, 18} {
+						want := ink
+						if offset == 3 || offset == 18 {
+							want = colors.fill
+						}
+						buttonTestPixel(t, tt.Image().RGBAAt(int(r.X)+offset, int(r.Y+11)), want, "Files centered icon horizontal gutter")
+						buttonTestPixel(t, tt.Image().RGBAAt(int(r.X+11), int(r.Y)+offset), want, "Files centered icon vertical gutter")
+					}
 				}
 			})
 		}

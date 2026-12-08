@@ -7,6 +7,58 @@ import (
 	"github.com/reed/acp-gui/internal/i18n"
 )
 
+func TestFileIconButtonTranslationsAndActions(t *testing.T) {
+	previous := i18n.Language()
+	t.Cleanup(func() { i18n.Set(previous) })
+	fixtures := []struct {
+		key, chinese string
+		icon         *mui.SVG
+	}{
+		{"New file", "新建文件", filePlusIcon},
+		{"New folder", "新建文件夹", folderPlusIcon},
+		{"Refresh files", "刷新文件", refreshIcon},
+	}
+	for _, language := range []string{i18n.English, i18n.Chinese} {
+		t.Run(language, func(t *testing.T) {
+			i18n.Set(language)
+			app, disabled := &App{}, false
+			clicks := make([]int, len(fixtures))
+			tt := mui.NewTester(func(c *mui.Context) {
+				mui.Row(c).Padding(16).Gap(4).Children(func() {
+					for i, fixture := range fixtures {
+						if app.fileIconButton(c, fixture.icon, T(fixture.key), disabled) {
+							clicks[i]++
+						}
+					}
+				})
+			}, 160, 70)
+			for _, disabledState := range []bool{false, true} {
+				disabled = disabledState
+				tt.Frame()
+				for i, fixture := range fixtures {
+					label := fixture.key
+					if language == i18n.Chinese {
+						label = fixture.chinese
+					}
+					info, ok := tt.AccessByRole(mui.RoleButton, label)
+					if !ok || info.Name != label || info.Disabled != disabled {
+						t.Fatalf("translated Files action %q: %+v, found=%v", label, info, ok)
+					}
+					if r := buttonTestRect(t, tt, label); r.W != 22 || r.H != 22 {
+						t.Errorf("translated Files action %q footprint %v, want 22 × 22", label, r)
+					}
+					if err := tt.Click(label); err != nil && !disabled {
+						t.Fatal(err)
+					}
+					if clicks[i] != 1 {
+						t.Errorf("translated Files action %q callback fired %d times, want 1", label, clicks[i])
+					}
+				}
+			}
+		})
+	}
+}
+
 // Styling must not replace translated visible text or accessible action names.
 func TestButtonStyleTranslationsAndActions(t *testing.T) {
 	previous := i18n.Language()

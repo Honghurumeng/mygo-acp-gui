@@ -18,7 +18,8 @@
 - 默认仍打开 Git；切到 Files 时才开始读树。关闭右栏、切到其他 tab 或切换 workspace 会关闭 Files 的
   新建 / 重命名 / 删除对话框。
 - 面板头部：`Files` 标题、加载 spinner、`New file`、`New folder`、`Refresh files` 三个图标按钮；
-  按钮保留 22 × 22 DIP，用宿主感知的轻填充和 1 DIP 轮廓，图标继承修正后的 ink；禁用只让 MyGo 淡化一次，
+  按钮保留 22 × 22 DIP，清除文字按钮的默认 padding，让 14 × 14 DIP 图标水平、垂直居中，四周各留 4 DIP；
+  用宿主感知的轻填充和 1 DIP 轮廓，图标继承修正后的 ink；禁用只让 MyGo 淡化一次，
   不再单独把图标 Alpha 乘 0.5。见 [button-contrast.md](button-contrast.md)。
   第二行是 workspace 目录名、`⑂ 分支`、`N changed`。没有 Git 时显示 `no Git`，Git 读取失败但树正常时
   显示 `status unavailable` 并把完整错误放在 tooltip。
@@ -116,9 +117,10 @@
 ```bash
 go test ./internal/files -v
 go test ./internal/git -run 'TestLoadStatus' -v
-go test ./internal/ui -run 'TestFilePanel|TestRightRail' -v -count=1
+go test ./internal/ui -run 'TestFilePanel|TestRightRail|TestFileIconButton|TestPanelsButtonStyleFiles' -v -count=1
 ```
 
 `internal/files` 覆盖排序、跳过 `.git`、新建/重命名/移动/删除、重名、非法名字、越界路径、根目录保护、
 符号链接在树中按文件显示，但查看/编辑会拒绝（避免跟随链接走出 workspace）。`internal/ui` 覆盖面板 tab、树与 Git 状态、文件夹展开、新建文件/文件夹、右键重命名/删除、
 Reveal 注入、拖进文件夹、跟随 workspace 切换，以及点击文件打开查看/编辑卡片、Markdown 渲染、图片查看与 SVG 源码编辑、保存和二进制拒绝。
+工具栏专项回归检查浅色/深色三态的图标四边留白、固定尺寸、禁用仅淡化一次，以及英文/简体中文的无障碍名称和启用/禁用点击。

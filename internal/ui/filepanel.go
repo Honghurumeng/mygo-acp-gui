@@ -458,7 +458,9 @@ func (a *App) fileHeaderLine() (string, string) {
 // intact; the icon inherits safe ink and MyGo dims disabled controls once.
 func (a *App) fileIconButton(c *mui.Context, icon *mui.SVG, label string, disabled bool) bool {
 	t := c.Theme()
-	b := buttonBase(c, label).Size(22, 22).Center().Tooltip(label).Disabled(disabled)
+	// Text-button padding plus the outline leaves only 8 DIP for a 14 DIP
+	// icon. Clear it so Center positions the icon within the full square.
+	b := buttonBase(c, label).Size(22, 22).Padding(0).Center().Tooltip(label).Disabled(disabled)
 	styleQuietButton(c, b, t.Surface)
 	b.Children(func() {
 		mui.Icon(c, icon).Size(14, 14)
