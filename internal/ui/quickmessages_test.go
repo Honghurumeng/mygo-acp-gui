@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -140,8 +141,8 @@ func TestQuickMessagesSettingsAddsEditsAndDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(app.QuickMessages) != 1 {
-		t.Fatalf("quick messages = %+v", app.QuickMessages)
+	if len(app.QuickMessages) != 1 || app.QuickMessages[0].BuiltIn {
+		t.Fatalf("quick messages should contain one editable custom message: %+v", app.QuickMessages)
 	}
 	if !tt.HasText("Say hi") || !tt.HasText("hi there") {
 		t.Fatalf("saved message not listed; texts: %q", tt.Texts())
@@ -212,6 +213,152 @@ func TestQuickMessagesSettingsRequireTitleAndText(t *testing.T) {
 	}
 }
 
+func TestQuickMessagesSettingsMarksBuiltInsAndDisablesEditing(t *testing.T) {
+	dataDir := t.TempDir()
+	app, tt := newSettingsApp(t, dataDir, t.TempDir())
+	app.QuickMessages = settings.DefaultQuickMessages()[:1]
+	app.openSettings()
+	app.SettingsSection = settingsSectionQuickMessages
+	tt.Frame()
+	if !tt.HasText("Built-in") {
+		t.Fatalf("built-in marker missing; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Edit quick message: Continue"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if app.QuickMessageEditing || app.QuickMessageTitle != "" || app.QuickMessageText != "" {
+		t.Fatal("a disabled built-in edit button opened the editor")
+	}
+	// Built-ins are read-only, not undeletable.
+	if err := tt.Click("Delete quick message: Continue"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(app.QuickMessages) != 0 || len(loadPersistedSettings(t, dataDir).QuickMessages) != 0 {
+		t.Fatal("deleting a built-in did not persist the empty list")
+	}
+}
+
+func TestBuiltInQuickMessagesRejectEditingAndSaving(t *testing.T) {
+	builtIns := settings.DefaultQuickMessages()
+	for i, message := range builtIns {
+		t.Run(message.Title, func(t *testing.T) {
+			app := &App{
+				QuickMessages:     slices.Clone(builtIns),
+				QuickMessageTitle: "Custom draft",
+				QuickMessageText:  "Keep my draft.",
+			}
+			app.editQuickMessage(i)
+			if app.QuickMessageEditing || app.QuickMessageTitle != "Custom draft" || app.QuickMessageText != "Keep my draft." {
+				t.Fatal("editing a built-in should leave the custom draft alone")
+			}
+			// The save path must also reject a stale or forged built-in edit.
+			app.QuickMessageEditing = true
+			app.QuickMessageEditIndex = i
+			app.saveQuickMessage()
+			if !slices.Equal(app.QuickMessages, builtIns) {
+				t.Fatalf("saving overwrote a built-in: %+v", app.QuickMessages)
+			}
+			if !strings.Contains(app.QuickMessageNotice, "Built-in messages cannot be edited.") {
+				t.Fatalf("read-only notice = %q", app.QuickMessageNotice)
+			}
+		})
+	}
+}
+
+func TestRestoreQuickMessagesKeepsCustomMessages(t *testing.T) {
+	builtIns := settings.DefaultQuickMessages()
+	custom := settings.QuickMessage{Title: "My prompt", Text: "Keep this prompt."}
+	customCopy := builtIns[0]
+	customCopy.BuiltIn = false
+	retired := settings.QuickMessage{Title: "Retired", Text: "Old built-in text.", BuiltIn: true}
+	cases := []struct {
+		name     string
+		messages []settings.QuickMessage
+		custom   []settings.QuickMessage
+	}{
+		{"nil list", nil, nil},
+		{"empty list", []settings.QuickMessage{}, nil},
+		{"all built-ins", builtIns, nil},
+		{"some deleted built-ins", []settings.QuickMessage{builtIns[1], builtIns[4]}, nil},
+		{"only custom", []settings.QuickMessage{custom, customCopy}, []settings.QuickMessage{custom, customCopy}},
+		{"interleaved and duplicate built-ins", []settings.QuickMessage{
+			builtIns[0], custom, retired, builtIns[2], customCopy, builtIns[0],
+		}, []settings.QuickMessage{custom, customCopy}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &App{QuickMessages: slices.Clone(tc.messages)}
+			want := append(slices.Clone(tc.custom), settings.DefaultQuickMessages()...)
+			app.restoreQuickMessages()
+			if !slices.Equal(app.QuickMessages, want) {
+				t.Fatalf("restored messages = %+v, want %+v", app.QuickMessages, want)
+			}
+			app.restoreQuickMessages()
+			if !slices.Equal(app.QuickMessages, want) {
+				t.Fatalf("repeated restore changed the list: %+v", app.QuickMessages)
+			}
+		})
+	}
+}
+
+func TestQuickMessagesSettingsRestorePreservesCustomMessagesAndDraft(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	app, tt := newSettingsApp(t, dataDir, workspace)
+	builtIns := settings.DefaultQuickMessages()
+	custom := settings.QuickMessage{Title: "My prompt", Text: "Keep this prompt."}
+	customCopy := builtIns[0]
+	customCopy.BuiltIn = false
+	app.QuickMessages = []settings.QuickMessage{builtIns[1], custom, builtIns[3], customCopy}
+	app.openSettings()
+	app.SettingsSection = settingsSectionQuickMessages
+	app.QuickMessageTitle = "Unsaved title"
+	app.QuickMessageText = "Unsaved custom text."
+	tt.Frame()
+	if err := tt.Click("Restore built-in messages"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	want := append([]settings.QuickMessage{custom, customCopy}, builtIns...)
+	if !slices.Equal(app.QuickMessages, want) {
+		t.Fatalf("restore changed custom messages: %+v", app.QuickMessages)
+	}
+	if app.QuickMessageTitle != "Unsaved title" || app.QuickMessageText != "Unsaved custom text." {
+		t.Fatal("restore discarded an unsaved custom draft")
+	}
+	if got := loadPersistedSettings(t, dataDir).QuickMessages; !slices.Equal(got, want) {
+		t.Fatalf("restore did not persist markers and custom messages: %+v", got)
+	}
+	restarted, _ := newSettingsApp(t, dataDir, workspace)
+	if !slices.Equal(restarted.QuickMessages, want) {
+		t.Fatalf("restored messages changed after restart: %+v", restarted.QuickMessages)
+	}
+}
+
+func TestRestoreQuickMessagesKeepsCustomEditAtNewIndex(t *testing.T) {
+	builtIns := settings.DefaultQuickMessages()
+	first := settings.QuickMessage{Title: "First", Text: "First prompt."}
+	second := settings.QuickMessage{Title: "Second", Text: "Second prompt."}
+	app := &App{QuickMessages: []settings.QuickMessage{builtIns[0], first, builtIns[1], second}}
+	app.editQuickMessage(3)
+	app.QuickMessageTitle = "Edited second"
+	app.QuickMessageText = "My unsaved edit."
+	app.restoreQuickMessages()
+	if !app.QuickMessageEditing || app.QuickMessageEditIndex != 1 ||
+		app.QuickMessageTitle != "Edited second" || app.QuickMessageText != "My unsaved edit." {
+		t.Fatal("restore did not preserve and reindex the custom edit")
+	}
+	app.saveQuickMessage()
+	want := append([]settings.QuickMessage{
+		first, {Title: "Edited second", Text: "My unsaved edit."},
+	}, builtIns...)
+	if !slices.Equal(app.QuickMessages, want) {
+		t.Fatalf("save after restore edited the wrong message: %+v", app.QuickMessages)
+	}
+}
+
 // TestBuiltInQuickMessagesAreChinese checks the built-in prompts: the saved
 // text an agent receives is Chinese, while the English UI still shows the
 // English titles kept in the catalog.
@@ -221,6 +368,9 @@ func TestBuiltInQuickMessagesAreChinese(t *testing.T) {
 		t.Fatalf("built-in quick messages = %d, want 6", len(messages))
 	}
 	for _, message := range messages {
+		if !message.BuiltIn {
+			t.Errorf("%q is missing the built-in marker", message.Title)
+		}
 		if !hasHan(message.Text) {
 			t.Errorf("%q text is not Chinese: %q", message.Title, message.Text)
 		}
@@ -230,12 +380,17 @@ func TestBuiltInQuickMessagesAreChinese(t *testing.T) {
 	}
 	t.Cleanup(func() { i18n.Set(i18n.English) })
 	i18n.Set(i18n.English)
-	if got := quickMessageTitle("Continue"); got != "Continue" {
+	if got := quickMessageTitle(messages[0]); got != "Continue" {
 		t.Errorf("English title = %q, want the key itself", got)
 	}
 	i18n.Set(i18n.Chinese)
-	if got := quickMessageTitle("Continue"); got != "继续" {
+	if got := quickMessageTitle(messages[0]); got != "继续" {
 		t.Errorf("Chinese title = %q, want 继续", got)
+	}
+	for _, title := range []string{"Continue", "Settings", "我的提示"} {
+		if got := quickMessageTitle(settings.QuickMessage{Title: title}); got != title {
+			t.Errorf("custom title = %q, want the unchanged %q", got, title)
+		}
 	}
 }
 

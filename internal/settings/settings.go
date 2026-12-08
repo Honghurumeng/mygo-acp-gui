@@ -104,35 +104,38 @@ func (o OneOff) Normalize() OneOff {
 type QuickMessage struct {
 	Title string `json:"title"`
 	Text  string `json:"text"`
+	// BuiltIn marks a read-only app prompt. It can still be deleted; restoring
+	// defaults replaces only marked entries. Write false too, so a new custom
+	// copy of a built-in is not mistaken for an unmarked legacy entry on load.
+	BuiltIn bool `json:"builtIn"`
 }
 
-// DefaultQuickMessages returns the prompts a new settings file starts with.
-// They are ordinary saved messages: the user can edit or delete them. The
-// list is written in Chinese because the saved text is what the agent reads,
+// DefaultQuickMessages returns the marked, read-only prompts a new settings
+// file starts with. The text is Chinese because it is what the agent reads,
 // not UI copy that i18n could translate per frame; the title stays a key into
 // the Chinese catalog so an English UI shows the titles in English.
 func DefaultQuickMessages() []QuickMessage {
 	return []QuickMessage{
-		{Title: "Continue", Text: "从上次停下的地方继续。"},
-		{Title: "Summarize", Text: "总结一下我们目前做了哪些事情，并列出下一步计划。"},
-		{Title: "Explain", Text: "用简单的语言解释你刚才的修改。"},
-		{Title: "Review", Text: "审查当前改动中的 bug、边界情况以及缺失的测试。"},
-		{Title: "Write tests", Text: "为当前改动补充测试并运行。"},
-		{Title: "Fix tests", Text: "找出并修复失败的测试。"},
+		{Title: "Continue", Text: "从上次停下的地方继续。", BuiltIn: true},
+		{Title: "Summarize", Text: "总结一下我们目前做了哪些事情，并列出下一步计划。", BuiltIn: true},
+		{Title: "Explain", Text: "用简单的语言解释你刚才的修改。", BuiltIn: true},
+		{Title: "Review", Text: "审查当前改动中的 bug、边界情况以及缺失的测试。", BuiltIn: true},
+		{Title: "Write tests", Text: "为当前改动补充测试并运行。", BuiltIn: true},
+		{Title: "Fix tests", Text: "找出并修复失败的测试。", BuiltIn: true},
 	}
 }
 
-// legacyQuickMessages are the built-in prompts the app shipped in English,
-// before they were written in Chinese. A settings file that still carries one
-// of them saved verbatim gets the Chinese text on load; a message the user
-// edited does not match and is left alone.
+// legacyQuickMessages maps built-in titles to the English prompts shipped
+// before they were written in Chinese. Only an unmarked entry with both its
+// original title and text is migrated; user edits and explicit custom copies
+// are left alone.
 var legacyQuickMessages = map[string]string{
-	"Continue from where you left off.":                                  "从上次停下的地方继续。",
-	"Summarize what we have done so far and list the next steps.":        "总结一下我们目前做了哪些事情，并列出下一步计划。",
-	"Explain your last change in simple terms.":                          "用简单的语言解释你刚才的修改。",
-	"Review the current changes for bugs, edge cases and missing tests.": "审查当前改动中的 bug、边界情况以及缺失的测试。",
-	"Add tests for the current change and run them.":                     "为当前改动补充测试并运行。",
-	"Find and fix the failing tests.":                                    "找出并修复失败的测试。",
+	"Continue":    "Continue from where you left off.",
+	"Summarize":   "Summarize what we have done so far and list the next steps.",
+	"Explain":     "Explain your last change in simple terms.",
+	"Review":      "Review the current changes for bugs, edge cases and missing tests.",
+	"Write tests": "Add tests for the current change and run them.",
+	"Fix tests":   "Find and fix the failing tests.",
 }
 
 // sanitizeQuickMessages trims the entries and drops those without text. A
@@ -148,14 +151,13 @@ func sanitizeQuickMessages(messages []QuickMessage) []QuickMessage {
 		if text == "" {
 			continue
 		}
-		if translated, ok := legacyQuickMessages[text]; ok {
-			text = translated
-		}
 		// The one-line fallback title of a hand-edited entry.
 		if title == "" {
 			title = quickMessageTitle(text)
 		}
-		clean = append(clean, QuickMessage{Title: title, Text: text})
+		message.Title = title
+		message.Text = text
+		clean = append(clean, message)
 	}
 	return clean
 }
@@ -512,15 +514,38 @@ func decode(data []byte) (File, error) {
 }
 
 // decodeQuickMessages keeps an explicit empty list, and falls back to the
-// built-in prompts only when the field is absent or malformed.
+// built-in prompts only when the field is absent or malformed. A missing
+// per-message marker identifies legacy files, where only unchanged built-ins
+// acquire the marker (and the current Chinese text).
 func decodeQuickMessages(raw json.RawMessage, problems *[]error) []QuickMessage {
 	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
 		return DefaultQuickMessages()
 	}
-	var messages []QuickMessage
-	if err := json.Unmarshal(raw, &messages); err != nil {
+	var entries []struct {
+		Title   string `json:"title"`
+		Text    string `json:"text"`
+		BuiltIn *bool  `json:"builtIn"`
+	}
+	if err := json.Unmarshal(raw, &entries); err != nil {
 		*problems = append(*problems, fmt.Errorf("settings: ignoring quickMessages: %w", err))
 		return DefaultQuickMessages()
+	}
+	messages := make([]QuickMessage, 0, len(entries))
+	for _, entry := range entries {
+		message := QuickMessage{Title: entry.Title, Text: entry.Text}
+		if entry.BuiltIn != nil {
+			message.BuiltIn = *entry.BuiltIn
+		} else {
+			title := strings.Join(strings.Fields(message.Title), " ")
+			text := strings.TrimSpace(message.Text)
+			for _, builtIn := range DefaultQuickMessages() {
+				if title == builtIn.Title && (text == builtIn.Text || text == legacyQuickMessages[title]) {
+					message = builtIn
+					break
+				}
+			}
+		}
+		messages = append(messages, message)
 	}
 	return sanitizeQuickMessages(messages)
 }

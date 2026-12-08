@@ -43,11 +43,14 @@ func normalizeQuickMessageEditorHeight(height float32) float32 {
 	return clampQuickMessageEditor(height)
 }
 
-// quickMessageTitle is the title of a saved prompt as the list shows it: the
-// built-in titles are English keys of the Chinese catalog, so an English UI
-// shows "Continue" for a list whose saved titles are Chinese.
-func quickMessageTitle(title string) string {
-	return T(title)
+// quickMessageTitle translates only marked built-in titles, which are keys
+// of the Chinese catalog. Custom titles always stay exactly as the user wrote
+// them, even when they happen to match a catalog key.
+func quickMessageTitle(message settings.QuickMessage) string {
+	if message.BuiltIn {
+		return T(message.Title)
+	}
+	return message.Title
 }
 
 // quickMessageButton is the composer's saved-prompt action. It sits right of
@@ -94,14 +97,14 @@ func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) 
 			mui.Scroll(c).MaxHeight(quickMessagePanelHeight).Gap(1).Children(func() {
 				for _, message := range a.QuickMessages {
 					message := message
+					title := quickMessageTitle(message)
 					item := mui.ButtonBase(c).FillWidth().Gap(8).AlignItems(mui.Center).
 						Justify(mui.Start).Padding(4, 8).Radius(6).
-						Label(Tf("Insert quick message: %s", message.Title))
+						Label(Tf("Insert quick message: %s", title))
 					if item.Hovered() {
 						item.Background(t.Surface)
 					}
 					item.Children(func() {
-						title := quickMessageTitle(message.Title)
 						mui.Text(c, truncate(title, 30)).
 							FontSize(a.composerFont(10)).MaxWidth(180).Shrink(0).SingleLine()
 						mutedText(c, singleLine(message.Text), a.composerFont(9)).
@@ -235,7 +238,7 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 			mui.Spacer(c)
 			restore := quietButton(c, T("Restore built-in messages")).FontSize(9).
 				Border(1, t.Border)
-			restore.Tooltip(T("Replaces the saved list with the built-in messages."))
+			restore.Tooltip(T("Restores all built-in messages without changing your custom messages."))
 			if restore.Clicked() {
 				a.restoreQuickMessages()
 			}
@@ -253,14 +256,22 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 					row.Background(t.Surface)
 				}
 				row.Children(func() {
-					title := quickMessageTitle(message.Title)
+					title := quickMessageTitle(message)
 					mui.Text(c, truncate(title, 28)).
 						FontSize(10).Bold().MaxWidth(200).Shrink(0).SingleLine()
+					if message.BuiltIn {
+						caption(c, T("Built-in")).FontSize(8).Padding(1, 4).
+							Radius(4).Border(1, t.Border).Shrink(0).
+							Tooltip(T("Built-in messages cannot be edited."))
+					}
 					mutedText(c, singleLine(message.Text), 9).
 						Grow(1).MinWidth(0).Shrink(1).SingleLine().
 						Tooltip(message.Text)
-					edit := quietButton(c, T("Edit")).FontSize(9)
+					edit := quietButton(c, T("Edit")).FontSize(9).Disabled(message.BuiltIn)
 					edit.Label(Tf("Edit quick message: %s", title))
+					if message.BuiltIn {
+						edit.Tooltip(T("Built-in messages cannot be edited."))
+					}
 					if edit.Clicked() {
 						a.editQuickMessage(i)
 					}
@@ -277,7 +288,7 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 }
 
 func (a *App) editQuickMessage(index int) {
-	if index < 0 || index >= len(a.QuickMessages) {
+	if index < 0 || index >= len(a.QuickMessages) || a.QuickMessages[index].BuiltIn {
 		return
 	}
 	message := a.QuickMessages[index]
@@ -297,6 +308,16 @@ func (a *App) resetQuickMessageDraft() {
 }
 
 func (a *App) saveQuickMessage() {
+	if a.QuickMessageEditing {
+		index := a.QuickMessageEditIndex
+		if index < 0 || index >= len(a.QuickMessages) {
+			return
+		}
+		if a.QuickMessages[index].BuiltIn {
+			a.QuickMessageNotice = "⚠ " + T("Built-in messages cannot be edited.")
+			return
+		}
+	}
 	title := strings.Join(strings.Fields(a.QuickMessageTitle), " ")
 	text := strings.TrimSpace(a.QuickMessageText)
 	if title == "" || text == "" {
@@ -304,7 +325,7 @@ func (a *App) saveQuickMessage() {
 		return
 	}
 	message := settings.QuickMessage{Title: title, Text: text}
-	if a.QuickMessageEditing && a.QuickMessageEditIndex >= 0 && a.QuickMessageEditIndex < len(a.QuickMessages) {
+	if a.QuickMessageEditing {
 		a.QuickMessages[a.QuickMessageEditIndex] = message
 	} else {
 		a.QuickMessages = append(a.QuickMessages, message)
@@ -330,7 +351,27 @@ func (a *App) deleteQuickMessage(index int) {
 }
 
 func (a *App) restoreQuickMessages() {
-	a.QuickMessages = settings.DefaultQuickMessages()
-	a.resetQuickMessageDraft()
+	builtIns := settings.DefaultQuickMessages()
+	messages := make([]settings.QuickMessage, 0, len(a.QuickMessages)+len(builtIns))
+	editIndex := -1
+	for i, message := range a.QuickMessages {
+		if message.BuiltIn {
+			continue
+		}
+		if a.QuickMessageEditing && a.QuickMessageEditIndex == i {
+			editIndex = len(messages)
+		}
+		messages = append(messages, message)
+	}
+	a.QuickMessages = append(messages, builtIns...)
+	// Keep custom drafts, including an active edit whose index moved when
+	// built-ins were removed. Restoring must not discard unsaved user text.
+	if a.QuickMessageEditing {
+		if editIndex >= 0 {
+			a.QuickMessageEditIndex = editIndex
+		} else {
+			a.resetQuickMessageDraft()
+		}
+	}
 	a.persistSettings()
 }

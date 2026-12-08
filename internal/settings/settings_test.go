@@ -666,10 +666,10 @@ func TestLegacyEnglishQuickMessagesAreUpgraded(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := []QuickMessage{
-		{Title: "Continue", Text: "从上次停下的地方继续。"},
+		{Title: "Continue", Text: "从上次停下的地方继续。", BuiltIn: true},
 		// An edited message is not a built-in one: it stays as written.
 		{Title: "Custom", Text: "Find and fix the failing tests, please."},
-		{Title: "Fix tests", Text: "找出并修复失败的测试。"},
+		{Title: "Fix tests", Text: "找出并修复失败的测试。", BuiltIn: true},
 	}
 	if !reflect.DeepEqual(got.QuickMessages, want) {
 		t.Fatalf("quickMessages = %+v, want %+v", got.QuickMessages, want)
@@ -678,6 +678,91 @@ func TestLegacyEnglishQuickMessagesAreUpgraded(t *testing.T) {
 		if !strings.ContainsAny(message.Text, "。，、") {
 			t.Errorf("built-in %q does not read as Chinese: %q", message.Title, message.Text)
 		}
+	}
+}
+
+func TestLegacyQuickMessagesOnlyMarkUnchangedBuiltIns(t *testing.T) {
+	for _, builtIn := range DefaultQuickMessages() {
+		customCopy := builtIn
+		customCopy.BuiltIn = false
+		english := QuickMessage{Title: builtIn.Title, Text: legacyQuickMessages[builtIn.Title]}
+		renamed := QuickMessage{Title: "My " + builtIn.Title, Text: builtIn.Text}
+		renamedEnglish := QuickMessage{Title: renamed.Title, Text: english.Text}
+		edited := QuickMessage{Title: builtIn.Title, Text: "My own prompt."}
+		cases := []struct {
+			name           string
+			message        QuickMessage
+			explicitCustom bool
+			want           QuickMessage
+		}{
+			{"Chinese built-in", customCopy, false, builtIn},
+			{"English built-in", english, false, builtIn},
+			{"renamed Chinese", renamed, false, renamed},
+			{"renamed English", renamedEnglish, false, renamedEnglish},
+			{"edited text", edited, false, edited},
+			{"explicit custom Chinese copy", customCopy, true, customCopy},
+			{"explicit custom English copy", english, true, english},
+		}
+		for _, tc := range cases {
+			t.Run(builtIn.Title+"/"+tc.name, func(t *testing.T) {
+				entry := map[string]any{"title": tc.message.Title, "text": tc.message.Text}
+				if tc.explicitCustom {
+					entry["builtIn"] = false
+				}
+				data, err := json.Marshal(map[string]any{"quickMessages": []any{entry}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				file, err := decode(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(file.QuickMessages) != 1 || file.QuickMessages[0] != tc.want {
+					t.Fatalf("quickMessages = %+v, want %+v", file.QuickMessages, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestQuickMessageBuiltInMarkersRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	want := DefaultQuickMessages()
+	customCopy := want[0]
+	customCopy.BuiltIn = false
+	want = append(want, customCopy, QuickMessage{
+		Title: "Continue", Text: "Continue from where you left off.",
+	})
+	store := Open(path)
+	if err := store.Save(File{Version: CurrentVersion, QuickMessages: want}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		QuickMessages []struct {
+			BuiltIn *bool `json:"builtIn"`
+		} `json:"quickMessages"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw.QuickMessages) != len(want) {
+		t.Fatalf("saved %d messages, want %d", len(raw.QuickMessages), len(want))
+	}
+	for i, message := range raw.QuickMessages {
+		if message.BuiltIn == nil || *message.BuiltIn != want[i].BuiltIn {
+			t.Errorf("message %d did not persist its builtIn marker: %+v", i, message)
+		}
+	}
+	file, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(file.QuickMessages, want) {
+		t.Fatalf("quickMessages = %+v, want %+v", file.QuickMessages, want)
 	}
 }
 

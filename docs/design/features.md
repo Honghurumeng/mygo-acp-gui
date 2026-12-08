@@ -110,7 +110,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。
-- `Quick messages` 分类新增、编辑、删除快捷消息，并可恢复内置列表；表单要求标题和内容都非空，保存后立即出现在 composer 的消息列表中并写入 `settings.json`。表单里的消息输入框高度可由用户拖动（见下方快捷消息一节）。
+- `Quick messages` 分类新增、编辑、删除自定义快捷消息；内置项显示 `Built-in` 标记、不可编辑，但可以删除。恢复内置消息只替换带标记的内置项，不改动自定义消息或其未保存草稿。表单要求标题和内容都非空，保存后立即出现在 composer 的消息列表中并写入 `settings.json`。表单里的消息输入框高度可由用户拖动（见下方快捷消息一节）。
 - 开关改动立即生效并写入 `settings.json`；测试按钮发送一条标题为 `ACP GUI` 的桌面通知，不依赖窗口焦点，用于检查系统通知权限。通知关闭时测试按钮禁用，并提示先开启。
 - `Dock badge` 开关与系统通知开关并列，独立持久化；切换后立即重算或清空角标。默认开启，不依赖通知开关。
 
@@ -259,12 +259,13 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 ## 快捷消息
 
 - composer 底栏左下角、`Jump` 右侧的消息图标按钮（无障碍名 `Open quick message list`）打开快捷消息列表；按钮在输入框不可编辑时禁用。
-- 列表每行是 `标题 + muted 内容`：标题是保存时填写的简短摘要，内容用浅色小号文字跟在同一行，两者都 `SingleLine` 溢出省略；标题过长按 rune 截断，内容 hover 显示完整文本。面板宽 380 DIP、最高约 300 DIP，条目多时内部滚动。标题经 `quickMessageTitle`（`T(title)`）渲染：内置 6 条的标题是词典 key（`Continue`、`Summarize`、`Explain`、`Review`、`Write tests`、`Fix tests`），英文界面显示英文、中文界面显示中文；用户自建消息的标题按原样显示（查不到译文回退原文）。
+- 列表每行是 `标题 + muted 内容`：标题是保存时填写的简短摘要，内容用浅色小号文字跟在同一行，两者都 `SingleLine` 溢出省略；标题过长按 rune 截断，内容 hover 显示完整文本。面板宽 380 DIP、最高约 300 DIP，条目多时内部滚动。标题经 `quickMessageTitle` 渲染：只有带 `builtIn` 标记的内置项标题走 `T(title)`；内置 6 条的标题是词典 key（`Continue`、`Summarize`、`Explain`、`Review`、`Write tests`、`Fix tests`），英文界面显示英文、中文界面显示中文。用户自建消息的标题始终按原样显示，即使恰好与词典 key 相同也不翻译。
 - 打开列表时记录输入框当前 caret（不是选区起点的 anchor）；点击条目把消息文本插入该位置，不删除任何已有内容，包括选中文本。插入点两侧遇到非空白字符时自动补一个空格，光标停在插入内容之后，可继续输入。
-- 快捷消息是全局设置，所有会话共享；内置 6 条（标题见上，内容为中文提示词：`从上次停下的地方继续。`、`总结一下我们目前做了哪些事情，并列出下一步计划。`、`用简单的语言解释你刚才的修改。`、`审查当前改动中的 bug、边界情况以及缺失的测试。`、`为当前改动补充测试并运行。`、`找出并修复失败的测试。`），首次启动或旧设置文件没有 `quickMessages` 字段时使用。内置内容是中文而不是英文：它是插进草稿、最终发给 agent 的提示词，不走 i18n，语言无关的用户提问统一用中文，英文界面只翻标题。旧版本存过英文内置原文的文件，读取时由 `internal/settings` 的 `legacyQuickMessages` 逐条替换成中文（用户改过的内容不匹配，保持原样）。用户可编辑、删除或恢复内置列表；显式空数组表示用户删光了，重启后不会恢复内置消息。
-- `settings.json` 字段：`quickMessages: [{title, text}]`。读取时 trim 标题和内容、丢弃空内容，标题为空时从内容首行生成；保存时总是写数组，空列表写作 `[]`。详见设置面板与设置持久化两节。
+- 快捷消息是全局设置，所有会话共享；内置 6 条（标题见上，内容为中文提示词：`从上次停下的地方继续。`、`总结一下我们目前做了哪些事情，并列出下一步计划。`、`用简单的语言解释你刚才的修改。`、`审查当前改动中的 bug、边界情况以及缺失的测试。`、`为当前改动补充测试并运行。`、`找出并修复失败的测试。`），首次启动或旧设置文件没有 `quickMessages` 字段时使用。内置内容是中文而不是英文：它是插进草稿、最终发给 agent 的提示词，不走 i18n，语言无关的用户提问统一用中文，英文界面只翻标题。内置项由 `DefaultQuickMessages` 写入 `builtIn: true`，设置列表显示 `Built-in`（中文「内置」）标记与不可编辑提示，编辑按钮禁用，`editQuickMessage` / `saveQuickMessage` 也拒绝编辑内置项；删除仍然允许。显式空数组表示用户删光了，重启后不会恢复内置消息。
+- `Restore built-in messages` 先移除当前列表里所有 `builtIn: true` 的条目，再在保留的自定义消息之后追加完整的 6 条内置消息；自定义消息的内容和相对顺序不变，反复恢复不会重复追加内置项。恢复立即持久化，并保留新增消息的草稿或正在编辑的自定义消息草稿（移除内置项后同步调整编辑索引），不因恢复丢弃未保存的用户内容。
+- `settings.json` 字段：`quickMessages: [{title, text, builtIn}]`。保存时内置项写 `builtIn: true`，自定义项也显式写 `builtIn: false`，即使用户自建的标题和内容与内置项完全相同也不会在下次读取时被误认成内置。旧文件缺少标记时，只对清洗后的标题和原始中/英文内容都匹配内置项的条目补标记；英文原文由 `legacyQuickMessages` 匹配后升级成中文。用户改过标题或内容的旧条目保持自定义，不按内容单独匹配、翻译或覆盖。读取时 trim 标题和内容、丢弃空内容，标题为空时从内容首行生成；保存时总是写数组，空列表写作 `[]`。详见设置面板与设置持久化两节。
 - 设置面板里「Message」输入框的高度可由用户调整：标题行下方（输入框上缘）有一条 5 DIP 高的拖动热区（`CursorResizeNS`、`RoleNone`），向下拖变高、向上拖变矮，收起在 `quickMessageEditorMinHeight`（46 DIP）与 `quickMessageEditorMaxHeight`（288 DIP）之间，默认 62 DIP；双击恢复默认高度，与分栏拖动一致（拖动中不写盘，`DragEnded` 或双击才 `persistSettings`）。高度存在 `settings.json` 的 `quickMessageEditorHeight`（DIP，缺省 0 = 默认高度），加载时 `normalizeQuickMessageEditorHeight` 丢掉过小值、非有限值并收口到上限。输入框仍设 `Lines(2, 5)`，实际高度由 `.Height(...)` 决定，内容超出时输入框内部滚动。
-- 测试：`internal/ui/quickmessages_test.go` 覆盖按钮位置、caret 插入、列表点击与设置增删改、内置内容为中文且标题走词典，以及消息框高度的收口、拖动、双击恢复与跨重启持久化；`internal/settings/settings_test.go` 覆盖默认值、空列表、旧英文内置文案升级、字段清洗与 round trip。
+- 测试：`internal/ui/quickmessages_test.go` 覆盖按钮位置、caret 插入、列表点击与自定义消息增删改、内置标记/编辑禁用/保存保护/允许删除、恢复时仅替换内置项且保留自定义消息及草稿、编辑索引迁移、恢复幂等与跨重启持久化、内置内容为中文且只有内置标题走词典，以及消息框高度的收口、拖动、双击恢复与持久化；`internal/settings/settings_test.go` 覆盖默认值、空列表、旧中/英文内置文案精确识别与标记迁移、用户改过的条目及显式自定义副本不变、字段清洗与标记 round trip。
 
 ## 滚动到底部
 
