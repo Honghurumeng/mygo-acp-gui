@@ -89,17 +89,23 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 ## 用量统计
 
-- 侧栏左下角 `Settings` 正下方有一个柱状图按钮（Lucide `chart-column`），打开 `mui.Modal` 形态的用量面板；面板只读本地 `<data>/usage.json` 与 `sessions.json`，不连 agent、不需要网络，离线或 agent 未安装时也能看。
-- 账本就是会话存档：每回合结束时，该回合的 `usage` 和它运行的模型写进 `sessions.json` 会话记录里对应 `userTurns` 行，面板按「本地日期 + agent + 模型」把这些行折叠成一张表。子代理（pi 的 delegate）结束时的用量另记在 `subagents[]`，按它自己的模型并入同一张表，只加子代理计数、不加回合数。设置里的一次性任务（思考块总结）成功后的用量记在 `sessions.json` 顶层的 `oneOffs[]`（不属于任何会话），同样按自己的模型并入表中，只加 `One-off runs`、不加回合数。agent 自己报的会话累计（`usage_update._meta.piAcp.sessionTokens`）只用于 composer 的上下文环，不进统计，所以同一次用量不会被算两次。没有 usage 的回合不记。
-- 默认合并不同供应商的同名模型（`openrouter/anthropic/claude-sonnet-4` 与 `direct/anthropic/claude-sonnet-4` 都显示为 `claude-sonnet-4`），`Merge same model names` 开关可拆开显示每个完整模型值；用户还可以在 `Model groups` 标签里自定义合并规则（完整值、模型名、`前缀*`）。
-- `Prices` 标签按完整模型值、模型名或分组名保存每百万 token 的输入/输出/缓存读取/缓存写入费率与货币；合并行内每个完整值各自取价再相加，找不到价格的模型按 0 计，行花费显示 `—`。思考 token 已经算在输出里（pi 的 `reasoning`、codex 的 `reasoningOutputTokens` 都是 `output` 的一部分），所以合计与花费只按 `output` 计一次，`thought` 只作明细展示。
-- 顶部四个时间范围（Today / Last 7 days / Last 30 days / All time）只过滤显示，从不改动存档；`Merge same model names` 与时间范围随 `usage.json` 持久化，面板标签页与选中行只存在内存。
-- 已删除的会话**仍然计入**：侧栏的删除是软删除（`show=false`，记录保留），花掉的 token 和钱不会因侧栏收起一行而退回，所以面板总数是「实际发出的调用」而不是「看得见的会话」。详见 [usage.md](usage.md)。
-- 详见 [usage.md](usage.md)。
+- 侧栏左下角 `Settings` 正下方的柱状图按钮（Lucide `chart-column`）打开 `Usage` 图表 modal；数字只读本地 `sessions.json`，`usage.json` 只存设置，不连 agent、不需要网络，离线或 agent 未安装时也能看。
+- 账本就是会话存档：每回合结束把该回合的 `usage` 和模型写进 `userTurns`；子代理（pi delegate）终态用量记在 `subagents[]`；一次性任务（思考块总结）成功用量记在顶层 `oneOffs[]`，不属于任何会话。图按本地日/月和分组/未分组模型聚合；子代理/一次性任务各按自己的模型计 token 和运行数，不加用户回合数。会话累计（如 `_meta.piAcp.sessionTokens`）只用于 composer，不进统计，避免重复计数。没有 usage 的回合不补数。
+- **旧 Today / Last 7 days / Last 30 days / All time 按钮已删除**。默认本月完整日历按天堆叠，实际 28/29/30/31 天；本年按 1–12 月堆叠。空日/月和未来槽位保留；只汇总规范、有效且落在完整当前日历期内的本地日期，不猜无日期记录为今天。
+- 每个堆叠系列是一个分组或未分组模型，颜色按 key 从主题取；图表、整期/日月桶总量及估算花费包含所有模型，不裁前 10。下方只显示 hover 日/月按 token 总量降序的最多前 10 **行**；行可包含多个原始模型，详情只读计数和全部完整模型值，不再编辑价格。
+- 初始选择今天（日图）/当前月（月图）；保留最后 hover 选择，鼠标移到下方详情不清空。换桶收起旧详情，换 period 重置选择；hover、索引、展开行、设置标签和草稿只在内存里。
+- 总览的 `Settings` 打开独立 `Usage settings` modal，替换总览，每帧只构建一个；`Back to usage` 回图、`Close` 关全部、Esc 仅关设置回图。设置有 `groups` / `assignments` / `prices` 三个标签，与应用普通设置分类分开。
+- `Model groups` 可先创建空组；组名、四个费率和货币一起编辑。改名迁移显式成员及精确组价 key；删除不删账本，显式成员置空，并对全历史当前记录的旧通配成员显式取消，防止落入其它通配组。编辑/改名仍保留旧 `Groups.Models`，剩余组的旧规则继续兼容。
+- `Model assignments` 列出**全历史所有有用量的完整模型值**，不受 period、分组或 Merge 过滤，可搜索、逐行下拉分配/选择 `Ungrouped`。`modelGroups` 的完整值 key 去首尾空白、转小写；空字符串是显式取消，优先于旧通配规则，不删用量。Tokens 列也是全历史计数。
+- `Merge same model names` 从总览移到 assignments：默认按裸名合并未分组模型，关闭时只将它们按供应商完整值拆开；自定义分组在两种模式下始终合并。
+- `Prices` 保留完整模型值、裸模型名和组名 key 的每百万 token 输入/输出/缓存读取/缓存写入价格与货币。实际优先级是**完整值 → 分组 → 裸名**，合并行内每个完整值各自取价再相加；不同货币分列求和、不换算，无正花费时显示 `—`。`thought` 已含在 output，只作明细，不重复进合计或收费。
+- 分组与价格共用旧 key 命名空间，UI 拒绝创建/改名到被独立价格占用的组名；费率必须有限、非负。组的可选价格全部空/0 时移除价格但保留组（独立模型价格仍可适用）；Prices 表单至少一项 > 0，负数/NaN/Inf 拒绝。
+- `usage.json` v2 只保存 prices/groups/modelGroups/Merge/period；旧时间范围及缺省值迁移为 month，旧 days 不导入。缓存包含本地月/年期首，archive/用量设置保存前显式失效，所以修改既有回合、nil store 或保存错误也能刷新内存图表，不以行数变化为条件。
+- 已删除的会话**仍然计入其有效日期所在的日历期**：`show=false` 只是侧栏软删除，花掉的 token 不因隐藏会话退回；一次性任务从不参与会话可见性过滤。用量设置只写 usage.json，不改日期/token 账本；详见 [usage.md](usage.md)。
 
 ## 设置面板
 
-- 侧栏左下角 agent 状态（名称、CLI 版本、ready 等状态）右侧、齿轮按钮下方是 `Usage` 按钮，打开设置面板；也可以从代码调用 `openSettings`。面板左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
+- 侧栏左下角齿轮 `Settings` 按钮打开应用设置，也可以从代码调用 `openSettings`；其下 `Usage` 按钮只打开上述用量图，独立用量设置从图表标题行进入。应用设置左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。

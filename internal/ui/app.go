@@ -623,35 +623,36 @@ type App struct {
 	// (App.Archived), so a restart and the sidebar's saved list agree by
 	// construction (see docs/design/usage.md).
 	Usage usage.File
-	// UsageOpen shows the usage panel; UsageTab selects what its right column
-	// edits (models, prices or groups) and UsageRow is the selected model row.
-	// They are draw state and only Usage.MergeModels and Usage.Period persist.
-	// The price editor and the group editor keep their drafts here so a frame
-	// does not lose what is being typed.
+	// The overview and its separate settings panel are mutually exclusive.
+	// UsageHover is the last inspected day/month (initially today/this month),
+	// UsageRow discloses one of its top ten models, and UsageTab selects the
+	// settings category. These are UI state, not ledger entries.
 	UsageOpen          bool
+	UsageSettingsOpen  bool
 	UsageTab           string
+	UsageHover         string
+	UsageChartIndex    int
 	UsageRow           string
-	UsagePriceOwner    string
+	UsageModelFilter   string
 	UsagePriceDraftKey string
 	UsagePriceModel    string
-	UsagePriceInput    string
-	UsagePriceOutput   string
-	UsagePriceRead     string
-	UsagePriceWrite    string
-	UsagePriceCurrency string
+	UsagePriceRates    usageRateDraft
 	UsagePriceNotice   string
 	UsageGroupIndex    int
 	UsageGroupName     string
 	UsageGroupModels   string
+	UsageGroupRates    usageRateDraft
 	UsageGroupNotice   string
-	// UsageNotice is the last write or load problem, shown under the panel.
+	// UsageNotice is the last settings write problem, shown under the panel.
 	UsageNotice string
-	// usageRowsCache and usageRowsKey answer the panel's rows: the archive can
-	// hold thousands of turns, and the panel folds them again only when the
-	// period, the merge mode or the turn count changed.
-	usageRowsCache []usage.Bucket
-	usageRowsKey   string
-	usageStore     *usage.Store
+	// Archive/settings writes invalidate these caches, even when an existing
+	// turn is corrected without changing the number of entries. The series
+	// key also includes the local month/year boundary.
+	usageSeriesCache usage.Series
+	usageSeriesKey   string
+	usageChartCache  usageChartData
+	usageModelsCache []usage.Bucket
+	usageStore       *usage.Store
 	// subagentDir holds one state file per pi conversation for the installed
 	// delegate extension: the model the composer pinned for its children. It
 	// is created on first use and removed on shutdown, so it holds runtime

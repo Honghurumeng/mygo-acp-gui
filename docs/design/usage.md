@@ -2,11 +2,13 @@
 
 ## 目标
 
-按模型统计 token 用量和估算花费。同一个模型通过不同供应商接入时（如 `openrouter/anthropic/claude-sonnet-4` 与
-`direct/anthropic/claude-sonnet-4`），默认合并成一行显示，也可以拆开分别查看；哪些模型算「同一个」由用户自定义，
-每百万 token 的价格同样由用户填写。入口是侧栏左下角 `Settings` 上方的柱状图按钮，点击后打开面板。
+按模型统计 token 用量和估算花费，默认展示本月完整日历的按天堆叠柱状图，也可切到本年的按月堆叠图。
+同一个模型通过不同供应商接入时（如 `openrouter/anthropic/claude-sonnet-4` 与
+`direct/anthropic/claude-sonnet-4`），未分组模型默认按裸模型名合并，也可拆开；用户通过显式分配建立自定义分组，
+每百万 token 的价格由用户填写。入口是侧栏左下角 `Settings` 正下方的柱状图按钮；图表只看用量，编辑放在独立的 `Usage settings` 弹窗。
 
-统计完全本地：`<data>/usage.json`。不向 agent 或任何服务查询，离线、重启、agent 未安装时都能看。
+统计完全本地：数字只读 `<data>/sessions.json`，`<data>/usage.json` 只存设置。不向 agent 或任何服务查询，
+离线、重启、agent 未安装时都能看。
 
 ## 数据来源：会话存档
 
@@ -24,8 +26,9 @@
   中途切换模型、报告晚到也不会记错），`sentAt` 给出本地日期，`tokens` 是该回合 `session/prompt` 返回的 `usage`。
 - 会话记录整体还有 `tokens`（会话累计）和 `usage`（最近上下文），它们继续只服务 composer 的上下文环和存档展示，
   **不进统计**：会话累计包含已经记过的回合，再加一遍就重复了。
-- 因此面板的数字 = 「本应用看到的、带 usage 的回合」之和（再加上下文记下的子代理运行与一次性任务运行）之和，与会话存档完全一致；
-  应用外（终端里跑 pi）产生的回合用量不在其中，但恢复会话时被回放出来的子代理会被补记。
+- 统计来源是「本应用看到的、带 usage 的回合」，再加存档记下的子代理运行与一次性任务运行；本月/本年图只汇总
+  日期有效且落在所选日历期内的记录，不从会话累计补数。应用外（终端里跑 pi）产生的回合用量不在其中，
+  但恢复会话时被回放出来的子代理会被补记。
 
 ### 子代理用量
 
@@ -81,21 +84,22 @@
 - `kind` 是哪一种一次性任务（`thought_summary`，将来可能有 `title`），`agentId` 目前恒为 `pi`（只有 pi 有这条路）。
 - `model` 是子进程 `message_end` 报的 `provider/model`；`tokens` 来自同一条事件，`thought` 是 pi 的 `reasoning`，
   **已经含在 `output` 里**，`total` 用 pi 的 `totalTokens`，缺失时按 `input+output+cachedRead+cachedWrite` 补，
-  不再叠加 `thought`。这条口径对整个面板都成立（见上文「价格与花费」），所以一次性任务的行合计与 pi 自报的
+  不再叠加 `thought`。这条口径对整个面板都成立（见下文「价格与花费」），所以一次性任务的行合计与 pi 自报的
   `totalTokens` 一致。
 - 失败（`ErrNoPi`、超时、非零退出、空文本）不记：没有可信的用量，也不该让一次重试变成两行。
 - 总结结果本身仍然不落盘，落盘的只有用量。
 
 读取点（`internal/ui/usagepanel.go`）：`usageEntries()` 遍历 `App.Archived` 的每个会话、每行 `userTurns`，
-产出 `usage.Entry{Date, AgentID, Model, Tokens}`，再交给 `usage.File.Aggregate` 折叠成面板行。
+产出 `usage.Entry{Date, AgentID, Model, Tokens}`；图表交给 `usage.File.Series` 构建完整日历，再用 `Aggregate` 折叠各桶。
 同一次遍历也会为每个 `subagents[]` 条目产出一行，`Subagent=true`：日期用该行的 `startedAt`，模型为空时同样
 回退会话的 `model`，token 拆项照抄，`SubagentRuns` 记 1，**不加 `Turns`**（`Aggregate` 对 `Subagent` 的 entry
-不调 `withTurn`，`SubagentRuns` 为 0 时补 1）。`sentAt` / `startedAt` 解析失败的行 `Date` 为空：全部时间范围内
-仍然计入，但按时间段（Today 等）过滤时不会算到某一天。老数据行没有 `model` 时回退用会话记录里的 `model`。
+不调 `withTurn`，`SubagentRuns` 为 0 时补 1）。老用户回合没有 `model` 时也回退会话记录里的 `model`。
+`sentAt` / `startedAt` 按 RFC3339Nano 解析后转本地日期；解析失败则 `Date` 为空，**不猜成今天**。
+无日期行仍在账本里，也能进入设置的全历史模型列表，但不进入本月/本年图表及其总量；现在没有 All time 图表入口。
 
 **已删除的会话仍然计入。** `usageEntries()` 有意不看 `Session.Show`：在应用里删掉一个会话只是侧栏的软删除
 （`show=false`，会话记录和它的 `userTurns` / `subagents` 都留着，见 [features.md](features.md)），花掉的 token
-与钱不会因为侧栏收起一行而退回。所以面板的时间范围总数是「这台机器上本应用实际发出的调用」之和，而不是
+与钱不会因为侧栏收起一行而退回。所以当前日历期总数包含该期内所有已记下的调用（日期须有效），而不是
 「侧栏现在看得见的会话」之和——两者可以不一致。要连用量一起清掉，只能手工编辑 `sessions.json` 或者删掉
 那条记录，面板不提供删除。同理，`oneOffs[]` 里的一次性任务从来不挂在任何会话上，也就永远不参与这类过滤。
 
@@ -103,152 +107,237 @@
 `OneOffRuns` 记 1，**不加 `Turns`**，token 拆项照抄，全零行跳过。`model` 为空时**不回退**任何会话的模型
 （一次性任务没有会话可借），直接留空让面板显示 `unknown`。`Aggregate` 里 `Subagent` 与 `OneOff` 互斥且都
 不调 `withTurn`，两者可以出现在同一行（同一个模型既跑过子代理又跑过一次性任务）。
-面板每次打开或切换标签都重算（带缓存键），不需要连接 agent。
+图表和全历史模型列表各自缓存，刷新规则见下文「Go 接入与缓存」；切换设置标签不要求重新读取账本，更不需要连接 agent。
 
 ## 文件格式
 
-`usage.json`（0600，原子写入，与 `settings.json` / `sessions.json` 同目录）只保存用户设置：
+`usage.json` **v2**（0600，同目录临时文件 + rename 原子写入，与 `settings.json` / `sessions.json` 同目录）只保存用户设置：
 
 ```json
 {
-  "version": 1,
-  "prices": [{"model": "Claude", "input": 3, "output": 15, "cachedRead": 0.3, "currency": "USD"}],
-  "groups": [{"name": "Claude", "models": ["claude-*", "openrouter/anthropic/claude"]}],
+  "version": 2,
+  "prices": [
+    {"model": "Claude", "input": 3, "output": 15, "cachedRead": 0.3, "currency": "USD"},
+    {"model": "openrouter/anthropic/claude-sonnet-4", "input": 6, "output": 30, "currency": "USD"}
+  ],
+  "groups": [{"name": "Claude", "models": ["claude-*"]}, {"name": "Review", "models": null}],
+  "modelGroups": {
+    "openrouter/anthropic/claude-haiku-4.5": "Claude",
+    "openrouter/anthropic/claude-sonnet-4": "Review",
+    "direct/anthropic/claude-sonnet-4": ""
+  },
   "mergeModels": true,
-  "period": "all"
+  "period": "month"
 }
 ```
 
-- `prices`：按 `model` 名字保存的每百万 token 价格。名字可以是完整模型值、模型名或分组名。
-- `groups`：用户自定义的合并规则。
-- `mergeModels` / `period`：面板的显示模式与时间范围，面板切换时立即写盘；文件里缺这两个字段时按「合并 / 全部时间」打开
-  （`mergeModels` 用 `*bool` 解码，缺省为 true）。
-- 加载容错：坏 JSON 返回空设置 + 警告（`SettingsWarning`），不阻塞启动，账本（存档）不受影响。
-- 老版本写的 `days` 列表会被忽略，不会导入：存档回放同样的用量，两边都算就重复了。
+- `prices`：以 `model` 为 key 的每百万 token 价格；key 可以是完整模型值、裸模型名或分组名，共用旧命名空间。
+- `groups`：有序的命名分组，允许空组（`models: null` 或 `[]`）。旧 `Groups.Models` 匹配规则继续保留、读取和保存；
+  新组用 `modelGroups` 显式分配成员，不再通过表单输入通配规则。
+- `modelGroups`：完整模型值 → 分组名。模型 key 去首尾空白并转小写，值规范化为实际分组名；**空字符串是显式取消分组**，
+  不是删除 key，不会退回旧通配规则。引用不存在的组时警告并保留空值。大小写/空白冲突优先规范 key，否则取原始 key 字典序首项。
+- `mergeModels` 只影响未分组模型，缺省 true（解码用 `*bool`，显式 false 保留）；`period` 只支持 `month` / `year`，缺省 `month`。
+  两者改变时立即保存；分组、分配和价格也在各自提交/变更时保存。
+- 旧版本升级到 v2；旧 `today` / `7d` / `30d` / `all`、空值和未知时间范围统一迁移到 `month`，有效 `year` 保留。
+  旧 `days` 列表**不导入、不计数**，下次保存也不写回：唯一账本已经是 archive，导入会重复统计。
+- 文件缺失或 nil store 用默认设置；坏 JSON 返回默认空设置 + `SettingsWarning`，不阻塞启动，存档账本不受影响。
+  清洗会去重并丢弃无效设置；未来版本保留版本号、读取已认识的字段并持续警告，未知字段不能由本版本保存。
 
-## 合并规则
+## 分组与合并规则
 
-「完整模型值」是 agent 报的原始值，例如 `openrouter/anthropic/claude-sonnet-4`：
+「完整模型值」是 agent 报的原始值，例如 `openrouter/anthropic/claude-sonnet-4`；原始值没有供应商前缀时也算完整值。
+`Provider(model)` 取第一个 `/` 或 `:` 之前的供应商；`Leaf(model)` 取最后一个 `/` 或 `:` 之后的裸模型名。
+缺少模型的记录由聚合层显示为 `unknown`。
 
-- `Provider(model)`：第一个 `/` 或 `:` 之前的部分（`openrouter`），没有前缀时为空。
-- `Leaf(model)`：最后一个 `/` 或 `:` 之后的模型名（`claude-sonnet-4`）。
+`GroupFor` 的解析顺序（模型 key 和组名匹配忽略大小写）：
 
-合并显示（`mergeModels=true`）时，行的名字按以下顺序决定：
+1. 有 `modelGroups` 显式记录时，以它为准；空值或悬空组名均表示未分组，**不继续匹配旧规则**；
+2. 没有显式记录时，按 `groups` 顺序取第一个命中的旧 `Groups.Models` 规则；
+3. 未命中分组的模型，`mergeModels=true` 时按 `Leaf(model)` 合并，false 时按完整模型值分开。
 
-1. 命中用户的某个分组（`groups` 按顺序取第一个），用分组名；
-2. 否则用 `Leaf(model)`，因此不同供应商的同名模型自动并成一行；
-3. 没有任何字段可用的模型归为 `unknown`。
+**自定义分组在两种 Merge 模式下都合并。** 关闭 Merge 不是「取消全部分组」，只拆开未分组的供应商完整值。
+同一个完整模型值来自不同 agent 时也合入同一行，`AgentID` 不是图表的额外分组维度。
+行 key 分别带 `group:` / `model:` / `full:` 前缀；行按 token 总量降序排列，同量再按名称/key 排序，
+`Bucket.Parts` 保留行内完整原始模型值及各自计数，也按 token 总量降序排列。
 
-分开显示时每行就是一个完整模型值，不做任何合并。
+旧规则（`usage.matches`）仍支持完整值相等、`Leaf` 相等、完整值以 `/<token>` 或 `:<token>` 结尾，
+或以 `*` 结尾时匹配完整值/裸模型名的前缀；例如 `claude-*` 匹配 `openrouter/anthropic/claude-sonnet-4`。
+显式分配只作用于一个完整值，不会把另一个供应商下的同名模型一起分配。
 
-分组的匹配规则（`usage.matches`，忽略大小写）：完整值相等、`Leaf` 相等、完整值以 `/<token>` 或 `:<token>` 结尾，
-或以 `*` 结尾时按前缀匹配（`claude-*` 匹配 `openrouter/anthropic/claude-sonnet-4`，也匹配裸名 `claude-*` 开头的模型）。
-一条 entry 可以写完整值、模型名或前缀，所以既能精确点名某个供应商，也能一次覆盖一整个模型家族。
+组名必须非空、单行、折叠连续空白，忽略大小写查重。改名迁移所有指向旧名的显式成员和旧名的精确价格 key；
+编辑/改名保留旧 `Models` 规则。删除组不改 token 账本：UI 先把全历史已记录模型中当前解析到该组的成员显式置空
+（包括旧通配规则成员，防止它们落入另一个通配组），再移除组及其精确价格 key，并将其余显式成员置空。
+其它 key 的完整模型/裸模型价格、其它组及其规则不受影响；尚未记录的通配成员不会被逐一生成取消记录。
 
 ## 价格与花费
 
-价格是每百万 token 的费率，面板里输入，货币默认 USD（只做展示，不做汇率换算）。匹配顺序：
+价格在 `Usage settings` 输入，四个费率分别是输入、输出、缓存读取、缓存写入，每百万 token 计价。
+货币去首尾空白、转大写，空值默认 USD；只展示、不做汇率换算。`PriceFor` 的实际优先级是：
 
-1. 完整模型值自己的价格；
-2. 该模型所属分组名（或 `Leaf`）的价格；
-3. 裸模型名的价格。
+1. agent 原始完整模型值自己的价格；
+2. 有所属分组时，分组名的价格；
+3. 裸模型名 `Leaf(model)` 的价格。
 
-合并行里每个完整模型值**各自**按上面的顺序取价再相加（`File.Costs` / `File.CostLabel`），所以一个合并行可以同时包含
-「有价」和「无价」的模型，也可以用不同的供应商价格；缺少价格的模型按 0 计，不显示在行花费里。
-输入/缓存读取/缓存写入分别用各自费率：
+未分组时就是「完整值 → 裸名」。若 agent 原始值本身就是裸名，它的同名价格已在第 1 步命中。
+这不是「完整值 → 裸名 → 分组」；分组有价时优先于供应商模型的裸名后备价。
+每个完整值选择一整条价格，不逐费率补后备值；该条价格的空费率就是 0。
+合并行中每个完整值**各自**取价再相加（`File.Costs` / `File.CostLabel`），保留独立完整值和裸名价格覆盖能力。
+
+分组和价格继续共享 `prices[].model` 的旧 key 命名空间（去首尾空白、忽略大小写），没有另建 group-price 命名空间。
+同一 key 只有一条价格，不能同时保存组价与同名独立模型价，历史同名记录也不自动拆分。
+UI 拒绝创建或改名到已被独立保存价格占用的组名，不静默接管/覆盖该价格；编辑当前组自己的 key 仍允许。
+`Prices` 标签也可按组名编辑同一条价格，删除该价格不会删除组或成员。
+
+费率表单要求每项都是**有限、非负数**，空值按 0；解析错误、负数、NaN、正/负 Inf 都拒绝，并在修改设置前完成校验。
+分组价格可选：四项全部留空/为 0 时移除该组的价格，组仍存在；完整值或裸名的后备价格仍可能适用，不是强制免费。
+独立 `Prices` 表单至少一项费率 **> 0** 才能保存，不能用全零价格覆盖其它价格；读写清洗也不会保留全零价格。
 
 ```
-cost = input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite + output*rate_out
+cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite + output*rate_out)
        / 1_000_000
 ```
 
-**思考 token 不再单独加一次。** `thought` 是明细，不是第六个计数器：本应用读到的 agent 都把 reasoning 算在
-`output` 里（pi 的 `message.usage.reasoning` 明写已含在 `output` 中；codex-acp 把 `reasoningOutputTokens`
-从 `outputTokens` 里切出来；ACP 的 draft `Usage` 也没有独立的推理预算）。所以 `usage.Tokens.Total()`
-`= input + output + cachedRead + cachedWrite`，`Price.Cost` 也只乘 `output`。把 `thought` 再加一遍会让
-合计比 agent 自己的 `totalTokens` 大、并且按输出价重复计费一次。`thought` 仍然落盘、仍然在 hover/详情里单独显示，
-只是不进合计。
+**思考 token 不单独加一次。** `thought` 是明细，不是额外的总量：本应用读到的 agent 都把 reasoning 算在
+`output` 里（pi 的 `message.usage.reasoning` 已含在 `output` 中；codex-acp 把 `reasoningOutputTokens`
+从 `outputTokens` 里切出来；ACP 的 draft `Usage` 也没有独立推理预算）。所以 `usage.Tokens.Total()`
+`= input + output + cachedRead + cachedWrite`，`Price.Cost` 也只乘 `output`，避免重复计数/收费。
+`thought` 仍然落盘，仍在汇总拆项和行详情里展示，只是不另加进合计。
 
-面板顶部显示当前时间范围的总花费，一行有多个货币时以 `+` 连接；某行没有可用价格时显示 `—`。
+顶部估算花费覆盖当前完整日历期的所有行，不只前 10 行；不同货币分别求和、按货币排序并用 `+` 连接，不做换算。
+缺价模型按 0 计；没有正的估算花费（无价或适用费率为 0）时显示 `—`。
 
-## 面板
+## 图表面板
 
-侧栏左下角，`Settings` 正下方一个柱状图图标按钮（Lucide `chart-column`，`internal/ui/icons.go`），
-标题与 tooltip 都是 `Usage`。它是 `mui.Modal`，宽 880 DIP，打开时只读本地账本，不需要连接任何 agent。
+侧栏 `Settings` 正下方的 `Usage` 柱状图按钮（Lucide `chart-column`，`internal/ui/icons.go`）打开图表总览。
+`mui.Modal` 最大宽 880 DIP、最大高 650 DIP，随窗口收缩。标题行只有 `Usage`、`This month` / `This year`、
+`Settings` 和 `Close`；**旧 Today / Last 7 days / Last 30 days / All time 按钮已删除**，没有 Models/Prices/Groups 总览标签和行内价格编辑。
 
-顶部一行：标题、四个时间范围按钮（`Today` / `Last 7 days` / `Last 30 days` / `All time`）、`Close`。
-范围只影响过滤，从不删除账本行（`usage.Since` 给出起始日期，`File.Aggregate(merge, since)` 过滤）。
+- 默认 `month`：从本地月初到月末，按实际月长生成 **28/29/30/31 个日桶**；`year`：本地本年 **1–12 月共 12 桶**。
+  不是滚动 30 天，也不只画「截至今天」；无记录及尚未来到的日/月保留空槽位，期内已有的合法未来日期记录照常计入。
+- `Series` 只接受规范 `YYYY-MM-DD` 日期，并检查当前月/年的上下界；日期算术使用日历 `AddDate`，不累加 24 小时，
+  避免闰月、DST 和跳过午夜的时区造成漂移。`Since` 只给期首，不能单靠它构造有上界的图表。
+- 每个堆叠系列是一个**分组或未分组模型**，不是输入/输出 token 类型。所有日/月共用整期的系列顺序；颜色按系列 key
+  从当前主题派生，排名或月/年切换不会改变同一 key 的颜色。图表保留所有系列，不把第 11 个以后裁掉或改成 Other。
+- 汇总卡片覆盖整期的 token、用户回合、子代理/一次性运行、计数器拆项和 `Estimated spend`；子代理和一次性任务只加各自运行数，
+  不加 `Turns`。整期总量、每个日/月桶总量、堆叠高度和花费都不做 top-N 截断。
+- 下方表格仅展示当前 hover 日/月的**最多前 10 行**，按 `Tokens.Total()` 降序；一行可以是一个组或合并模型，
+  不等于只保留 10 个原始模型。列为 Model / Tokens / Input / Output / Cost，超出时显示 top-N 提示；桶总量仍包括隐藏行。
+- 第一次打开/切换 period 时默认选今天（日图）或当前月（月图）；保留最后 hover 的 key，鼠标离开柱子去点下方行时不清空。
+  hover 换桶时收起旧行详情；切换 period 重置 hover/图表索引/选中行并保存 period；跨期旧 key 失效时回退到当前日/月。
+- 点击行在其下方展开**只读明细**：token 计数、Turns、非零 Subagents / One-off runs / 输入 / 输出 / 缓存 / Thought，
+  以及全部 `Full model values` 和各自 token 总量（长值可通过 tooltip 看全）。不提供费率输入、编辑价格或删除账本。
+- 空日/月仍有完整柱列命中区域，但不画假的用量柱；显示对应无用量提示。整期没有行时使用统一无用量提示。
 
-三个标签页（`UsageTab`，纯 UI 状态）：
+## 独立 Usage settings
 
-### Models
+总览的 `Settings` 打开另一张 `mui.Modal`（最大 880 × 530 DIP），**替换总览而不是叠在上面**。
+`usageDialog` 优先构建设置后立即 return；每帧只构建一个 modal，使用不同的 `usage-overview` / `usage-settings` key。
+`Back to usage` 只关闭设置、回到图；`Close` 同时关闭设置和总览；**Esc 只关设置、下一帧返回图**，不能把两层一起关掉。
+回图保留最后 hover 选择；返回时鼠标若位于图内，会按当前鼠标位置更新选择。设置与应用的普通 `Settings` 分类面板不是同一个入口。
 
-- 汇总卡片：`N tokens · M turns`、各计数器明细、`Estimated spend`。有子代理运行时行尾巴再追加
-  ` · K subagents`（子代理不是回合，所以单独计数）；有一次性任务时继续追加 ` · J one-off runs`，两个都只在 > 0 时出现。
-- `Merge same model names` 开关：切换合并/分开显示，立即写盘。
-- 左侧表格：模型、`Tokens`、`Input`、`Output`、`Cost`。合并行有多个完整值时，模型名下方显示 `N models`；
-  单独一行且名字与完整值不同时，下方显示完整值。子代理与一次性任务的数字已经并进同名模型，表格不额外加列。
-- 右侧详情：选中行的计数器（有子代理运行时多一行 `Subagents`，有一次性任务时在它后面多一行 `One-off runs`）、
-  `Full model values`（每个完整值及其用量）、以及价格编辑器。
-  价格字段的 key 是该行的 `PriceKey`（分组名或裸模型名），保存后作用于该行覆盖的所有完整值。
-- 删除行不提供：账本行是历史记录，删只能改文件。
+设置有 `groups` / `assignments` / `prices` 三个标签，初始是 groups：
 
-### Prices
+### Model groups（groups）
 
-- 左侧：已保存价格列表，每条显示四个费率和货币，带 `Edit` / `Delete`。
-- 右侧：新增/编辑表单（模型名、输入、输出、缓存读取、缓存写入、货币）。模型名可改，改名时旧名字的价格被替换。
-  表单由 `UsagePriceOwner` 决定何时加载草稿：`models:<key>` 对应 Models 标签的行，`prices` 是这一页的固定实例，
-  所以切标签或换行不会把正在输入的内容写进另一条价格。
-- 费率为空视为 0；至少一项费率 > 0 才保存；非数字在表单下方报错。
+- 左侧已保存分组列表，显示组名、全历史已记录模型中实际属于该组的数量（含旧规则匹配）及已配置价格摘要，支持 New / Edit / Delete。
+- 右侧将**组名、四个费率和货币一起编辑/保存**；可先创建空组，再去 assignments 分配成员。名称/费率/命名空间检查全部通过才提交。
+- 已有 `Groups.Models` 随组载入草稿并继续保存，表单不再编辑通配文本；有旧规则时提示显式分配优先。
+- 清零所有费率可移除组价而不删组；改名/删除的成员与价格迁移规则见上文。
 
-### Model groups
+### Model assignments（assignments）
 
-- 左侧：已保存分组，显示名字和模型列表，带 `Edit` / `Delete`。
-- 右侧：新增/编辑表单。模型列表每行一条或用逗号分隔，保存时去重、去首尾空格。
-- 价格不在这一页输入：分组的名字本身就是价格 key，所以到 `Prices` 页输入同名价格即可。
+- 使用全部历史的完整模型列表：来自用户回合、子代理和一次性任务的已记录用量，**不受当前 period、自定义分组或 Merge 过滤**，
+  不取 agent 的可用模型目录，也不截断前 10；无日期记录的模型同样可列出。Tokens 列是全历史计数，按其降序排列。
+- 文本搜索按完整模型值做忽略大小写的包含匹配；每行用组名下拉框选择组或 `Ungrouped`，立即显式分配/取消并保存。
+  取消写入 `modelGroups[完整值] = ""`，覆盖旧通配匹配；不是移除记录，也不会删除任何用量。
+- `Merge same model names` 开关从总览移到此处，只改变未分组模型按裸名合并/按完整值拆开，已分组模型始终在一起。
 
-## Go 接入
+### Prices（prices）
 
-- `internal/archive`：账本本身。`Session.UserTurns[].Model/Tokens` 是每回合的用量，`Session.Subagents[]` 是
-  已到终态的子代理运行（`id` / `parentTurn` / `model` / `status` / `startedAt` / `durationMs` / `tokens`），
-  顶层 `File.OneOffs[]` 是跑在会话之外的一次性调用（`id` / `kind` / `agentId` / `model` / `startedAt` /
-  `durationMs` / `tokens`）：它没有 `Session` 可挂，因为既无 sessionId 也无用户回合序号。
-  `Session.Tokens/Usage` 仍是会话级展示值；这几组不互相推导。
-- `internal/usage`：纯数据层（`Entry`/`Tokens`/`File`/`Price`/`Group`/`Bucket`、`Aggregate`、`PriceFor`、`Costs`、
-  合并与清洗、设置文件原子读写）。不依赖 UI，也不依赖 archive（`Entry` 就是它要的形状），可单独测试。
-  `Entry.Subagent` 标记子代理行，`Entry.OneOff` 标记一次性任务行；`Tokens.SubagentRuns` / `Tokens.OneOffRuns`
-  分别计这个行里包含多少次子代理运行和一次性调用，两者都不动 `Turns`。
-- `internal/ui/usagepanel.go`：`usageEntries()` 从 `App.Archived` 与 `App.ArchivedOneOffs` 读账本，`usageRows()` 折叠并缓存；面板绘制与
-  价格/分组编辑草稿也在这里。面板状态（标签页、选中行、草稿）只在内存，`Usage.MergeModels` / `Usage.Period` 进文件。
-- `internal/ui/archive.go`：`recordUserTurnUsage` 在回合结束时把该回合的 usage 与模型写进对应的 `userTurns` 行，
-  `recordSubagentUsages` 在 plan 更新里把刚结束的子代理写进 `subagents[]`（按 id 幂等），
-  `recordOneOff` 在一次性任务成功后往顶层 `oneOffs[]` 追加一行（按本次运行的 `id` 幂等，`chat` 可为 nil），
-  `setArchivedUsage` / `addArchivedTokens` 顺手把 `Session.Model` 更新成当前模型。
-- `internal/ui/session.go`：`applyPromptResult` 在 `hasUsage &&` 时调用 `recordUserTurnUsage`；模型由 `turnModel`
-  给出（回合开始时的快照，回退到当前配置）。`applyUpdate` 的 `UpdatePlan` 分支在 `trackAgentStarts` **之前**
-  调用 `recordSubagentUsages`，因为后者会清掉已结束行的启动时间戳，而它就是子代理日期的一个回退值。
-- `App.SettingsWarning` 会显示设置文件加载失败的原因（侧栏底部），但不会阻止任何功能。
+- 左侧所有已保存价格（包括组价），显示 key、四个费率与货币，支持 New / Edit / Delete。
+- 右侧可输入完整模型值、裸名或组名；保存同 key 替换原价，编辑时改 key 会移除旧 key，再保存新 key。
+- 这里的表单必须至少一项正费率；要把组价清空，使用 groups 表单的可选价格或 Delete。
+  `UsagePriceRates` / `UsageGroupRates` 是两份独立草稿，切换标签不能把上一组的费率误写成独立模型价。
 
-## 测试
+`UsageTab`、hover/索引、展开行、搜索和表单草稿只在内存里；打开设置时清搜索、重载两份草稿，保留设置标签，
+重新打开总览会重新初始化 hover。只有设置文档（含 Merge/period）落盘，没有新的 token 数据副本。
+
+## Go 接入与缓存
+
+- `internal/archive`：唯一账本，仍保存 `Session.UserTurns[].Model/Tokens`、终态 `Session.Subagents[]` 与顶层 `File.OneOffs[]`。
+  `Session.Tokens/Usage` 只是会话级展示值；不从它们补用户回合，不把子代理/一次性任务塞进 `userTurns`。
+- `internal/usage/usage.go`：纯数据层（`Entry` / `Tokens` / `File` / `Price` / `Group` / `Bucket`）、`Aggregate`、
+  显式分配/旧匹配规则、分组生命周期、`PriceFor` / `Costs`、v2 设置清洗与原子读写；不依赖 UI 或 archive。
+  `Entry.Subagent` / `OneOff` 分别只计 `SubagentRuns` / `OneOffRuns`，不增加 `Turns`。
+- `internal/usage/series.go`：`Series` / `Point`，构建完整本地月/年日历、校验日期上下界，按桶和整期聚合全部模型。
+- `internal/ui/usagepanel.go`：`loadUsage` / `saveUsage`、只读 `usageEntries()`、`usageSeries()` 与 `usageRecordedModels()` 缓存、
+  总览、默认/最后 hover 选择、top-10 表格和只读详情。
+- `internal/ui/usagechart.go`：整期统一系列顺序与堆叠几何缓存（`buildUsageChartData`）、主题 key 配色、坐标轴、柱列命中和 hover。
+- `internal/ui/usagesettings.go`：独立设置 modal、groups/assignments 标签、空组/改名/删除与全历史模型下拉分配。
+- `internal/ui/usageprices.go`：两份独立费率草稿、finite nonnegative 校验、可复用费率表单与 prices 标签。
+- `internal/ui/archive.go`：用户回合/子代理/一次性任务的既有写入点和幂等规则不变；`loadArchive` / `saveArchive` 显式使缓存失效。
+  `setArchivedUsage` / `addArchivedTokens` 的会话级更新也经过 `saveArchive`，但会话总量仍不参加用量汇总。
+- `internal/ui/session.go`：回合结束用 `turnModel` 的启动快照调用 `recordUserTurnUsage`；plan 更新在 `trackAgentStarts` 之前
+  调用 `recordSubagentUsages`，以保留启动时间的日期回退值。
+
+日历缓存 key 是 `NormalizePeriod(period) | Since(period, now) | MergeModels`，包含**所选 period 的本地期首**，
+月图跨月、年图跨年后在下一次绘制重建对应日历，不只以账本行数判断变化。
+`invalidateUsage()` 清空 series key 和全历史模型缓存；`saveArchive()` / `saveUsage()` 都在 nil store 检查和磁盘 Save **之前**调用，
+因此修改既有回合（entry 数量不变）、分组/分配/价格变更、内存模式以及保存失败后，图和模型列表都能读取最新内存值。
+打开总览也失效缓存。设置的模型缓存用空 `usage.File{}`、`Aggregate(entries, false, "")`，刻意绕开现有组和时间过滤。
+堆叠几何随 Series 重建，颜色每帧从主题取；单纯 hover 或切换设置标签不需要重算账本。
+
+设置操作只写 `usage.json`，不修改 archive 的日期/token/记录；缓存失效也不写账本。
+加载设置失败显示 `SettingsWarning`，保存用量设置失败显示 `UsageNotice`，存档保存失败显示 `SavedError`；均不阻塞使用，
+内存刷新不代表保存成功，失败后的修改未保证能跨重启保留。客户端 `fs: false` / `terminal: false`、外部登录等边界不变。
+
+## 测试与验证
 
 ```bash
-go test ./internal/usage/ -v          # 合并/分组/价格/时间范围/清洗/原子写
-go test ./internal/archive/ -v        # 存档清洗（含子代理与一次性任务去重）与原子写
-go test ./internal/ui -run 'TestUsage|TestSubagent|TestOneOff|TestThoughtSummary|TestFinishedTurnIsRecorded|TestAuthoritative' -count=5
+go test ./internal/i18n             # AST 扫描全部 UI 的 T/Tf 字面量与格式动词；无需编译 UI
+go test ./internal/usage -v         # 日历/显式分配/旧分组/价格/迁移/清洗/原子写
+go test ./internal/archive -v       # 账本清洗、子代理/一次性任务去重与原子写
 ```
 
-UI 测试覆盖：按钮开面板与空账本文案、回合结束把 usage 写进 `userTurns`（含日期、agent、模型与落盘）、
-authoritative session total 不重复计、合并开关与价格、分组与分组价格、时间范围过滤、坏设置文件警告、
-只按存档回合统计（不读会话累计）、老数据回退会话模型；子代理部分：`TestSubagentUsageIsRecordedOnce`
-（终态计划把子代理写进 `subagents[]`、按 id 幂等、不污染 `userTurns`、落盘并按模型进面板）、
-`TestSubagentUsageSkipsRunningAndUnidentifiedRuns`（运行中不记、无 id 不记、日期回退本机启动时刻）、
-`TestUsageCountsArchivedSubagents`（汇总尾段的 `N subagents` 与选中行的 `Subagents` 一行）；
-`internal/usage` 的 `TestAggregateCountsSubagentRuns` 钉住「加 token 不加 turn、并入同名模型、价格照旧」，
-`internal/archive` 的 `TestCleanSubagents` 钉住清洗与 round-trip。
+当前数据层测试包括：`series_test.go` 的 28/29/30/31 天、12 月、空/未来槽位、规范日期与上下界、本地 UTC 边界、DST、
+分组/运行计数以及超过 10 个模型仍保留所有行和总量；`groups_test.go` 的显式分配优先、取消阻止通配回退、旧匹配、
+空组/改名/删除与精确价格 key 迁移、不改 entry/token；`prices_test.go` 的有限非负校验与清洗；`store_test.go` 的 v1→v2、
+旧 period→month、空组/分配 round-trip、悬空分配置空与未来版本警告；`TestOldDayRowsAreIgnored` 防止 days 重复导入。
 
-一次性任务部分：`TestThoughtSummaryRecordsOneOffUsage`（`internal/ui/oneoff_test.go`）跑一次真实的思考块总结，断言
-`App.ArchivedOneOffs` 恰好一行、`kind == "thought_summary"`、`model` 是 `provider/model`、tokens 与 `StartedAt` 正确，
-且没污染 `userTurns` / `subagents[]`，再用 `archive.Open(app.archive.Path()).Load()` 读回顶层 `oneOffs[]`；
-`TestThoughtSummarySkipsFailedOneOff` 钉住失败不记；`TestUsageCountsArchivedOneOffs` 断言汇总尾段的
-`N one-off runs` 与选中行的 `One-off runs` 一行；`TestUsageOneOffWithoutAModelShowsUnknown` 钉住「不回退会话 model」；
-`internal/usage` 的 `TestAggregateCountsOneOffRuns` 与 `internal/archive` 的 `TestCleanOneOffs` 钉住折叠与清洗。
+账本来源既有回归继续保留：
+
+- 用户回合：`TestFinishedTurnIsRecordedInTheUsageLedger`、`TestAuthoritativeUsageIsNotCountedTwice`、
+  `TestUsageEntriesOnlyUseArchivedTurns`、`TestUsageEntriesFallBackToTheSessionModel`、`TestUsageTurnKeepsItsStartingModel`。
+- 子代理：`TestSubagentUsageIsRecordedOnce`（终态、按 id 幂等、不污染 userTurns、落盘）、
+  `TestSubagentUsageSkipsRunningAndUnidentifiedRuns`（运行中/无 id 不记、启动日期回退）、`TestUsageCountsArchivedSubagents`；
+  `internal/usage.TestAggregateCountsSubagentRuns` 和 `internal/archive.TestCleanSubagents` 固定「加 token 不加 turn」。
+- 一次性任务：`TestThoughtSummaryRecordsOneOffUsage` 验证顶层 oneOffs 的 kind/model/tokens/startedAt 与落盘、
+  不污染 userTurns/subagents；`TestThoughtSummarySkipsFailedOneOff`、`TestUsageCountsArchivedOneOffs`、
+  `TestUsageOneOffWithoutAModelShowsUnknown`，以及 `TestAggregateCountsOneOffRuns` / `TestCleanOneOffs` 固定失败不记、无模型不借会话模型。
+
+UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交互测试：
+
+- `usagechart_test.go`：`TestUsageHoverShowsTopTenModels`、`TestUsageChartStacksIncludeEveryModel`、
+  `TestUsageSeriesCacheFollowsCorrectionsSettingsAndCalendar`、`TestUsageChartsFitTheWindow`。
+- `usagesettings_test.go`：分组四费率载入/改名/清零/删除与持久化、账本不变、全历史与无日期模型分配、
+  显式取消覆盖通配、旧通配组删除、名称/费率原子校验、价格 key 冲突、独立草稿、Esc/Close。
+- `usagepanel_test.go`：本月/本年切换与月 hover、设置独立于总览、Merge 与价格只在设置、
+  分组即图中模型，以及既有用户回合/子代理/一次性来源回归。
+
+手动检查与预览重点：
+
+1. 首开本月/今天、切本年/当前月；旧四按钮消失，完整空槽位保留；移动 hover 后离开图去点行，选择不丢。
+2. 至少 11 个模型/组：只截下方前 10 行，柱高、桶/整期总量和多货币花费不变；组详情仍列全原始模型且无价格输入。
+3. 设置替换总览且每帧只构建一张 modal；Back 回图、Close 关全部、Esc 仅关设置；鼠标离开图时保留最后选择。
+4. 空组创建；组名和四费率/货币一起保存；改名迁移显式成员/精确价格，独立价格 key 冲突和重复组名被拒绝且无部分修改。
+5. 删除组不改账本/总 token；当前记录的旧通配成员显式取消，不滑入下一个通配组；剩余旧 Models 规则继续保留。
+6. 历史上其它月/年及无日期的模型可搜索并通过下拉分配/取消，不受图表或组过滤；Merge 只拆未分组模型。
+7. 完整值 → 分组 → 裸名取价；组全零费率移除价格但保留组，Prices 全零被拒绝；负数/NaN/Inf 拒绝且不污染另一份草稿。
+8. 同行 token 修正、设置保存、nil store 与保存错误均失效缓存；跨所选本地 period 边界重建；坏 usage.json 和旧 days 不改变 archive 账本。
+
+```bash
+go test ./internal/ui -run 'TestUsage|TestSubagent|TestOneOff|TestThoughtSummary|TestFinishedTurnIsRecorded|TestAuthoritative' -count=5
+go build ./... && go vet ./... && go tool mygo vet . && go test ./...
+# 可选：输出英文浅/深色、中文深色的月图/年图/分组设置 headless PNG 预览。
+ACP_USAGE_PREVIEW_DIR=/tmp/usage-previews go test ./internal/ui -run TestUsageChartsFitTheWindow -count=1
+```

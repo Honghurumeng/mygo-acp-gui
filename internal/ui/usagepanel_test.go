@@ -26,6 +26,88 @@ func usageOpened(t *testing.T, app *App, tt *mui.Tester) {
 	}
 }
 
+func usageSettingsOpened(t *testing.T, app *App, tt *mui.Tester) {
+	t.Helper()
+	if err := tt.Click("Usage settings"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !app.UsageSettingsOpen || !app.UsageOpen {
+		t.Fatalf("usage settings did not open; texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Usage chart"); ok {
+		t.Fatal("settings and overview were rendered as stacked modals")
+	}
+}
+
+func usageBack(t *testing.T, app *App, tt *mui.Tester) {
+	t.Helper()
+	if err := tt.Click("Back to usage"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if app.UsageSettingsOpen || !app.UsageOpen {
+		t.Fatal("Back did not return to the usage chart")
+	}
+}
+
+func usageSetField(t *testing.T, tt *mui.Tester, label, value string) {
+	t.Helper()
+	field, ok := tt.AccessByRole(mui.RoleTextField, label)
+	if !ok {
+		t.Fatalf("field %q is missing; texts: %q", label, tt.Texts())
+	}
+	tt.ClickAt(field.Bounds.X+6, field.Bounds.Y+field.Bounds.H/2)
+	tt.Key(mui.Cmd, mui.KeyA)
+	if value == "" {
+		tt.Key(0, mui.KeyBackspace)
+	} else {
+		tt.Type(value)
+	}
+	tt.Frame()
+}
+
+func usageAssign(t *testing.T, app *App, tt *mui.Tester, model, group string) {
+	t.Helper()
+	if err := tt.Click("Model group: " + model); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	label := group
+	if label == "" {
+		label = "Ungrouped"
+	}
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	assigned := app.Usage.GroupFor(model)
+	if group == "" {
+		if assigned != nil {
+			t.Fatalf("%q remained in %+v", model, assigned)
+		}
+	} else if assigned == nil || assigned.Name != group {
+		t.Fatalf("%q assigned to %+v, want %q", model, assigned, group)
+	}
+}
+
+func usageHoverPoint(t *testing.T, app *App, tt *mui.Tester, key string) {
+	t.Helper()
+	label := "Usage day: " + key
+	if len(key) == 7 {
+		label = "Usage month: " + key
+	}
+	bar, ok := tt.Find(label)
+	if !ok || bar.W <= 0 || bar.H <= 0 {
+		t.Fatalf("chart slot %q has no bounds: %+v; texts: %q", key, bar, tt.Texts())
+	}
+	tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+	tt.Frame()
+	if app.UsageHover != key {
+		t.Fatalf("hover = %q, want %q", app.UsageHover, key)
+	}
+}
+
 // seedUsageTurns writes archived turns, which is the only ledger the usage
 // panel reads: sessions.json rows with a send time, model and token volume.
 func seedUsageTurns(t *testing.T, app *App, turns ...usageTurn) {
@@ -228,6 +310,11 @@ func TestUsageMergeSwitchAndPrices(t *testing.T) {
 	if !tt.HasText("claude-sonnet-4") || tt.HasText("openrouter/anthropic/claude-sonnet-4") {
 		t.Fatalf("merged view is wrong; texts: %q", tt.Texts())
 	}
+	usageSettingsOpened(t, app, tt)
+	if err := tt.Click("Model assignments"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("Merge same model names"); err != nil {
 		t.Fatal(err)
 	}
@@ -235,14 +322,16 @@ func TestUsageMergeSwitchAndPrices(t *testing.T) {
 	if app.Usage.MergeModels {
 		t.Fatal("the switch did not turn merging off")
 	}
+	usageBack(t, app, tt)
 	for _, want := range []string{"openrouter/anthropic/claude-sonnet-4", "direct/anthropic/claude-sonnet-4"} {
 		if !tt.HasText(want) {
 			t.Errorf("separate view has no %q; texts: %q", want, tt.Texts())
 		}
 	}
-	if !loadPersistedUsage(t, dataDir).MergeModels == false {
+	if loadPersistedUsage(t, dataDir).MergeModels {
 		t.Error("the merge choice was not saved")
 	}
+	usageSettingsOpened(t, app, tt)
 	if err := tt.Click("Merge same model names"); err != nil {
 		t.Fatal(err)
 	}
@@ -280,10 +369,7 @@ func TestUsageMergeSwitchAndPrices(t *testing.T) {
 	if price := app.Usage.PriceByKey("claude-sonnet-4"); price == nil || price.Input != 3 || price.Output != 15 {
 		t.Fatalf("saved price = %+v", price)
 	}
-	if err := tt.Click("Models"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	usageBack(t, app, tt)
 	// 1.5M input at 3/M plus 0.2M output at 15/M = 4.5 + 3 = 7.5
 	if !tt.HasText("7.50 USD") {
 		t.Errorf("estimated spend missing; texts: %q", tt.Texts())
@@ -314,115 +400,86 @@ func TestUsageGroupMergesAndPricesItsModels(t *testing.T) {
 	)
 
 	usageOpened(t, app, tt)
-	if err := tt.Click("Model groups"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	name, ok := tt.AccessByRole(mui.RoleTextField, "Group name")
-	if !ok {
-		t.Fatalf("group name field missing; texts: %q", tt.Texts())
-	}
-	tt.ClickAt(name.Bounds.X+6, name.Bounds.Y+name.Bounds.H/2)
-	tt.Frame()
-	tt.Type("Claude")
-	tt.Frame()
-	models, ok := tt.AccessByRole(mui.RoleTextField, "Group models")
-	if !ok {
-		t.Fatalf("group models field missing; texts: %q", tt.Texts())
-	}
-	tt.ClickAt(models.Bounds.X+6, models.Bounds.Y+models.Bounds.H/2)
-	tt.Frame()
-	tt.Type("claude-*")
-	tt.Frame()
+	usageSettingsOpened(t, app, tt)
+	usageSetField(t, tt, "Group name", "Claude")
+	usageSetField(t, tt, "Group price input", "5")
 	if err := tt.Click("Save group"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(app.Usage.Groups) != 1 || app.Usage.Groups[0].Name != "Claude" ||
-		len(app.Usage.Groups[0].Models) != 1 || app.Usage.Groups[0].Models[0] != "claude-*" {
-		t.Fatalf("groups = %+v", app.Usage.Groups)
+	if len(app.Usage.Groups) != 1 || app.Usage.Groups[0].Name != "Claude" || len(app.Usage.Groups[0].Models) != 0 {
+		t.Fatalf("empty group was not created: %+v", app.Usage.Groups)
 	}
-	if !tt.HasText("Claude") || !tt.HasText("claude-*") {
-		t.Errorf("saved group not listed; texts: %q", tt.Texts())
+	if price := app.Usage.PriceByKey("Claude"); price == nil || price.Input != 5 {
+		t.Fatalf("integrated group price = %+v", price)
 	}
-
-	if err := tt.Click("Models"); err != nil {
+	if err := tt.Click("Model assignments"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	usageAssign(t, app, tt, "openrouter/anthropic/claude-opus", "Claude")
+	usageBack(t, app, tt)
 	rows := app.Usage.Aggregate(app.usageEntries(), true, "")
-	if len(rows) != 2 {
+	if len(rows) != 2 || !usageRowExists(rows, "group:claude") {
 		t.Fatalf("rows = %+v, want the group plus glm", rows)
 	}
-	if rows[0].Label != "Claude" && rows[1].Label != "Claude" {
-		t.Fatalf("no group row: %+v", rows)
-	}
-
-	if err := tt.Click("Prices"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	model, ok := tt.AccessByRole(mui.RoleTextField, "Price model")
-	if !ok {
-		t.Fatalf("price model field missing; texts: %q", tt.Texts())
-	}
-	tt.ClickAt(model.Bounds.X+6, model.Bounds.Y+model.Bounds.H/2)
-	tt.Frame()
-	tt.Type("Claude")
-	tt.Frame()
-	input, ok := tt.AccessByRole(mui.RoleTextField, "Price input")
-	if !ok {
-		t.Fatalf("price input field missing; texts: %q", tt.Texts())
-	}
-	tt.ClickAt(input.Bounds.X+6, input.Bounds.Y+input.Bounds.H/2)
-	tt.Frame()
-	tt.Type("5")
-	tt.Frame()
-	if err := tt.Click("Save price"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if price := app.Usage.PriceFor("openrouter/anthropic/claude-opus"); price == nil || price.Input != 5 {
-		t.Fatalf("group price = %+v", price)
+	if !tt.HasText("Claude") || !tt.HasText("5.00 USD") {
+		t.Fatalf("group or its spend is missing from the chart list; texts: %q", tt.Texts())
 	}
 	if price := app.Usage.PriceFor("openrouter/z-ai/glm-4.6"); price != nil {
 		t.Errorf("the group price leaked onto glm: %+v", price)
 	}
-
 	file := loadPersistedUsage(t, dataDir)
-	if len(file.Groups) != 1 || len(file.Prices) != 1 || file.Prices[0].Model != "Claude" {
+	if len(file.Groups) != 1 || len(file.Prices) != 1 || file.Prices[0].Model != "Claude" ||
+		file.ModelGroups["openrouter/anthropic/claude-opus"] != "Claude" {
 		t.Errorf("persisted = %+v", file)
 	}
 }
 
-// The period buttons narrow the rows without touching the ledger.
+// Month/year change chart granularity and bounds, never the archive.
 func TestUsagePeriodNarrowsTheRows(t *testing.T) {
 	app, tt := newFakeApp(t)
 	now := time.Now()
-	seedUsageTurns(t, app,
-		usageTurn{at: now.AddDate(0, 0, -40), session: "old", model: "demo/small", input: 1_000_000},
-		usageTurn{at: now, session: "new", model: "demo/large", output: 10},
-	)
-
-	usageOpened(t, app, tt)
-	if !tt.HasText("small") || !tt.HasText("large") {
-		t.Fatalf("all-time rows missing; texts: %q", tt.Texts())
+	otherMonth := time.January
+	if now.Month() == otherMonth {
+		otherMonth = time.February
 	}
-	if err := tt.Click("Today"); err != nil {
+	other := time.Date(now.Year(), otherMonth, 2, 12, 0, 0, 0, now.Location())
+	seedUsageTurns(t, app,
+		usageTurn{at: other, session: "other-month", model: "demo/small", input: 1_000_000},
+		usageTurn{at: now, session: "new", model: "demo/large", output: 10},
+		usageTurn{at: other.AddDate(-1, 0, 0), session: "last-year", model: "demo/ancient", input: 9_000_000},
+	)
+	usageOpened(t, app, tt)
+	month := app.usageSeries(now)
+	if app.Usage.Period != usage.PeriodMonth || len(month.Rows) != 1 || month.Tokens.Total() != 10 {
+		t.Fatalf("default month = %+v", month)
+	}
+	for _, old := range []string{"Today", "Last 7 days", "Last 30 days", "All time", "small", "ancient"} {
+		if tt.HasText(old) {
+			t.Errorf("old period or out-of-month model still shown: %q", old)
+		}
+	}
+	if err := tt.Click("This year"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if app.Usage.Period != usage.PeriodToday {
-		t.Fatalf("period = %q", app.Usage.Period)
+	year := app.usageSeries(now)
+	if app.Usage.Period != usage.PeriodYear || len(year.Points) != 12 || len(year.Rows) != 2 || year.Tokens.Total() != 1_000_010 {
+		t.Fatalf("year = %+v", year)
 	}
-	if tt.HasText("small") {
-		t.Error("a 40-day-old row is still listed for Today")
+	usageHoverPoint(t, app, tt, other.Format("2006-01"))
+	if !tt.HasText("small") || tt.HasText("large") || tt.HasText("ancient") {
+		t.Fatalf("hovered month has the wrong models; texts: %q", tt.Texts())
 	}
-	if !tt.HasText("large") {
-		t.Errorf("today's row is missing; texts: %q", tt.Texts())
+	usageHoverPoint(t, app, tt, now.Format("2006-01"))
+	if !tt.HasText("large") || tt.HasText("small") {
+		t.Fatalf("hover did not switch months; texts: %q", tt.Texts())
 	}
-	// The period filters the panel only; the archive keeps both turns.
-	if entries := app.usageEntries(); len(entries) != 2 {
+	if loadPersistedUsage(t, app.DataDir).Period != usage.PeriodYear {
+		t.Error("calendar period was not persisted")
+	}
+	if entries := app.usageEntries(); len(entries) != 3 {
 		t.Errorf("the period dropped archived turns: %+v", entries)
 	}
 }
@@ -455,6 +512,7 @@ func TestUsagePriceEditReplacesTheEntry(t *testing.T) {
 	app.saveUsage()
 
 	usageOpened(t, app, tt)
+	usageSettingsOpened(t, app, tt)
 	if err := tt.Click("Prices"); err != nil {
 		t.Fatal(err)
 	}
@@ -463,8 +521,8 @@ func TestUsagePriceEditReplacesTheEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if app.UsagePriceModel != "gpt-5" || app.UsagePriceInput != "1.25" || app.UsagePriceOutput != "10" {
-		t.Fatalf("editor = %q / %q / %q", app.UsagePriceModel, app.UsagePriceInput, app.UsagePriceOutput)
+	if app.UsagePriceModel != "gpt-5" || app.UsagePriceRates.Input != "1.25" || app.UsagePriceRates.Output != "10" {
+		t.Fatalf("editor = %q / %q / %q", app.UsagePriceModel, app.UsagePriceRates.Input, app.UsagePriceRates.Output)
 	}
 	input, ok := tt.AccessByRole(mui.RoleTextField, "Price input")
 	if !ok {
@@ -488,42 +546,38 @@ func TestUsagePriceEditReplacesTheEntry(t *testing.T) {
 	}
 }
 
-// A price typed on a selected row is saved under that row's name, so the
-// summary picks it up without opening the Prices tab.
-func TestUsagePriceFromTheSelectedRow(t *testing.T) {
+// The chart's selected row is read-only. Prices are edited only in the
+// separate settings panel, and returning to the chart updates its estimate.
+func TestUsagePricesOnlyLiveInSettings(t *testing.T) {
 	dataDir := t.TempDir()
 	app, tt := newSettingsApp(t, dataDir, t.TempDir())
 	tt.Frame()
 	seedUsageTurns(t, app, usageTurn{session: "priced", model: "openrouter/anthropic/claude-sonnet-4", input: 2_000_000})
-
 	usageOpened(t, app, tt)
 	if err := tt.Click("Usage model: claude-sonnet-4"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if app.UsagePriceModel != "claude-sonnet-4" {
-		t.Fatalf("row editor starts with %q, want the row's price name", app.UsagePriceModel)
+	if !tt.HasText("Full model values") {
+		t.Fatal("selected model has no read-only details")
 	}
-	input, ok := tt.AccessByRole(mui.RoleTextField, "Price input")
-	if !ok {
-		t.Fatalf("price input missing; texts: %q", tt.Texts())
+	if _, ok := tt.AccessByRole(mui.RoleTextField, "Price input"); ok {
+		t.Fatal("price editor remains on the usage chart")
 	}
-	tt.ClickAt(input.Bounds.X+6, input.Bounds.Y+input.Bounds.H/2)
+	usageSettingsOpened(t, app, tt)
+	if err := tt.Click("Prices"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
-	tt.Type("4")
-	tt.Frame()
+	usageSetField(t, tt, "Price model", "claude-sonnet-4")
+	usageSetField(t, tt, "Price input", "4")
 	if err := tt.Click("Save price"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if price := app.Usage.PriceFor("openrouter/anthropic/claude-sonnet-4"); price == nil || price.Input != 4 {
-		t.Fatalf("price = %+v", price)
-	}
+	usageBack(t, app, tt)
 	if !tt.HasText("8.00 USD") {
-		t.Errorf("row cost missing; texts: %q", tt.Texts())
-	}
-	if !tt.HasText("8.00 USD") {
-		t.Errorf("summary cost missing; texts: %q", tt.Texts())
+		t.Fatalf("settings price was not applied to the chart; texts: %q", tt.Texts())
 	}
 }
 
@@ -684,7 +738,7 @@ func TestUsageSubagentWithoutAStartDateHasNoDay(t *testing.T) {
 	if len(entries) != 1 || entries[0].Date != "" || !entries[0].Subagent {
 		t.Fatalf("entries = %+v, want one subagent row without a day", entries)
 	}
-	if rows := app.Usage.Aggregate(entries, true, usage.Since(usage.PeriodToday, time.Now())); len(rows) != 0 {
+	if rows := app.Usage.Aggregate(entries, true, usage.Since(usage.PeriodMonth, time.Now())); len(rows) != 0 {
 		t.Errorf("rows = %+v, want none: an undated row is not today", rows)
 	}
 	if rows := app.Usage.Aggregate(entries, true, ""); len(rows) != 1 || rows[0].Tokens.SubagentRuns != 1 {

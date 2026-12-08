@@ -27,6 +27,7 @@ func (a *App) loadSessionArchive(dataDir string) {
 }
 
 func (a *App) loadArchive() {
+	a.invalidateUsage()
 	if a.archive == nil {
 		a.syncArchiveRows()
 		return
@@ -101,6 +102,7 @@ func (a *App) archiveIndex(agentID, sessionID string) int {
 }
 
 func (a *App) saveArchive() {
+	a.invalidateUsage()
 	if a.archive == nil {
 		return
 	}

@@ -13,14 +13,15 @@
 // Models are stored by their full ACP value ("openrouter/anthropic/claude")
 // because that is what the agent reports. The same model behind several
 // provider prefixes is merged by its bare name (the last path segment) unless
-// the user grouped it under a name of their own; the panel can also show the
-// full values separately.
+// the user grouped it under a name of their own. Groups always stay together;
+// ungrouped models can also show their full values separately.
 package usage
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,18 +30,16 @@ import (
 	"time"
 )
 
-// CurrentVersion is the schema version this build writes.
-const CurrentVersion = 1
+// CurrentVersion is the schema version this build uses. Older files migrate to it.
+const CurrentVersion = 2
 
 // DateLayout is the day key used in the ledger and the panel's periods.
 const DateLayout = "2006-01-02"
 
-// The panel's periods.
+// The panel's calendar periods.
 const (
-	PeriodToday  = "today"
-	Period7Days  = "7d"
-	Period30Days = "30d"
-	PeriodAll    = "all"
+	PeriodMonth = "month"
+	PeriodYear  = "year"
 )
 
 // DayKey is the local day a time falls on.
@@ -48,33 +47,44 @@ func DayKey(t time.Time) string {
 	return t.Format(DateLayout)
 }
 
-// NormalizePeriod maps a stored value to a period the panel knows.
+// NormalizePeriod accepts month and year; older or unknown values migrate to month.
 func NormalizePeriod(period string) string {
 	switch strings.TrimSpace(period) {
-	case PeriodToday:
-		return PeriodToday
-	case Period7Days:
-		return Period7Days
-	case Period30Days:
-		return Period30Days
+	case PeriodYear:
+		return PeriodYear
 	default:
-		return PeriodAll
+		return PeriodMonth
 	}
 }
 
-// Since is the oldest day a period keeps, empty for all time. The period
-// includes today, so 7 days is today plus the six before it.
+// Since is the first local day of the current calendar month or year.
+// Series also applies the period's upper bound and validates archive dates.
 func Since(period string, now time.Time) string {
-	switch NormalizePeriod(period) {
-	case PeriodToday:
-		return DayKey(now)
-	case Period7Days:
-		return DayKey(now.AddDate(0, 0, -6))
-	case Period30Days:
-		return DayKey(now.AddDate(0, 0, -29))
-	default:
-		return ""
+	return DayKey(periodDate(period, now))
+}
+
+// periodDate represents local calendar components in UTC, not a local instant.
+// Civil keys must not change when a zone skips midnight at a period boundary.
+func periodDate(period string, now time.Time) time.Time {
+	month := now.Month()
+	if NormalizePeriod(period) == PeriodYear {
+		month = time.January
 	}
+	return time.Date(now.Year(), month, 1, 0, 0, 0, 0, time.UTC)
+}
+
+func localDateStart(date time.Time, loc *time.Location) time.Time {
+	year, month, day := date.Date()
+	start := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	if DayKey(start) != DayKey(date) {
+		// time.Date may choose the pre-transition offset for a nonexistent
+		// midnight. The zone boundary is the first valid time of that day.
+		_, next := start.ZoneBounds()
+		if !next.IsZero() && DayKey(next.In(loc)) == DayKey(date) {
+			return next.In(loc)
+		}
+	}
+	return start
 }
 
 // Tokens is one turn's or one row's token volume. Input excludes the cache
@@ -197,15 +207,25 @@ func (p Price) Cost(t Tokens) float64 {
 		float64(t.Output)*p.Output) / 1_000_000
 }
 
-// Valid reports a price with a name and at least one rate.
+// Valid reports a named price with finite, nonnegative rates and at least one
+// positive rate.
 func (p Price) Valid() bool {
-	return strings.TrimSpace(p.Model) != "" &&
-		(p.Input > 0 || p.Output > 0 || p.CachedRead > 0 || p.CachedWrite > 0)
+	if strings.TrimSpace(p.Model) == "" {
+		return false
+	}
+	hasRate := false
+	for _, rate := range [...]float64{p.Input, p.Output, p.CachedRead, p.CachedWrite} {
+		if rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+			return false
+		}
+		hasRate = hasRate || rate > 0
+	}
+	return hasRate
 }
 
 func (p Price) clean() Price {
 	clean := func(v float64) float64 {
-		if v < 0 || v != v { // negative, NaN
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0
 		}
 		return v
@@ -240,13 +260,17 @@ type Group struct {
 type File struct {
 	Version int `json:"version"`
 	// Prices are keyed by the name in Model: a full model value, a bare model
-	// name, or a group name. A full value wins over the bare name, which wins
-	// over the group, so a provider can be priced on its own.
+	// name, or a group name. A full value wins over the group, which wins
+	// over the bare name, so a provider can be priced on its own.
 	Prices []Price `json:"prices,omitempty"`
-	// Groups merge models under names of the user's choosing.
+	// Groups merge models under names of the user's choosing in either mode.
 	Groups []Group `json:"groups,omitempty"`
-	// MergeModels is the panel's display mode. It defaults to true for a file
-	// that predates the field, so an older ledger opens merged.
+	// ModelGroups explicitly assigns full model values to groups. Keys are
+	// trimmed and lowercased; an empty value keeps a model ungrouped even if
+	// a legacy Groups.Models pattern matches it.
+	ModelGroups map[string]string `json:"modelGroups,omitempty"`
+	// MergeModels controls only ungrouped models: bare names when true, full
+	// values when false. It defaults to true for a file predating the field.
 	MergeModels bool `json:"mergeModels"`
 	// Period is the panel's last selected period.
 	Period string `json:"period,omitempty"`
@@ -254,7 +278,7 @@ type File struct {
 
 // defaultFile is the document a missing file decodes to.
 func defaultFile() File {
-	return File{Version: CurrentVersion, MergeModels: true, Period: PeriodAll}
+	return File{Version: CurrentVersion, MergeModels: true, Period: PeriodMonth}
 }
 
 // Provider is the supplier prefix of a model value: the text before its
@@ -297,9 +321,59 @@ func matches(model, token string) bool {
 	return strings.HasSuffix(model, "/"+token) || strings.HasSuffix(model, ":"+token)
 }
 
-// GroupFor is the first group model belongs to, or nil.
-func (f File) GroupFor(model string) *Group {
+// GroupIndex finds a group name case-insensitively, or returns -1.
+func (f File) GroupIndex(name string) int {
+	name = singleLine(name)
+	if name == "" {
+		return -1
+	}
 	for i := range f.Groups {
+		if strings.EqualFold(singleLine(f.Groups[i].Name), name) {
+			return i
+		}
+	}
+	return -1
+}
+
+func modelKey(model string) string {
+	return strings.ToLower(strings.TrimSpace(model))
+}
+
+// modelAssignment also tolerates unsanitized callers. A canonical key wins
+// over aliases; otherwise the lexicographically first raw key wins, just as
+// in Sanitize. The usual normalized lookup is constant-time.
+func (f File) modelAssignment(model string) (string, bool) {
+	key := modelKey(model)
+	if key == "" {
+		return "", false
+	}
+	if name, ok := f.ModelGroups[key]; ok {
+		return name, true
+	}
+	var first, name string
+	found := false
+	for raw, group := range f.ModelGroups {
+		if modelKey(raw) == key && (!found || raw < first) {
+			first, name, found = raw, group, true
+		}
+	}
+	return name, found
+}
+
+// GroupFor resolves an explicit assignment first, then the first legacy
+// pattern match. An empty or dangling explicit assignment means ungrouped;
+// it never falls back to a wildcard.
+func (f File) GroupFor(model string) *Group {
+	if name, assigned := f.modelAssignment(model); assigned {
+		if index := f.GroupIndex(name); index >= 0 {
+			return &f.Groups[index]
+		}
+		return nil
+	}
+	for i := range f.Groups {
+		if singleLine(f.Groups[i].Name) == "" {
+			continue
+		}
 		for _, token := range f.Groups[i].Models {
 			if matches(model, token) {
 				return &f.Groups[i]
@@ -307,6 +381,39 @@ func (f File) GroupFor(model string) *Group {
 		}
 	}
 	return nil
+}
+
+// AssignModel records an assignment for one full model value, not its leaf or
+// a pattern. An empty destination explicitly ungroups it. Invalid input or
+// an unknown group leaves the file unchanged.
+func (f *File) AssignModel(model, groupName string) bool {
+	if f == nil {
+		return false
+	}
+	key := modelKey(model)
+	if key == "" {
+		return false
+	}
+	name := singleLine(groupName)
+	if name != "" {
+		index := f.GroupIndex(name)
+		if index < 0 {
+			return false
+		}
+		name = singleLine(f.Groups[index].Name)
+	}
+	if f.ModelGroups == nil {
+		f.ModelGroups = make(map[string]string)
+	}
+	// Remove noncanonical aliases too, so a reassignment cannot be undone
+	// by later sanitation of a hand-edited map.
+	for raw := range f.ModelGroups {
+		if modelKey(raw) == key {
+			delete(f.ModelGroups, raw)
+		}
+	}
+	f.ModelGroups[key] = name
+	return true
 }
 
 // PriceKey is the name a price typed for model is saved under: its group's
@@ -325,7 +432,7 @@ func (f File) PriceByKey(key string) *Price {
 		return nil
 	}
 	for i := range f.Prices {
-		if strings.EqualFold(f.Prices[i].Model, key) {
+		if strings.EqualFold(strings.TrimSpace(f.Prices[i].Model), key) {
 			price := f.Prices[i]
 			return &price
 		}
@@ -430,10 +537,10 @@ type Bucket struct {
 	Parts []Part
 }
 
-// Aggregate folds the archived turns into panel rows. merge groups the same
-// bare model name (or the user's groups) into one row; otherwise every full
-// model value keeps its own row. since is the oldest day to keep, empty for
-// all.
+// Aggregate folds archived turns into rows, always honoring custom groups.
+// merge controls only ungrouped models: bare names when true, full values
+// otherwise. since is the oldest day to keep, empty for all. Use Series for
+// validated dates and both bounds of a calendar period.
 func (f File) Aggregate(entries []Entry, merge bool, since string) []Bucket {
 	buckets := make(map[string]*Bucket, len(entries))
 	var order []string
@@ -451,13 +558,12 @@ func (f File) Aggregate(entries []Entry, merge bool, since string) []Bucket {
 		}
 		label, key := model, "full:"+strings.ToLower(model)
 		priceKey := model
-		if merge {
-			if group := f.GroupFor(model); group != nil {
-				label, key = group.Name, "group:"+strings.ToLower(group.Name)
-			} else {
-				label, key = Leaf(model), "model:"+strings.ToLower(Leaf(model))
-			}
-			priceKey = f.PriceKey(model)
+		if group := f.GroupFor(model); group != nil {
+			label, key = group.Name, "group:"+strings.ToLower(group.Name)
+			priceKey = group.Name
+		} else if merge {
+			label, key = Leaf(model), "model:"+strings.ToLower(Leaf(model))
+			priceKey = label
 		}
 		bucket := buckets[key]
 		if bucket == nil {
@@ -523,7 +629,7 @@ func (f *File) SetPrice(price Price) {
 		return
 	}
 	for i := range f.Prices {
-		if strings.EqualFold(f.Prices[i].Model, price.Model) {
+		if strings.EqualFold(strings.TrimSpace(f.Prices[i].Model), price.Model) {
 			f.Prices[i] = price
 			return
 		}
@@ -534,7 +640,7 @@ func (f *File) SetPrice(price Price) {
 // RemovePrice drops the price saved under key, reporting whether one went.
 func (f *File) RemovePrice(key string) bool {
 	for i := range f.Prices {
-		if strings.EqualFold(f.Prices[i].Model, strings.TrimSpace(key)) {
+		if strings.EqualFold(strings.TrimSpace(f.Prices[i].Model), strings.TrimSpace(key)) {
 			f.Prices = append(f.Prices[:i], f.Prices[i+1:]...)
 			return true
 		}
@@ -542,25 +648,63 @@ func (f *File) RemovePrice(key string) bool {
 	return false
 }
 
-// SetGroup adds a group, or replaces the one at index when index is in range.
+// SetGroup adds a named group (possibly empty), or replaces the group at a
+// valid index. Renaming migrates explicit memberships and its exact price key.
+// Empty or duplicate names leave the file unchanged.
 func (f *File) SetGroup(index int, group Group) {
+	if f == nil {
+		return
+	}
 	group = CleanGroup(group)
-	if group.Name == "" || len(group.Models) == 0 {
+	if group.Name == "" {
+		return
+	}
+	if existing := f.GroupIndex(group.Name); existing >= 0 && existing != index {
 		return
 	}
 	if index >= 0 && index < len(f.Groups) {
+		oldName := singleLine(f.Groups[index].Name)
 		f.Groups[index] = group
+		if oldName != "" {
+			for model, name := range f.ModelGroups {
+				if strings.EqualFold(singleLine(name), oldName) {
+					f.ModelGroups[model] = group.Name
+				}
+			}
+			if price := f.PriceByKey(oldName); price != nil {
+				for f.RemovePrice(oldName) {
+				}
+				price.Model = group.Name
+				// Prices share a key namespace with full model values. If the
+				// destination already has a price, preserve it rather than
+				// overwrite a potentially unrelated model's rate.
+				if f.PriceByKey(group.Name) == nil {
+					f.SetPrice(*price)
+				}
+			}
+		}
 		return
 	}
 	f.Groups = append(f.Groups, group)
 }
 
-// RemoveGroup drops the group at index.
+// RemoveGroup drops a group and only its exact price key. Its explicitly
+// assigned models remain explicitly ungrouped, overriding other patterns.
 func (f *File) RemoveGroup(index int) bool {
-	if index < 0 || index >= len(f.Groups) {
+	if f == nil || index < 0 || index >= len(f.Groups) {
 		return false
 	}
+	name := singleLine(f.Groups[index].Name)
 	f.Groups = append(f.Groups[:index], f.Groups[index+1:]...)
+	if name != "" {
+		for model, groupName := range f.ModelGroups {
+			if strings.EqualFold(singleLine(groupName), name) {
+				f.ModelGroups[model] = ""
+			}
+		}
+		for f.RemovePrice(name) {
+		}
+	}
 	return true
 }
 
@@ -601,7 +745,7 @@ func singleLine(text string) string {
 // startup.
 func (f *File) Sanitize() error {
 	var problems []error
-	if f.Version <= 0 {
+	if f.Version < CurrentVersion {
 		f.Version = CurrentVersion
 	}
 	f.Period = NormalizePeriod(f.Period)
@@ -630,25 +774,65 @@ func (f *File) Sanitize() error {
 	f.Prices = prices
 
 	groups := make([]Group, 0, len(f.Groups))
-	seenGroups := make(map[string]bool, len(f.Groups))
 	for _, group := range f.Groups {
 		group = CleanGroup(group)
 		if group.Name == "" {
 			problems = append(problems, errors.New("usage: ignoring a model group without a name"))
 			continue
 		}
-		key := strings.ToLower(group.Name)
-		if seenGroups[key] {
+		duplicate := false
+		for _, existing := range groups {
+			if strings.EqualFold(existing.Name, group.Name) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
 			problems = append(problems, fmt.Errorf("usage: ignoring duplicate model group %q", group.Name))
 			continue
 		}
-		seenGroups[key] = true
 		groups = append(groups, group)
 	}
 	if len(groups) == 0 {
 		groups = nil
 	}
 	f.Groups = groups
+
+	// Sorting makes case/whitespace collisions independent of map iteration.
+	// Prefer an already canonical key, then the first raw key lexically.
+	keys := make([]string, 0, len(f.ModelGroups))
+	for key := range f.ModelGroups {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	assignments := make(map[string]string, len(keys))
+	for _, raw := range keys {
+		key := modelKey(raw)
+		if key == "" {
+			problems = append(problems, errors.New("usage: ignoring a model assignment without a model"))
+			continue
+		}
+		_, duplicate := assignments[key]
+		_, canonical := f.ModelGroups[key]
+		if duplicate || (raw != key && canonical) {
+			problems = append(problems, fmt.Errorf("usage: ignoring duplicate model assignment %q", raw))
+			continue
+		}
+		name := singleLine(f.ModelGroups[raw])
+		if name != "" {
+			if index := f.GroupIndex(name); index >= 0 {
+				name = f.Groups[index].Name
+			} else {
+				problems = append(problems, fmt.Errorf("usage: model %q refers to unknown group %q; leaving it ungrouped", key, name))
+				name = ""
+			}
+		}
+		assignments[key] = name
+	}
+	if len(assignments) == 0 {
+		assignments = nil
+	}
+	f.ModelGroups = assignments
 	return errors.Join(problems...)
 }
 
@@ -695,12 +879,13 @@ func (s *Store) Load() (File, error) {
 // rawFile separates the fields whose absence has a meaning (merge defaults
 // on) from the ones Sanitize already fixes.
 type rawFile struct {
-	Version     int             `json:"version"`
-	Days        json.RawMessage `json:"days"`
-	Prices      []Price         `json:"prices"`
-	Groups      []Group         `json:"groups"`
-	MergeModels *bool           `json:"mergeModels"`
-	Period      string          `json:"period"`
+	Version     int               `json:"version"`
+	Days        json.RawMessage   `json:"days"`
+	Prices      []Price           `json:"prices"`
+	Groups      []Group           `json:"groups"`
+	ModelGroups map[string]string `json:"modelGroups"`
+	MergeModels *bool             `json:"mergeModels"`
+	Period      string            `json:"period"`
 }
 
 func decode(data []byte) (File, error) {
@@ -716,6 +901,7 @@ func decode(data []byte) (File, error) {
 	_ = raw.Days
 	file.Prices = raw.Prices
 	file.Groups = raw.Groups
+	file.ModelGroups = raw.ModelGroups
 	file.MergeModels = raw.MergeModels == nil || *raw.MergeModels
 	file.Period = NormalizePeriod(raw.Period)
 	problem := file.Sanitize()
@@ -734,9 +920,8 @@ func (s *Store) Save(file File) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if file.Version <= 0 {
-		file.Version = CurrentVersion
-	}
+	// Sanitize upgrades older schemas but retains newer version numbers, so
+	// subsequent loads still warn that this build cannot preserve unknown fields.
 	// Sanitize drops hand-edited rows; the caller shows its warning when it
 	// comes from Load, so a warning the user already saw is not repeated by
 	// a write.

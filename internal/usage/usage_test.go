@@ -75,6 +75,7 @@ func TestGroupOverridesTheBareName(t *testing.T) {
 		entry("2026-01-02", "", "direct/anthropic/claude-opus", Tokens{Input: 20}),
 		entry("2026-01-02", "", "openrouter/z-ai/glm-4.6", Tokens{Input: 30}),
 		entry("2026-01-02", "", "openai/gpt-5", Tokens{Input: 40}),
+		entry("2026-01-02", "", "direct/gpt-5", Tokens{Input: 5}),
 	}
 
 	rows := file.Aggregate(entries, true, "")
@@ -97,36 +98,38 @@ func TestGroupOverridesTheBareName(t *testing.T) {
 		t.Errorf("group price key = %q", group.PriceKey)
 	}
 
-	// Showing providers separately still keeps a group's members apart.
-	if rows := file.Aggregate(entries, false, ""); len(rows) != 4 {
-		t.Errorf("separate rows = %+v, want 4", rows)
+	// Groups remain intact; only ungrouped models split by provider.
+	separate := file.Aggregate(entries, false, "")
+	if len(separate) != 3 {
+		t.Fatalf("separate rows = %+v, want the group and two full gpt-5 values", separate)
+	}
+	if separate[0].Key != "group:claude" || separate[0].PriceKey != "Claude" || separate[0].Tokens != group.Tokens || len(separate[0].Parts) != 3 {
+		t.Errorf("separate group row = %+v", separate[0])
+	}
+	for _, row := range separate[1:] {
+		if len(row.Parts) != 1 || row.Label != row.Parts[0].Model || row.PriceKey != row.Label {
+			t.Errorf("ungrouped separate row = %+v", row)
+		}
 	}
 }
 
-func TestPeriodsKeepRecentDaysOnly(t *testing.T) {
-	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.Local)
-	file := defaultFile()
-	var entries []Entry
-	for i, date := range []string{"2025-12-01", "2026-01-04", "2026-01-09", "2026-01-10"} {
-		entries = append(entries, entry(date, "", "demo/small", Tokens{Input: 10 * (i + 1)}))
-	}
-	cases := map[string]int{
-		PeriodToday:  40, // 01-10 only
-		Period7Days:  90, // 01-04 through 01-10
-		Period30Days: 90, // 12-01 is 40 days back, so it stays out
-		PeriodAll:    100,
-	}
-	for period, want := range cases {
-		rows := file.Aggregate(entries, true, Since(period, now))
-		if len(rows) != 1 {
-			t.Fatalf("%s rows = %+v", period, rows)
+func TestNormalizePeriodAndSince(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.Local)
+	for _, period := range []string{"month", " month ", "today", "7d", "30d", "all", " yesterday ", "", "  ", "YEAR", "Month"} {
+		if got := NormalizePeriod(period); got != PeriodMonth {
+			t.Errorf("NormalizePeriod(%q) = %q, want month", period, got)
 		}
-		if rows[0].Tokens.Input != want {
-			t.Errorf("%s input = %d, want %d", period, rows[0].Tokens.Input, want)
+		if got := Since(period, now); got != "2026-05-01" {
+			t.Errorf("Since(%q) = %q, want month start", period, got)
 		}
 	}
-	if got := NormalizePeriod(" yesterday "); got != PeriodAll {
-		t.Errorf("NormalizePeriod = %q", got)
+	for _, period := range []string{"year", " year\t\n"} {
+		if got := NormalizePeriod(period); got != PeriodYear {
+			t.Errorf("NormalizePeriod(%q) = %q, want year", period, got)
+		}
+		if got := Since(period, now); got != "2026-01-01" {
+			t.Errorf("Since(%q) = %q, want year start", period, got)
+		}
 	}
 }
 
@@ -214,7 +217,7 @@ func TestSanitizeDropsBrokenSettings(t *testing.T) {
 	if err := file.Sanitize(); err == nil {
 		t.Fatal("Sanitize reported no problems")
 	}
-	if file.Version != CurrentVersion || file.Period != PeriodAll {
+	if file.Version != CurrentVersion || file.Period != PeriodMonth {
 		t.Errorf("version/period = %d/%q", file.Version, file.Period)
 	}
 	if len(file.Prices) != 0 {
@@ -270,13 +273,16 @@ func TestStoreRoundTripsAndTolerateAMissingFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !file.MergeModels || file.Period != PeriodAll {
+	if !file.MergeModels || file.Period != PeriodMonth {
 		t.Fatalf("defaults = %+v", file)
 	}
 	file.SetGroup(-1, Group{Name: "Claude", Models: []string{"claude"}})
 	file.SetPrice(Price{Model: "Claude", Input: 2, Output: 3})
+	if !file.AssignModel(" OpenRouter/Anthropic/Claude ", " claude ") || !file.AssignModel("direct/anthropic/claude", "") {
+		t.Fatal("could not assign models")
+	}
 	file.MergeModels = false
-	file.Period = Period7Days
+	file.Period = PeriodYear
 	if err := store.Save(file); err != nil {
 		t.Fatal(err)
 	}
@@ -291,8 +297,14 @@ func TestStoreRoundTripsAndTolerateAMissingFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.MergeModels || loaded.Period != Period7Days || len(loaded.Groups) != 1 || len(loaded.Prices) != 1 {
+	if loaded.Version != CurrentVersion || loaded.MergeModels || loaded.Period != PeriodYear || len(loaded.Groups) != 1 || len(loaded.Prices) != 1 {
 		t.Fatalf("loaded = %+v", loaded)
+	}
+	if len(loaded.ModelGroups) != 2 || loaded.ModelGroups["openrouter/anthropic/claude"] != "Claude" {
+		t.Errorf("assignments = %+v", loaded.ModelGroups)
+	}
+	if name, ok := loaded.ModelGroups["direct/anthropic/claude"]; !ok || name != "" || loaded.GroupFor("direct/anthropic/claude") != nil {
+		t.Error("explicit ungrouping did not survive the round trip")
 	}
 	if loaded.PriceFor("openrouter/anthropic/claude") == nil {
 		t.Error("price did not survive the round trip")
@@ -392,33 +404,28 @@ func TestAggregateCountsSubagentRuns(t *testing.T) {
 		t.Errorf("costs = %+v, want %v", costs, want)
 	}
 
-	// Separate: the child keeps its own full model value and still adds no
-	// turn, and its own price applies.
+	// Separate mode still honors the group. Parts keep the child's full
+	// value and run count, and the group price still covers both parts.
 	separate := file.Aggregate([]Entry{
 		entry("2026-01-02", "pi", "direct/anthropic/claude-sonnet-4", Tokens{Input: 10}),
 		subagent,
 	}, false, "")
-	if len(separate) != 2 {
-		t.Fatalf("separate rows = %+v, want one per full model value", separate)
+	if len(separate) != 1 || separate[0].Key != "group:claude" || separate[0].PriceKey != "Claude" {
+		t.Fatalf("separate rows = %+v, want the group alone", separate)
 	}
-	for _, row := range separate {
-		if len(row.Parts) != 1 || row.Parts[0].Model != row.Label {
-			t.Errorf("separate row %+v is not one full model value", row)
+	if got := separate[0].Tokens; got.Turns != 1 || got.SubagentRuns != 1 || got.Input != 1_000_010 || got.Output != 100_000 {
+		t.Errorf("separate group volume = %+v", got)
+	}
+	if len(separate[0].Parts) != 2 {
+		t.Fatalf("separate parts = %+v", separate[0].Parts)
+	}
+	for _, part := range separate[0].Parts {
+		if part.Model == subagent.Model && (part.Tokens.Turns != 0 || part.Tokens.SubagentRuns != 1) {
+			t.Errorf("subagent part = %+v", part)
 		}
-		switch row.Label {
-		case subagent.Model:
-			if row.Tokens.Turns != 0 || row.Tokens.SubagentRuns != 1 || row.Tokens.Input != 1_000_000 {
-				t.Errorf("subagent row = %+v", row)
-			}
-			cost := file.CostLabel(row)
-			if len(cost) != 1 || math.Abs(cost[0].Amount-4.5) > 1e-9 {
-				t.Errorf("subagent cost = %+v, want 4.5 (3/M in, 15/M out)", cost)
-			}
-		default:
-			if row.Tokens.Turns != 1 || row.Tokens.SubagentRuns != 0 {
-				t.Errorf("user row = %+v", row)
-			}
-		}
+	}
+	if costs := file.CostLabel(separate[0]); len(costs) != 1 || math.Abs(costs[0].Amount-4.50003) > 1e-9 {
+		t.Errorf("separate group costs = %+v, want 4.50003", costs)
 	}
 
 	// An entry that only reports the count still counts one run: the panel
