@@ -16,7 +16,7 @@
 - `docs/design/pi-fork.md`：fork pi-acp 的最小改动、vendor 接入与验证。
 - `docs/design/pi-chat.md`：不用 ACP 的简单对话（print / json / rpc），参数、取结果、退出与 Go 接入。
 - `docs/design/pi-subagent.md`：内置 pi 子代理扩展（写入扩展目录、PI_ACP 门禁、composer 子代理模型/推理强度选择器与状态文件、Agents 面板 custom entry、子进程约束）。
-- `docs/design/one-off.md`：设置里的一次性任务模型、pi 单次调用（`--mode json`）、思考块总结、用量记账。
+- `docs/design/one-off.md`：设置里的一次性任务模型、pi 单次调用（`--mode json`）、流式解析与有界超时/进程清理、思考块总结、用量记账。
 - `docs/design/command-code.md`：Command Code 启动、已验证 ACP 流程、权限/取消、测试。
 - `docs/design/codex.md`：codex-acp 本地源码构建的 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
@@ -30,7 +30,7 @@
 - `docs/design/group-chat.md`：Grok Bot 群聊调研、共享事件日志 + 每 Bot 独立 runtime 的推断，以及本应用群聊 MVP（路由、handoff、权限、成本）。
 - `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、提交、fetch/pull/push）与 Files 文件树（懒加载、Git 状态、右键、拖动移动）。
 - `docs/design/tasks.md`：右侧 Tasks 面板、任务持久化、串行执行/检查双 agent、成功提交与失败回滚。
-- `docs/design/usage.md`：Settings 下方的本月/本年日历堆叠图、hover 日/月前 10 行明细、独立用量设置（分组/模型分配/价格）、usage.json v2 设置与只读 archive 账本、缓存失效。
+- `docs/design/usage.md`：Settings 下方的本月/本年日历堆叠图、hover 日/月前 10 行明细、独立用量设置（分组/模型分配/价格）、模型冒号标签解析、usage.json v2 设置与只读 archive 账本、缓存失效。
 - `docs/design/components.md`：本地 UI 组件层（widgets.go 样式、components.go 有状态组件、图标子集）、交互约定。
 - `docs/design/layout.md`：窗口三栏宽度、左右分栏拖动热区、边界收口、双击重置与持久化。
 - `docs/design/themes.md`：外观（system/light/dark）、主题目录（default/nord/solarized/catppuccin/claude/green/green-soft/vscode/everforest/one-dark/tokyo-night）、持久化、原生外观同步。

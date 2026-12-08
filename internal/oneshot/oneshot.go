@@ -14,7 +14,6 @@
 package oneshot
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -34,6 +33,10 @@ var ErrNoPi = errors.New("pi was not found")
 // DefaultTimeout bounds one call. A summary is short; a run this long means
 // the provider or pi is stuck, not that the task needs more time.
 const DefaultTimeout = 60 * time.Second
+
+// waitDelay bounds pipe draining after the process exits or is canceled. The
+// stdout parser must be an exec-managed Writer for this limit to apply.
+const waitDelay = 2 * time.Second
 
 // The job names a one-off call is booked under. They are stored in the
 // archive's oneOffs[] rows, so they are stable values, not display text.
@@ -160,15 +163,15 @@ func RunResult(ctx context.Context, req Request) (Result, error) {
 	cmd.Dir = req.Dir
 	cmd.Env = req.Env
 	cmd.Stdin = strings.NewReader(req.Prompt)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, fmt.Errorf("pi stdout: %w", err)
-	}
+	var stdout eventStream
+	cmd.Stdout = &stdout
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	// Do not let a stuck grandchild hold the output pipes after the direct
-	// process is killed.
-	cmd.WaitDelay = 2 * time.Second
+	// Wait owns the stdout/stderr copying goroutines: it drains normal output
+	// before returning, but closes their pipes if a descendant holds them open.
+	// An external StdoutPipe reader would not be bounded by WaitDelay.
+	cmd.WaitDelay = waitDelay
+	configureProcess(cmd)
 
 	if err := cmd.Start(); err != nil {
 		if message := strings.TrimSpace(stderr.String()); message != "" {
@@ -176,12 +179,14 @@ func RunResult(ctx context.Context, req Request) (Result, error) {
 		}
 		return Result{}, fmt.Errorf("pi failed: %w", err)
 	}
-	// The stream has to be drained before Wait: Wait closes the pipe. Parsing
-	// never decides whether the call succeeded; the exit status and the
-	// presence of text do.
-	result := readEvents(stdout)
-	_ = stdout.Close()
+	// Also clean up descendants after a normal parent exit, when CommandContext
+	// may already have stopped watching the context. WaitDelay alone only
+	// releases pipes; it does not terminate the processes holding them.
+	defer cleanupProcess(cmd)
 	runErr := cmd.Wait()
+	// Wait has joined all copying goroutines, so reading the parser and stderr
+	// here is race-free. Only now flush a final JSONL line without a newline.
+	result := stdout.finish()
 
 	if runErr != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -236,43 +241,81 @@ type eventMessage struct {
 	ErrorMessage string          `json:"errorMessage"`
 }
 
-// readEvents parses pi's JSONL stream and keeps the last assistant message.
+// eventStream parses stdout in the exec-managed copying goroutine. Write only
+// does in-memory work: it never waits on another reader or goroutine, so closing
+// exec's pipe at WaitDelay can always release the copy. Only an unfinished line
+// and the last assistant result are retained; there is no line length limit.
+// finish must be called after the writer has stopped (after cmd.Wait).
+type eventStream struct {
+	line             []byte
+	result           Result
+	firstTimestampMs int64
+}
+
+func (s *eventStream) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		end := bytes.IndexByte(p, '\n')
+		if end < 0 {
+			s.line = append(s.line, p...)
+			break
+		}
+		line := p[:end+1]
+		if len(s.line) > 0 {
+			s.line = append(s.line, line...)
+			line = s.line
+		}
+		s.readLine(line)
+		s.line = nil
+		p = p[end+1:]
+	}
+	return n, nil
+}
+
+func (s *eventStream) finish() Result {
+	if len(s.line) > 0 {
+		s.readLine(s.line)
+		s.line = nil
+	}
+	return s.result
+}
+
 // Every line stands alone: noise, a truncated line or a field of the wrong
 // type is skipped instead of failing the call, because one bad event must not
 // lose an otherwise good answer.
-func readEvents(r io.Reader) Result {
-	var result Result
-	reader := bufio.NewReaderSize(r, 64<<10)
-	var firstTimestampMs int64
-	for {
-		line, err := reader.ReadBytes('\n')
-		if item, ok := parseEvent(line); ok {
-			// The first timestamp of the stream is when the run began; it is
-			// the fallback start for a message_end without its own duration.
-			if firstTimestampMs == 0 {
-				if at, ok := timestampOf(item); ok && at > 0 {
-					firstTimestampMs = at
-				}
-			}
-			if item.Type == "message_end" && strings.TrimSpace(item.Message.Role) == "assistant" {
-				if text := messageText(item.Message.Content); text != "" {
-					// A message without text (a tool-only turn) keeps the
-					// previous answer; the usage below is still the newest one.
-					result.Text = text
-				}
-				result.Provider = strings.TrimSpace(item.Message.Provider)
-				result.Model = strings.TrimSpace(item.Message.Model)
-				result.Tokens = tokensOf(item.Message.Usage)
-				result.Cost = costOf(item.Message.Usage)
-				result.DurationMs = durationOf(item.Message, firstTimestampMs)
-				result.StopReason = strings.TrimSpace(item.Message.StopReason)
-				result.ErrorMessage = strings.TrimSpace(item.Message.ErrorMessage)
-			}
-		}
-		if err != nil {
-			return result
+func (s *eventStream) readLine(line []byte) {
+	item, ok := parseEvent(line)
+	if !ok {
+		return
+	}
+	// The first timestamp of the stream is when the run began; it is the
+	// fallback start for a message_end without its own duration.
+	if s.firstTimestampMs == 0 {
+		if at, ok := timestampOf(item); ok && at > 0 {
+			s.firstTimestampMs = at
 		}
 	}
+	if item.Type == "message_end" && strings.TrimSpace(item.Message.Role) == "assistant" {
+		if text := messageText(item.Message.Content); text != "" {
+			// A message without text (a tool-only turn) keeps the previous
+			// answer; the usage below is still the newest one.
+			s.result.Text = text
+		}
+		s.result.Provider = strings.TrimSpace(item.Message.Provider)
+		s.result.Model = strings.TrimSpace(item.Message.Model)
+		s.result.Tokens = tokensOf(item.Message.Usage)
+		s.result.Cost = costOf(item.Message.Usage)
+		s.result.DurationMs = durationOf(item.Message, s.firstTimestampMs)
+		s.result.StopReason = strings.TrimSpace(item.Message.StopReason)
+		s.result.ErrorMessage = strings.TrimSpace(item.Message.ErrorMessage)
+	}
+}
+
+// readEvents consumes the same JSONL parser from a reader, including its tail.
+func readEvents(r io.Reader) Result {
+	var stream eventStream
+	_, _ = io.Copy(&stream, r)
+	return stream.finish()
 }
 
 // parsedEvent is one decoded line: its type plus the leniently decoded

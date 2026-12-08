@@ -146,8 +146,20 @@
 ## 分组与合并规则
 
 「完整模型值」是 agent 报的原始值，例如 `openrouter/anthropic/claude-sonnet-4`；原始值没有供应商前缀时也算完整值。
-`Provider(model)` 取第一个 `/` 或 `:` 之前的供应商；`Leaf(model)` 取最后一个 `/` 或 `:` 之后的裸模型名。
-缺少模型的记录由聚合层显示为 `unknown`。
+`Provider(model)` / `Leaf(model)` 先去首尾空白，再按同一套分隔符规则解析，不根据标签、供应商名单或真实模型猜测：
+
+- **含 `/` 时，只有斜线是供应商路径界限。** `Provider` 取第一个 `/` 之前的部分，`Leaf` 保留最后一个 `/` 之后的
+  **全部模型 ID（含所有冒号标签）**。例如 `amazon-bedrock/amazon.nova-lite-v1:0` 的裸名是 `amazon.nova-lite-v1:0`，
+  `openrouter/vendor/model:free` 的裸名是 `model:free`；`router:region/vendor/model:tag` 的供应商是 `router:region`，裸名是 `model:tag`。
+- **不含 `/` 时，兼容 `provider:model`，仅第一个 `:` 是供应商分隔符。** `openai:gpt-5` 仍解析为供应商 `openai`、裸名 `gpt-5`；
+  `provider:model:custom:tag` 的裸名是 `model:custom:tag`，后续冒号不再剥离，也不推断多层冒号供应商路径。
+- 空值解析为空；无分隔符时供应商为空、裸名为原值。首个供应商界限位于开头时供应商为空，非空模型后缀照上述规则提取；
+  选定界限之后没有模型时保留完整值（如 `trailing/`、`trailing:`），不造出空行名。缺少模型的记录由聚合层显示为 `unknown`。
+
+**无斜线的固有歧义：** `model:tag` 与 `provider:model` 无法仅靠字符串区分。为保留旧供应商冒号格式，前者也按
+供应商 `model`、裸名 `tag` 解析，不枚举 `free`、数字或其它标签来猜测。带标签模型要无歧义地保留 ID，应以
+`provider/model:tag`（或空供应商的 `/model:tag`）提供；也可关闭 Merge 或显式分配来避免自动合并。
+价目表中的裸名 `model:tag` 则是字面的保存 key，不会再次解析（见下文价格规则）。
 
 `GroupFor` 的解析顺序（模型 key 和组名匹配忽略大小写）：
 
@@ -160,8 +172,11 @@
 行 key 分别带 `group:` / `model:` / `full:` 前缀；行按 token 总量降序排列，同量再按名称/key 排序，
 `Bucket.Parts` 保留行内完整原始模型值及各自计数，也按 token 总量降序排列。
 
-旧规则（`usage.matches`）仍支持完整值相等、`Leaf` 相等、完整值以 `/<token>` 或 `:<token>` 结尾，
-或以 `*` 结尾时匹配完整值/裸模型名的前缀；例如 `claude-*` 匹配 `openrouter/anthropic/claude-sonnet-4`。
+旧规则（`usage.matches`）支持完整值相等、完整 `Leaf` 相等、完整值以 `/<token>` 结尾的斜线路径尾匹配，
+或 token 以 `*` 结尾时匹配完整值/完整裸模型名的前缀；例如 `claude-*` 匹配 `openrouter/anthropic/claude-sonnet-4`。
+`provider:model:tag` 通过完整裸名 `model:tag` 相等命中，**不再做任意 `:<token>` 尾匹配**，避免 `0` / `free` 捕获
+不同的带标签模型。`openrouter/vendor/model:free` 可匹配 `model:free`、`vendor/model:free` 或 `model:*`，但不匹配
+无通配的 `model`、`free`。标签属于解析所得的模型 ID：不同 ID 或不同标签不自动合并，同一完整 ID 才跨供应商合并。
 显式分配只作用于一个完整值，不会把另一个供应商下的同名模型一起分配。
 
 组名必须非空、单行、折叠连续空白，忽略大小写查重。改名迁移所有指向旧名的显式成员和旧名的精确价格 key；
@@ -182,6 +197,13 @@
 这不是「完整值 → 裸名 → 分组」；分组有价时优先于供应商模型的裸名后备价。
 每个完整值选择一整条价格，不逐费率补后备值；该条价格的空费率就是 0。
 合并行中每个完整值**各自**取价再相加（`File.Costs` / `File.CostLabel`），保留独立完整值和裸名价格覆盖能力。
+
+`PriceKey` 在有组时返回组名，否则返回按上述规则得到的 `Leaf`；`PriceByKey` 对保存 key 只去首尾空白、忽略大小写，
+不再次解析 key。斜线格式及 `provider:model:tag` 中，带标签 ID 只回退到其完整裸名，不回退到无标签模型名或标签本身的价格。
+无斜线的 `model:tag` 仍有上述歧义：同名完整价格优先命中，否则按供应商冒号兼容规则回退到 `tag`，不猜成裸标签模型。
+例如两个 Nova 完整值 `amazon-bedrock/amazon.nova-lite-v1:0` / `amazon-bedrock/amazon.nova-pro-v1:0`，
+各用 100 万 input token，裸名价格分别为 1/M、3/M USD：默认合并模式仍是 **2 行、总计 4 USD**。
+为 lite 的供应商完整值另设价格时只覆盖该 part，同名带标签模型在另一供应商下仍用完整裸名后备价。
 
 分组和价格继续共享 `prices[].model` 的旧 key 命名空间（去首尾空白、忽略大小写），没有另建 group-price 命名空间。
 同一 key 只有一条价格，不能同时保存组价与同名独立模型价，历史同名记录也不自动拆分。
@@ -295,7 +317,9 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
 
 ```bash
 go test ./internal/i18n             # AST 扫描全部 UI 的 T/Tf 字面量与格式动词；无需编译 UI
-go test ./internal/usage -v         # 日历/显式分配/旧分组/价格/迁移/清洗/原子写
+go test ./internal/usage -v         # 模型标签/日历/显式分配/旧分组/价格/迁移/清洗/原子写
+go test -race ./internal/usage      # usage 数据层竞态回归
+go vet ./internal/usage            # usage 静态检查
 go test ./internal/archive -v       # 账本清洗、子代理/一次性任务去重与原子写
 ```
 
@@ -303,6 +327,15 @@ go test ./internal/archive -v       # 账本清洗、子代理/一次性任务�
 分组/运行计数以及超过 10 个模型仍保留所有行和总量；`groups_test.go` 的显式分配优先、取消阻止通配回退、旧匹配、
 空组/改名/删除与精确价格 key 迁移、不改 entry/token；`prices_test.go` 的有限非负校验与清洗；`store_test.go` 的 v1→v2、
 旧 period→month、空组/分配 round-trip、悬空分配置空与未来版本警告；`TestOldDayRowsAreIgnored` 防止 days 重复导入。
+
+带冒号模型回归集中在 `internal/usage/usage_test.go`：
+
+- `TestLeafAndProvider`：斜线优先、任意/多冒号标签保留、`openai:gpt-5` 兼容、无斜线歧义规则、空/无分隔符/首尾分隔符边界。
+- `TestTaggedModelGroupMatching`：完整裸名和斜线路径尾命中、通配前缀仍有效，带标签 ID 不按标签尾部误匹配，冒号格式及其歧义遵循同一规则。
+- `TestTaggedModelsMergeOnlyForTheSameID`：不同模型/标签及有无标签不合并，同一带标签 ID 跨斜线/冒号供应商合并，OpenRouter `:free` 保留。
+- `TestTaggedModelPricePriority`：完整值 → 分组 → 完整裸名优先级、字面 key、缺组价后的后备、无标签名/标签价不误用，空/裸值与冒号供应商正常取价。
+- `TestNovaTaggedModelsUseBarePrices`：两个 Nova 各 100 万 input、裸价 1/M 和 3/M，在合并/拆开模式下均为 2 行、4 USD；
+  同名模型跨供应商合并后，各 part 仍独立使用完整值覆盖价或裸名后备价。
 
 账本来源既有回归继续保留：
 

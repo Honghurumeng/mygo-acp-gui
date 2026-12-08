@@ -60,13 +60,20 @@ pi --mode json --no-session --no-tools --no-extensions --no-mcp
 - 文本取**最后一个** `role == "assistant"` 的 `message_end`：把 `content` 里所有 `{"type":"text"}` 块拼起来 trim（`content` 是字符串的旧版 pi 也吃）。这与 `pi -p` 的“最终回答”语义一致。
 - 用量从同一条 `message_end` 取：`provider` / `model` / `usage` / `durationMs`（缺失时用 `timestamp` 兜底，再不行 0）。字段映射 `Input` / `Output` / `CachedRead` / `CachedWrite` 直取，`Thought = reasoning`，`Total = totalTokens`。
 - **`reasoning` 已经包含在 `output` 里**（pi 自己的 docs/message-types.md 明写 “do not add it again”），所以 `Total` 缺失时按 `input+output+cacheRead+cacheWrite` 补，**不加 `reasoning`**。`Thought` 只作明细展示，和 ACP `thoughtTokens` 的口径不同。
-- 解析容错：非 JSON 行、缺字段、类型不对的行一律跳过，不让一行坏数据毁掉整次调用；内存里只保留最后一条 assistant 文本与用量，不留全部事件。
-- 非零退出把 stderr 原文作为错误；空文本报 “pi returned no text”；60 秒超时；`Path` 为空返回 `ErrNoPi`，UI 翻成安装提示。
+- 解析容错：非 JSON 行、缺字段、类型不对的行一律跳过，不让一行坏数据毁掉整次调用；支持跨读取块的长行和没有换行符的尾行，内存里只保留当前未完成行、最后一条 assistant 文本与用量，不留全部事件。
+- 非零退出把 stderr 原文作为错误；空文本报 “pi returned no text”；默认 60 秒超时（`Request.Timeout` 可覆盖）；`Path` 为空返回 `ErrNoPi`，UI 翻成安装提示。
 - `--mode json` 的另一个坑：失败的回合写在流里（`message.stopReason = "error"` + `errorMessage`），进程**退出码仍是 0**。所以 `RunResult` 还看 `stopReason`：`error` / `aborted` 当成失败（优先用 `errorMessage`，否则 stderr），`length` 仍当可用结果（只是被输出上限截断）。不这样处理的话，一次 401 会被记成一笔带用量的“成功”总结。
 - `Run(ctx, Request) (string, error)` 保留，内部就是 `RunResult` 取 `.Text`，签名与错误语义不变，老的调用点和测试不受影响。
 - 子进程继承登录 shell 环境；`Dir` 用当前对话的工作区（无工具时只影响 pi 的分组，不给模型文件访问权）。
-- pi launcher 自己 `exec` 到 node，`CommandContext` 杀掉直接进程即可；`WaitDelay` 防止残留孙进程占住管道。
 - 不写 pi session、不写日志；一次点击一个进程。
+
+### 退出与超时
+
+- stdout 接到增量 JSONL `io.Writer`，由 `os/exec` 的复制 goroutine 解析；Writer 只做内存操作，不等待其它 reader/goroutine。`cmd.Wait()` 等正常 stdout/stderr 完整排空后才返回，随后解析无换行符的尾行、读取结果和 stderr；不额外启动解析 goroutine，也不把整个 stdout 收集到 buffer。
+- `WaitDelay = 2s` 约束 **exec 管理的** I/O：直接进程退出或 context 取消后，最多再等待这段管道收尾时间，必要时关闭管道并等待复制 goroutine 全部退出。不能用 `StdoutPipe → 同步读到 EOF → Wait`：外部读取不受 `WaitDelay` 控制，后代只继承 stdout 就能阻塞超时返回及 `App.Shutdown` 的 `cleanup.Wait`。也不能并发竞跑 `Wait` 和 `StdoutPipe` 读取，否则正常快速输出可能被提前关管道截断。
+- Unix：启动时 `Setpgid` 创建以子进程 PID 为 ID 的独立进程组；deadline / 外部 context cancel 用 `SIGKILL` 清理整个组，不向 GUI 继承的进程组发信号。`Wait` 返回后还会清理原进程组，覆盖父进程已正常退出、context watcher 已结束但残留后代仍占管道的情况。主动脱离该组的后代不保证被终止，但其继承管道仍由 `WaitDelay` 有界关闭。
+- `Request.Timeout` 是执行 deadline，不是零额外时间的硬返回期限：取消后可能还有最多 2 秒的 I/O 收尾；父进程先退出时，收尾从退出开始计时，不必等很长的请求 timeout。超时保持 “pi timed out after …” 错误；未超时但被强制关闭管道则保留 `exec.ErrWaitDelay`（stderr 有诊断时仍优先用 stderr），即使已经读到答案也不返回成功结果或用量。外部取消保留原有进程/等待错误语义。
+- Windows：新进程组；取消时尝试有 2 秒上限的 `taskkill /PID <pid> /T /F`，失败回退到直接 `Process.Kill`（因此可能额外花这 2 秒）。父进程已退出后不再用旧 PID 调 `taskkill`，避免 PID 复用误杀；没有 Job Object 时不能保证清理已脱离父进程的孤儿，但继承 stdout/stderr 仍受 `WaitDelay` 约束，不阻塞应用收尾。其它平台保留直接进程 Kill 和管道收尾上限。
 
 ## 思考块总结
 
@@ -100,6 +107,9 @@ pi --mode json --no-session --no-tools --no-extensions --no-mcp
 ## 测试
 
 - `internal/oneshot/oneshot_test.go`：参数表（必须是 `--mode json`、不能有 `-p`）、工作名归一、stdin、trim、stderr、空输出、缺路径、超时；`TestRunResultReadsUsage` 用假 pi 输出带噪声行的 JSONL，钉住最后一个 assistant 文本、`provider`/`model`/`durationMs`/`cost` 与 `Thought == reasoning` 且 `Total` 不重复加 reasoning；`TestRunStillReturnsText` 确认 `Run` 的老语义没变。
+- `internal/oneshot/process_unix_test.go`：假 pi 启动只继承 stdout（stdin/stderr 重定向）的 lingering descendant；覆盖 1 秒 deadline、外部 context cancel（父进程仍运行 / 已退出）、父进程正常退出且请求 timeout 很长时由 `WaitDelay` 有界返回；同时验证独立进程组与父/子进程已终止。PID 文件、独立 watchdog 和测试 cleanup 保证回归失败也会清理后代并等待 runner 退出；管道收尾之外留出系统启动/调度容差，Linux 容器里的已退出 zombie 不误判为仍在运行的任务。
+- `internal/oneshot/stream_test.go`：1 / 7 / 32 KiB / 64 KiB 读取块下的长 JSONL 行、噪声和无换行尾行；假 pi 快速输出数 MiB 事件后跟长尾行，钉住最终文本、模型和全部 usage 元数据，防止 `Wait` 截断正常流或遗漏尾行。以上均不使用真实 pi/API。
+- 本包验证：`go test ./internal/oneshot`、`go test -race ./internal/oneshot`；可用 `go test ./internal/oneshot -run 'StdoutOnlyDescendant|TestRunTimesOut' -count=10` 重复超时/取消/残留管道测试。进程回归为 Unix-only；Windows 需另外实机验证 tree cleanup 回退。
 - `internal/settings/settings_test.go`：`oneOff` round-trip 与空白清理。
 - `internal/ui/oneoff_test.go`：设置页选 Provider/Model/Thinking 并持久化、切换模型的思考等级、重置；`TestThinkingSummaryRunsOneOffOnceAndDoesNotPersist` 用注入的 runner 验证请求字段（含 `Job`）、UI 结果和“总结结果不持久化”；`TestThoughtSummaryRecordsOneOffUsage` 断言顶层 `oneOffs[]` 恰好一行、`kind` / `model` / tokens / 可解析的 `StartedAt`，并确认没有污染 `userTurns` 与 `subagents[]`；`TestThoughtSummarySkipsFailedOneOff` 断言失败不记账。
 - `internal/archive/archive_test.go` 的 `TestCleanOneOffs`：去重、丢空 id、丢无 tokens、负 duration 归零、round-trip；`internal/usage` 的 `TestAggregateCountsOneOffRuns` 与 `internal/ui/usagepanel_test.go` 的 `TestUsageCountsArchivedOneOffs` 钉住面板口径。

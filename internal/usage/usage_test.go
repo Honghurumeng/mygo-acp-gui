@@ -15,9 +15,28 @@ func TestLeafAndProvider(t *testing.T) {
 		{"openrouter/anthropic/claude-sonnet-4", "openrouter", "claude-sonnet-4"},
 		{"demo/small", "demo", "small"},
 		{"gpt-5", "", "gpt-5"},
+		{" gpt-5 \t", "", "gpt-5"},
 		{"", "", ""},
+		{" \t\n", "", ""},
 		{"openai:gpt-5", "openai", "gpt-5"},
+		{" openai:gpt-5 \t", "openai", "gpt-5"},
+		{"amazon-bedrock/amazon.nova-lite-v1:0", "amazon-bedrock", "amazon.nova-lite-v1:0"},
+		{"amazon-bedrock/amazon.nova-pro-v1:0", "amazon-bedrock", "amazon.nova-pro-v1:0"},
+		{"openrouter/vendor/model:free", "openrouter", "model:free"},
+		{"router:region/vendor/model:custom:tag", "router:region", "model:custom:tag"},
+		{"provider:model:custom:tag", "provider", "model:custom:tag"},
+		// Without a slash, the first colon is always the legacy provider separator.
+		{"model:tag", "model", "tag"},
+		{"provider:model:", "provider", "model:"},
+		{"/model:tag", "", "model:tag"},
+		{":model:tag", "", "model:tag"},
+		{"provider//model:tag", "provider", "model:tag"},
 		{"trailing/", "trailing", "trailing/"},
+		{"trailing:", "trailing", "trailing:"},
+		{"trailing:model:/", "trailing:model:", "trailing:model:/"},
+		{"provider//", "provider", "provider//"},
+		{"/", "", "/"},
+		{":", "", ":"},
 	}
 	for _, c := range cases {
 		if got := Provider(c.model); got != c.provider {
@@ -511,5 +530,218 @@ func TestAggregateCountsOneOffRuns(t *testing.T) {
 		OneOff: true, Tokens: Tokens{Input: 5}}}, true, "")
 	if len(flagOnly) != 1 || flagOnly[0].Tokens.Turns != 0 || flagOnly[0].Tokens.OneOffRuns != 1 {
 		t.Fatalf("rows = %+v, want one one-off run and no turn", flagOnly)
+	}
+}
+
+func TestTaggedModelGroupMatching(t *testing.T) {
+	for _, c := range []struct {
+		model, token string
+		want         bool
+	}{
+		{"amazon-bedrock/amazon.nova-lite-v1:0", "amazon.nova-lite-v1:0", true},
+		{"amazon-bedrock/amazon.nova-pro-v1:0", "amazon.nova-lite-v1:0", false},
+		{"amazon-bedrock/amazon.nova-lite-v1:0", "0", false},
+		{"amazon-bedrock/amazon.nova-lite-v1:0", "amazon.nova-lite-v1", false},
+		{"openrouter/vendor/model-a:free", "vendor/model-a:free", true},
+		{"openrouter/vendor/model-a:free", " MODEL-A:FREE ", true},
+		{"openrouter/vendor/model-a:free", "free", false},
+		{"openrouter/vendor/model-a:free", "free*", false},
+		{"openrouter/vendor/model-a:free", "model-a", false},
+		{"openrouter/vendor/model-a:free", "model-a:*", true},
+		{"openrouter/vendor/model-a:free", "vendor/model-a:*", false},
+		{"openrouter/vendor/model-a:free", "vendor/model-a", false},
+		{"router:region/vendor/model:tag", "region/vendor/model:tag", false},
+		{"router:region/vendor/model:tag", "vendor/model:tag", true},
+		{"provider:model:custom:tag", "model:custom:tag", true},
+		{"provider:model:custom:tag", "custom:tag", false},
+		{"provider:model:custom:tag", "tag", false},
+		{"provider:model:custom:tag", "model:*", true},
+		{"provider:model:custom:tag", "provider:*", true},
+		{"openai:gpt-5", "gpt-5", true},
+		{"openai:gpt-5", "openai:gpt-5", true},
+		{"router:anthropic:claude", "anthropic:claude", true},
+		{"router:anthropic:claude", "claude", false},
+		{"model:tag", "tag", true}, // The documented colon-only ambiguity.
+		{"provider/model:tag", "", false},
+		{"", "tag", false},
+	} {
+		file := File{Groups: []Group{{Name: "Tagged", Models: []string{c.token}}}}
+		if got := file.GroupFor(c.model) != nil; got != c.want {
+			t.Errorf("group match(%q, %q) = %t, want %t", c.model, c.token, got, c.want)
+		}
+	}
+}
+
+func TestTaggedModelsMergeOnlyForTheSameID(t *testing.T) {
+	cases := []struct {
+		name   string
+		models []string
+		want   map[string]int
+	}{
+		{"different models with the same tag", []string{"provider/model-a:tag", "provider/model-b:tag"}, map[string]int{"model-a:tag": 1, "model-b:tag": 1}},
+		{"different tags", []string{"provider/model-a:tag", "provider/model-a:other"}, map[string]int{"model-a:tag": 1, "model-a:other": 1}},
+		{"tagged and untagged", []string{"provider/model-a:tag", "provider/model-a"}, map[string]int{"model-a:tag": 1, "model-a": 1}},
+		{"same tagged ID across providers", []string{"first/vendor/model-a:custom:tag", "second/model-a:custom:tag", "third:model-a:custom:tag"}, map[string]int{"model-a:custom:tag": 3}},
+		{"OpenRouter free models remain distinct", []string{"openrouter/vendor/model-a:free", "openrouter/vendor/model-b:free"}, map[string]int{"model-a:free": 1, "model-b:free": 1}},
+		{"same free ID across providers", []string{"openrouter/vendor/model-a:free", "direct/model-a:free"}, map[string]int{"model-a:free": 2}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			file := defaultFile()
+			var entries []Entry
+			for _, model := range c.models {
+				entries = append(entries, entry("2026-01-02", "pi", model, Tokens{Input: 1}))
+			}
+			rows := file.Aggregate(entries, file.MergeModels, "")
+			if len(rows) != len(c.want) {
+				t.Fatalf("merged rows = %+v, want %v", rows, c.want)
+			}
+			for _, row := range rows {
+				count, ok := c.want[row.Label]
+				if !ok || row.Tokens != (Tokens{Turns: count, Input: count}) || len(row.Parts) != count {
+					t.Errorf("merged row = %+v, want %v", row, c.want)
+				}
+				if row.PriceKey != row.Label || row.Key != "model:"+strings.ToLower(row.Label) {
+					t.Errorf("merged row lost its tagged identity: %+v", row)
+				}
+			}
+			separate := file.Aggregate(entries, false, "")
+			if len(separate) != len(c.models) {
+				t.Fatalf("separate rows = %+v, want %d", separate, len(c.models))
+			}
+			for _, row := range separate {
+				if len(row.Parts) != 1 || row.Label != row.Parts[0].Model || row.PriceKey != row.Label || row.Key != "full:"+strings.ToLower(row.Label) {
+					t.Errorf("separate row lost its full identity: %+v", row)
+				}
+			}
+		})
+	}
+}
+
+func TestTaggedModelPricePriority(t *testing.T) {
+	file := defaultFile()
+	file.SetGroup(-1, Group{Name: "Tagged", Models: []string{"model:custom:tag"}})
+	for _, price := range []Price{
+		{Model: "model:custom:tag", Input: 1, Output: 2},
+		{Model: "first/model:custom:tag", Input: 7},
+		{Model: "colon:model:custom:tag", Input: 9},
+		{Model: "Tagged", Input: 3, Output: 4},
+		{Model: "model", Input: 50},
+		{Model: "tag", Input: 100},
+		{Model: "custom:tag", Input: 200},
+		{Model: "model:free", Input: 1.5},
+		{Model: "free", Input: 300},
+		{Model: "gpt-5", Input: 2},
+		{Model: "plain-model", Input: 5},
+	} {
+		file.SetPrice(price)
+	}
+	for _, c := range []struct {
+		model, key, price string
+		input, output     float64
+	}{
+		{" First/MODEL:custom:tag ", "Tagged", "first/model:custom:tag", 7, 0},
+		{"second/vendor/model:custom:tag", "Tagged", "Tagged", 3, 4},
+		{"colon:model:custom:tag", "Tagged", "colon:model:custom:tag", 9, 0},
+		{"model:custom:tag", "Tagged", "model:custom:tag", 1, 2},
+		{"openrouter/vendor/model:free", "model:free", "model:free", 1.5, 0},
+		// Price keys are literal: an exact raw value wins even for ambiguous input.
+		{"model:free", "free", "model:free", 1.5, 0},
+		{"openai:gpt-5", "gpt-5", "gpt-5", 2, 0},
+		{"plain-model", "plain-model", "plain-model", 5, 0},
+		{"first/other:custom:tag", "other:custom:tag", "", 0, 0},
+		{"first/model:other", "model:other", "", 0, 0},
+		{"first/model", "model", "model", 50, 0},
+		{"", "", "", 0, 0},
+		{" \t", "", "", 0, 0},
+	} {
+		if got := file.PriceKey(c.model); got != c.key {
+			t.Errorf("PriceKey(%q) = %q, want %q", c.model, got, c.key)
+		}
+		price := file.PriceFor(c.model)
+		if c.price == "" {
+			if price != nil {
+				t.Errorf("PriceFor(%q) = %+v, want no price", c.model, price)
+			}
+		} else if price == nil || price.Model != c.price || price.Input != c.input || price.Output != c.output {
+			t.Errorf("PriceFor(%q) = %+v, want %q with input/output %g/%g", c.model, price, c.price, c.input, c.output)
+		}
+	}
+	if !file.RemovePrice("Tagged") {
+		t.Fatal("group price was not removed")
+	}
+	for _, model := range []string{"second/vendor/model:custom:tag", "second:model:custom:tag"} {
+		if price := file.PriceFor(model); price == nil || price.Model != "model:custom:tag" || price.Input != 1 || price.Output != 2 {
+			t.Errorf("PriceFor(%q) without a group price = %+v, want the intact bare-name price", model, price)
+		}
+		if file.PriceKey(model) != "Tagged" {
+			t.Error("removing a group price changed the model's group price key")
+		}
+	}
+	file.RemovePrice("first/model:custom:tag")
+	if price := file.PriceFor("first/model:custom:tag"); price == nil || price.Model != "model:custom:tag" {
+		t.Errorf("full price removal did not fall back to the tagged bare name: %+v", price)
+	}
+}
+
+func TestNovaTaggedModelsUseBarePrices(t *testing.T) {
+	const lite = "amazon-bedrock/amazon.nova-lite-v1:0"
+	const pro = "amazon-bedrock/amazon.nova-pro-v1:0"
+	file := defaultFile()
+	file.SetPrice(Price{Model: "amazon.nova-lite-v1:0", Input: 1})
+	file.SetPrice(Price{Model: "amazon.nova-pro-v1:0", Input: 3})
+	file.SetPrice(Price{Model: "0", Input: 99}) // A shared tag must never supply the rate.
+	entries := []Entry{
+		entry("2026-12-08", "pi", lite, Tokens{Input: 1_000_000}),
+		entry("2026-12-08", "pi", pro, Tokens{Input: 1_000_000}),
+	}
+	for _, mode := range []struct {
+		name  string
+		merge bool
+	}{{"merged", true}, {"separate", false}} {
+		t.Run(mode.name, func(t *testing.T) {
+			rows := file.Aggregate(entries, mode.merge, "")
+			if len(rows) != 2 {
+				t.Fatalf("rows = %+v, want two distinct tagged models", rows)
+			}
+			for _, row := range rows {
+				if len(row.Parts) != 1 || row.Tokens != (Tokens{Turns: 1, Input: 1_000_000}) {
+					t.Fatalf("row = %+v, want one million input tokens for one full model", row)
+				}
+				label := row.Parts[0].Model
+				if mode.merge {
+					label = Leaf(label)
+				}
+				if row.Label != label || row.PriceKey != label {
+					t.Errorf("row lost its tagged label/price key: %+v", row)
+				}
+				want := 1.0
+				if row.Parts[0].Model == pro {
+					want = 3
+				} else if row.Parts[0].Model != lite {
+					t.Errorf("unexpected model: %+v", row.Parts[0])
+				}
+				if costs := file.CostLabel(row); len(costs) != 1 || costs[0] != (Cost{Amount: want, Currency: "USD"}) {
+					t.Errorf("row costs = %+v, want %g USD", costs, want)
+				}
+			}
+			if costs := file.Costs(rows); len(costs) != 1 || costs[0] != (Cost{Amount: 4, Currency: "USD"}) {
+				t.Errorf("total costs = %+v, want 4 USD", costs)
+			}
+		})
+	}
+
+	// Each part of a merged tagged row still resolves its own full/bare rate.
+	file.SetPrice(Price{Model: lite, Input: 2})
+	entries = append(entries, entry("2026-12-08", "pi", "proxy/amazon.nova-lite-v1:0", Tokens{Input: 1_000_000}))
+	rows := file.Aggregate(entries, true, "")
+	if len(rows) != 2 || rows[0].Label != "amazon.nova-lite-v1:0" || rows[0].Tokens.Input != 2_000_000 || len(rows[0].Parts) != 2 {
+		t.Fatalf("full-price override changed merged identities: %+v", rows)
+	}
+	if costs := file.CostLabel(rows[0]); len(costs) != 1 || costs[0] != (Cost{Amount: 3, Currency: "USD"}) {
+		t.Errorf("merged lite costs = %+v, want 2 USD full price + 1 USD bare price", costs)
+	}
+	if costs := file.Costs(rows); len(costs) != 1 || costs[0] != (Cost{Amount: 6, Currency: "USD"}) {
+		t.Errorf("total costs with a provider override = %+v, want 6 USD", costs)
 	}
 }

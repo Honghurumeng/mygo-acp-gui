@@ -12,9 +12,10 @@
 //
 // Models are stored by their full ACP value ("openrouter/anthropic/claude")
 // because that is what the agent reports. The same model behind several
-// provider prefixes is merged by its bare name (the last path segment) unless
-// the user grouped it under a name of their own. Groups always stay together;
-// ungrouped models can also show their full values separately.
+// provider prefixes is merged by its bare name (the last path segment, with
+// colon tags intact) unless the user grouped it under a name of their own.
+// Groups always stay together; ungrouped models can also show their full
+// values separately.
 package usage
 
 import (
@@ -247,8 +248,8 @@ func (p Price) clean() Price {
 // Group is a user-chosen name for models that should share one row.
 //
 // A model matches a token when the token is the full value, the bare model
-// name, the tail of the full value, or a prefix ending in * (for example
-// "claude-*"). Matching ignores case.
+// name (including tags), a slash-delimited path tail, or a prefix ending in *
+// (for example "claude-*"). Matching ignores case.
 type Group struct {
 	Name   string   `json:"name"`
 	Models []string `json:"models"`
@@ -281,21 +282,32 @@ func defaultFile() File {
 	return File{Version: CurrentVersion, MergeModels: true, Period: PeriodMonth}
 }
 
-// Provider is the supplier prefix of a model value: the text before its
-// first "/" or ":".
+// Provider is the first supplier path segment. Slashes take precedence over
+// colons: only values without a slash use the first colon as a legacy provider
+// separator. An empty supplier segment returns "".
 func Provider(model string) string {
-	if idx := strings.IndexAny(model, "/:"); idx > 0 {
+	model = strings.TrimSpace(model)
+	idx := strings.IndexByte(model, '/')
+	if idx < 0 {
+		idx = strings.IndexByte(model, ':')
+	}
+	if idx > 0 {
 		return model[:idx]
 	}
 	return ""
 }
 
-// Leaf is the model name without its provider prefixes. A full value such as
-// "openrouter/anthropic/claude-sonnet-4" leaves "claude-sonnet-4", which is
-// what merges the same model behind several suppliers.
+// Leaf is the complete model ID, including colon tags. Slash-qualified values
+// drop everything through the last slash; otherwise the first colon is the
+// legacy provider separator ("openai:gpt-5"). A bare "model:tag" is ambiguous
+// and follows that same colon-only rule. An empty suffix keeps the trimmed value.
 func Leaf(model string) string {
 	model = strings.TrimSpace(model)
-	if idx := strings.LastIndexAny(model, "/:"); idx >= 0 && idx+1 < len(model) {
+	idx := strings.LastIndexByte(model, '/')
+	if idx < 0 {
+		idx = strings.IndexByte(model, ':')
+	}
+	if idx >= 0 && idx+1 < len(model) {
 		return model[idx+1:]
 	}
 	return model
@@ -308,17 +320,18 @@ func matches(model, token string) bool {
 	if model == "" || token == "" {
 		return false
 	}
+	leaf := Leaf(model)
 	if strings.HasSuffix(token, "*") {
 		prefix := strings.TrimSuffix(token, "*")
-		return strings.HasPrefix(model, prefix) ||
-			strings.HasPrefix(strings.ToLower(Leaf(model)), prefix)
+		return strings.HasPrefix(model, prefix) || strings.HasPrefix(leaf, prefix)
 	}
-	if model == token || strings.ToLower(Leaf(model)) == token {
+	if model == token || leaf == token {
 		return true
 	}
-	// A token may carry some of the value's tail: "anthropic/claude" matches
-	// "openrouter/anthropic/claude".
-	return strings.HasSuffix(model, "/"+token) || strings.HasSuffix(model, ":"+token)
+	// A token may carry a slash-delimited path tail: "anthropic/claude" matches
+	// "openrouter/anthropic/claude". Colons inside the model ID are not boundaries;
+	// colon-only provider values already matched their complete leaf above.
+	return strings.HasSuffix(model, "/"+token)
 }
 
 // GroupIndex finds a group name case-insensitively, or returns -1.
@@ -417,7 +430,7 @@ func (f *File) AssignModel(model, groupName string) bool {
 }
 
 // PriceKey is the name a price typed for model is saved under: its group's
-// name when it belongs to one, otherwise its bare model name.
+// name when it belongs to one, otherwise its bare model name with tags intact.
 func (f File) PriceKey(model string) string {
 	if group := f.GroupFor(model); group != nil {
 		return group.Name
@@ -441,7 +454,8 @@ func (f File) PriceByKey(key string) *Price {
 }
 
 // PriceFor is the price that applies to a full model value: its own price
-// first, then its group's or bare name's.
+// first, then its group's, then its intact bare model name's. Saved price keys
+// are matched literally, not parsed again as model values.
 func (f File) PriceFor(model string) *Price {
 	if price := f.PriceByKey(model); price != nil {
 		return price
