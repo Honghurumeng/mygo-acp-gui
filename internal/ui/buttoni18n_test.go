@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"math"
 	"testing"
 
 	mui "github.com/egoist/mygo/ui"
@@ -56,6 +58,56 @@ func TestFileIconButtonTranslationsAndActions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGitHeaderBranchHeightAndTranslations(t *testing.T) {
+	previous := i18n.Language()
+	t.Cleanup(func() { i18n.Set(previous) })
+	for _, language := range []string{i18n.English, i18n.Chinese} {
+		for _, scale := range []int{minFontScale, 100, maxFontScale} {
+			t.Run(fmt.Sprintf("%s/%d", language, scale), func(t *testing.T) {
+				i18n.Set(language)
+				app := &App{Git: gitPanelState{Checked: true, Available: true, RepoRoot: "/workspace", Branch: "main"}}
+				app.Fonts.Git = scale
+				tt := mui.NewTester(func(c *mui.Context) {
+					mui.Column(c).Fill().Children(func() {
+						app.gitPanelHeader(c)
+						mui.Box(c).Height(8).Label("Git header bottom")
+					})
+				}, 300, 160)
+				label := "Switch Git branch"
+				if language == i18n.Chinese {
+					label = "切换 Git 分支"
+				}
+				if info, ok := tt.AccessByRole(mui.RoleButton, label); !ok || info.Name != label {
+					t.Fatalf("translated branch action %q: %+v, found=%v", label, info, ok)
+				}
+				button := buttonTestRect(t, tt, label)
+				line, _ := app.gitHeaderLine()
+				text := buttonTestRect(t, tt, line)
+				if math.Abs(float64(button.H-text.H-8)) > 0.1 {
+					t.Errorf("branch button height %.1f, text %.1f; want 3 DIP padding plus 1 DIP border on each side", button.H, text.H)
+				}
+				if math.Abs(float64(text.Y-button.Y-4)) > 0.1 {
+					t.Errorf("branch text is not vertically centered: button %v, text %v", button, text)
+				}
+				title := buttonTestRect(t, tt, "Git")
+				bottom := buttonTestRect(t, tt, "Git header bottom")
+				if title.Y+title.H > button.Y || button.Y+button.H > bottom.Y-8 {
+					t.Errorf("enlarged branch button does not fit the header: title %v, button %v, body %v", title, button, bottom)
+				}
+				app.Git.BranchPicker.Open = true
+				tt.Frame()
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+				if app.Git.BranchPicker.Open || buttonTestRect(t, tt, label) != button {
+					t.Fatal("translated branch button did not close the picker or changed its geometry")
+				}
+			})
+		}
 	}
 }
 

@@ -16,7 +16,8 @@
 - 标题行在 `behind > 0` 时显示 warning 色的 `↓N` 芯片，提示还有已 fetch 未 pull 的提交
   （tooltip 为 `N commits fetched; pull to merge`）；pull 或快进后 behind 归零，芯片消失。
   分支行只再追加 `↑N`（尚未推送的提交数）；这一行同时是分支选择器的入口，用紧凑常驻细轮廓和三态填充
-  与普通说明文字区分，不新增按钮行；派生色规则见 [button-contrast.md](button-contrast.md)。
+  与普通说明文字区分，不新增按钮行；按钮上下各留 3 DIP 内边距（比原来总高增加 6 DIP），宽度和字号不变。
+  标题区最小高度为 54 DIP，大字号下随内容增高，避免挤压按钮；派生色规则见 [button-contrast.md](button-contrast.md)。
 - 变更行可点：点文件名在 Git 面板左侧弹出 diff 卡片（见下节），右侧 `＋`/`－` 仍只做暂存/取消暂存。
 - 变更区域和图表区域用 `ui.SplitVertical` 分隔，可拖动调整高度，二者总高度不变。上半区（`TopHeight`，默认 334 DIP）
   包含 commit 输入框、提示行和暂存/更改列表，而不只是列表：输入框长高、提交后出现 Notice、刷新后 Notice 消失时，

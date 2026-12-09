@@ -489,7 +489,7 @@ func (a *App) gitPanel(c *mui.Context) mui.Element {
 
 func (a *App) gitPanelHeader(c *mui.Context) {
 	t := c.Theme()
-	mui.Row(c).Height(54).Gap(6).Padding(8, 12).AlignItems(mui.Center).
+	mui.Row(c).MinHeight(54).Shrink(0).Gap(6).Padding(8, 12).AlignItems(mui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
 		mui.Column(c).Gap(1).Grow(1).Children(func() {
 			mui.Row(c).Gap(5).AlignItems(mui.Center).Children(func() {
@@ -596,7 +596,7 @@ func (a *App) gitHeaderLine() (string, string) {
 func (a *App) gitHeaderBranch(c *mui.Context, line, tip string) {
 	t := c.Theme()
 	state := &a.Git.BranchPicker
-	button := buttonBase(c, T("Switch Git branch")).Padding(0, 2).Radius(4).MinWidth(0)
+	button := buttonBase(c, T("Switch Git branch")).Padding(3, 2).Radius(4).MinWidth(0)
 	if tip != "" {
 		button.Tooltip(tip + " · " + T("Click to switch branch"))
 	} else {

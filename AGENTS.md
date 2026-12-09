@@ -28,14 +28,14 @@
 - `docs/design/mermaid.md`：Markdown 里的 Mermaid 图表：streameraid / go-mermaid SVG、主题调色板、尺寸、缓存、回退。
 - `docs/design/multi-session.md`：pi / Command Code / OpenCode 单进程多会话能力调查与结论。
 - `docs/design/group-chat.md`：Grok Bot 群聊调研、共享事件日志 + 每 Bot 独立 runtime 的推断，以及本应用群聊 MVP（路由、handoff、权限、成本）。
-- `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、当前分支提交总数、提交、fetch/pull/push）与 Files 面板（居中图标工具栏、懒加载文件树、Git 状态、右键、拖动移动）。
+- `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、加高的分支切换入口、当前分支提交总数、提交、fetch/pull/push）与 Files 面板（居中图标工具栏、懒加载文件树、Git 状态、右键、拖动移动）。
 - `docs/design/usage.md`：Settings 下方的本月/本年日历堆叠图、hover 日/月前 10 行明细与同范围 Agent 汇总、独立用量设置（模型分组含价格/模型分配两页）、模型冒号标签解析、usage.json v2 设置与只读 archive 账本、缓存失效。
 - `docs/design/components.md`：本地 UI 组件层（widgets.go 样式、buttoncolors.go 派生色、components.go 有状态组件、图标子集）、对话顶部方形侧栏按钮、交互约定。
 - `docs/design/button-contrast.md`：按钮辨识度审计、任务拆解、宿主感知三态与轮廓、线性 sRGB 对比度、i18n/交互回归与复核边界。
 - `docs/design/layout.md`：窗口三栏宽度、左右分栏拖动热区、边界收口、双击重置与持久化。
 - `docs/design/themes.md`：外观（system/light/dark）、主题目录（default/nord/solarized/catppuccin/claude/green/green-soft/vscode/everforest/one-dark/tokyo-night）、按钮派生色、持久化、原生外观同步。
 - `docs/design/fonts.md`：分区字体大小（workspace 列表、对话流含子代理任务/结果详情、输入框、Git 面板）、标题层级、百分比缩放、持久化。
-- `docs/design/i18n.md`：中英双语（系统/en/zh-Hans）、`T`/`Tf`/`TS`、词典与 MyGo 自带文案、设置面板切换、翻译校验。
+- `docs/design/i18n.md`：中英双语（系统/en/zh-Hans）、`T`/`Tf`/`TS`、词典与 MyGo 自带文案、设置面板切换、翻译校验与按钮布局回归。
 - `docs/design/plan.md`：测试、MVP 范围、后续、非目标、待定问题、参考链接。
 
 ## 铁律
