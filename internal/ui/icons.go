@@ -10,6 +10,12 @@ import (
 // Only the icons this view shows are embedded: the component layer is local,
 // not an icon library. Sources and licenses: icons/LICENSE.
 //
+//go:embed icons/chevron-left.svg
+var chevronLeftIconSVG []byte
+
+//go:embed icons/menu.svg
+var menuIconSVG []byte
+
 //go:embed icons/message-square.svg
 var messageSquareIconSVG []byte
 
@@ -80,6 +86,8 @@ var settingsIconSVG []byte
 var chartColumnIconSVG []byte
 
 var (
+	chevronLeftIcon    = mui.MustParseSVG(chevronLeftIconSVG)
+	menuIcon           = mui.MustParseSVG(menuIconSVG)
 	messageSquareIcon  = mui.MustParseSVG(messageSquareIconSVG)
 	messagesSquareIcon = mui.MustParseSVG(messagesSquareIconSVG)
 	unplugIcon         = mui.MustParseSVG(unplugIconSVG)

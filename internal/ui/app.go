@@ -1097,11 +1097,16 @@ func (a *App) header(c *mui.Context) {
 	}
 	mui.Row(c).Height(60).Gap(8).Padding(0, 16).AlignItems(mui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-		toggle, tip := "≡", T("Show sidebar")
+		icon, label := menuIcon, T("Show sidebar")
 		if a.SidebarOpen {
-			toggle, tip = "‹", T("Hide sidebar")
+			icon, label = chevronLeftIcon, T("Hide sidebar")
 		}
-		if quietButton(c, toggle).Label(tip).FontSize(15).Clicked() {
+		// A fixed square and SVG face avoid font-dependent advances and baselines.
+		toggle := quietButtonBase(c, label).Size(26, 26).Padding(0).Shrink(0).Center().Tooltip(label)
+		toggle.Children(func() {
+			mui.Icon(c, icon).Size(16, 16).Shrink(0).AccessHidden(true)
+		})
+		if toggle.Clicked() {
 			a.SidebarOpen = !a.SidebarOpen
 		}
 		mui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {

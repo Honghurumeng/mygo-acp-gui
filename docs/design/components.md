@@ -37,6 +37,7 @@
 | `copyIcon` / `checkIcon` | Lucide `copy`、`check` | code block 复制/已复制 |
 | `settingsIcon` | Lucide `settings` | 侧栏左下角应用设置按钮；用量图的独立设置入口；Files：配置/构建文件 |
 | `chartColumnIcon` | Lucide `chart-column` | 侧栏左下角 `Usage` 按钮：用量面板 |
+| `chevronLeftIcon` / `menuIcon` | Lucide `chevron-left`、`menu` | 对话流顶部：收起/展开侧栏 |
 
 - SVG 用 `stroke="currentColor"`，由 `mui.Icon(...).TextColor(...)` 跟随主题，深浅色不用分支。
 - 新增图标时同时改 `icons/LICENSE`（Lucide ISC；部分图标来自 Feather，MIT）。
@@ -106,6 +107,10 @@
   输入/缓存读取/输出明细的 tooltip（见 `docs/design/pi-subagent.md`）。
 - 只有图标的按钮（右侧 `rightRailButton`）同样从 `buttonBase` 起手，用 `Label()` 保留完整句子（同时作 tooltip），
   例如 `Hide Git panel`；激活态用 `t.Accent.Alpha(0.14)` 底 + Accent 图标，不用文字。
+- 对话流顶部的侧栏切换按钮用 `quietButtonBase` 的三态轮廓，固定 26 × 26 DIP、零 padding、`Shrink(0)` 和
+  `Center()`；收起时为 `chevron-left`、展开入口为 `menu`，SVG 固定 16 × 16 DIP 并继承按钮 ink。
+  不用 `‹` / `≡` 文字字符，避免字宽、基线导致按钮不方正或图形偏心。完整动作名同时作 Label 与 Tooltip，
+  英文为 `Hide sidebar` / `Show sidebar`，中文为「收起侧栏」/「展开侧栏」；换图标和 hover/pressed 均不改变几何。
 
 ## components.go
 
