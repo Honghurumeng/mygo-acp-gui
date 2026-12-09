@@ -26,11 +26,12 @@ func ProtocolOptions() []Protocol {
 }
 
 var (
-	ErrNotConfigured       = errors.New("one-off API URL and model are required")
-	ErrInvalidURL          = errors.New("invalid one-off API URL")
-	ErrInvalidAPIKey       = errors.New("one-off API key contains invalid characters")
-	ErrInvalidModel        = errors.New("one-off model contains unsafe path or control characters")
-	ErrUnsupportedProtocol = errors.New("unsupported one-off API protocol")
+	ErrNotConfigured          = errors.New("one-off API URL and model are required")
+	ErrModelListNotConfigured = errors.New("one-off API URL is required to fetch models")
+	ErrInvalidURL             = errors.New("invalid one-off API URL")
+	ErrInvalidAPIKey          = errors.New("one-off API key contains invalid characters")
+	ErrInvalidModel           = errors.New("one-off model contains unsafe path or control characters")
+	ErrUnsupportedProtocol    = errors.New("unsupported one-off API protocol")
 )
 
 // Config is comparable and can also be used directly as the persisted setting.
@@ -92,15 +93,9 @@ func (c Config) Validate() error {
 	if c.BaseURL == "" || c.Model == "" {
 		return ErrNotConfigured
 	}
-	if !utf8.ValidString(raw.BaseURL) || hasControl(raw.BaseURL) {
-		return ErrInvalidURL
-	}
-	u, err := safeBaseURL(c.BaseURL)
+	u, err := raw.validatedEndpoint()
 	if err != nil {
 		return err
-	}
-	if !utf8.ValidString(raw.APIKey) || hasControl(raw.APIKey) {
-		return ErrInvalidAPIKey
 	}
 	if !utf8.ValidString(raw.Model) || hasControl(raw.Model) || !safeModel(c.Model) {
 		return ErrInvalidModel
@@ -113,6 +108,37 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: model does not match the complete Gemini endpoint", ErrInvalidModel)
 	}
 	return nil
+}
+
+// ValidateModelList checks only the endpoint and its credentials. A model is
+// deliberately not required: fetching the list helps configure that field.
+func (c Config) ValidateModelList() error {
+	_, err := c.validatedEndpoint()
+	return err
+}
+
+func (c Config) validatedEndpoint() (*url.URL, error) {
+	raw := c
+	c = c.Normalize()
+	switch c.EffectiveProtocol() {
+	case ProtocolOpenAI, ProtocolAnthropic, ProtocolGemini:
+	default:
+		return nil, ErrUnsupportedProtocol
+	}
+	if c.BaseURL == "" {
+		return nil, ErrModelListNotConfigured
+	}
+	if !utf8.ValidString(raw.BaseURL) || hasControl(raw.BaseURL) {
+		return nil, ErrInvalidURL
+	}
+	u, err := safeBaseURL(c.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.ValidString(raw.APIKey) || hasControl(raw.APIKey) {
+		return nil, ErrInvalidAPIKey
+	}
+	return u, nil
 }
 
 func safeBaseURL(value string) (*url.URL, error) {

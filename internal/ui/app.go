@@ -428,6 +428,21 @@ type App struct {
 	// reopening Settings discards unsaved edits, as for Antigravity providers.
 	OneOffDraft  settings.OneOff
 	OneOffNotice string
+	// Model catalogs and API test replies are transient editor state, never
+	// persisted. Generations keep late checks from overwriting newer edits.
+	OneOffModels        []string
+	OneOffModelsBusy    bool
+	OneOffModelsNotice  string
+	OneOffTestBusy      bool
+	OneOffTestNotice    string
+	OneOffTestResult    string
+	oneOffModelsVersion uint64
+	oneOffModelsCancel  context.CancelFunc
+	oneOffTestVersion   uint64
+	oneOffTestCancel    context.CancelFunc
+	// oneOffListModels fetches directly from the draft endpoint. Nil uses
+	// oneshot.ListModels; tests can replace it without network access.
+	oneOffListModels func(context.Context, oneshot.Config) ([]string, error)
 	// oneOffRun makes a direct one-off API call. Tests inject it; New defaults
 	// to oneshot.RunResult.
 	oneOffRun func(context.Context, oneshot.Request) (oneshot.Result, error)
@@ -462,7 +477,7 @@ type App struct {
 	// Archived is the local session index. SavedSessions is the UI view of
 	// it, sorted for the sidebar. archive is nil when DataDir is empty.
 	Archived []archive.Session
-	// ArchivedOneOffs is the usage of one-off calls (thinking summaries) that
+	// ArchivedOneOffs is the usage of one-off calls (summaries and API tests) that
 	// ran outside every session. They live at the archive's top level because
 	// no session owns them, and the usage panel books them beside the turns.
 	ArchivedOneOffs []archive.OneOff

@@ -26,8 +26,8 @@ const (
 const oneOffSummarySystem = "你在替一段思考的主人做回顾。用第一人称“我”的口吻，只输出一句简体中文，不要 Markdown、引号或额外解释。"
 
 func (a *App) loadOneOffDraft() {
+	a.oneOffDraftChanged(true)
 	a.OneOffDraft = a.OneOff.Normalize()
-	a.OneOffNotice = ""
 }
 
 // Saving only validates local configuration; it does not probe models, start
@@ -41,6 +41,9 @@ func (a *App) saveOneOffSettings() {
 }
 
 func (a *App) applyOneOffSettings(config settings.OneOff, notice string) {
+	if a.OneOffDraft.Normalize() != config {
+		a.oneOffDraftChanged(oneOffModelsSource(a.OneOffDraft) != oneOffModelsSource(config))
+	}
 	a.OneOff = config
 	a.OneOffDraft = config
 	if err := a.persistSettings(); err != nil {
@@ -67,7 +70,7 @@ func (a *App) oneOffProtocolChoice(c *mui.Context, protocol oneshot.Protocol) {
 		Role(mui.RoleRadio).AccessSelected(selected)
 	if choice.Clicked() && !selected {
 		a.OneOffDraft.Protocol = protocol
-		a.OneOffNotice = ""
+		a.oneOffDraftChanged(true)
 	}
 }
 
@@ -113,7 +116,7 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			settingsHeading(c, T("Base URL"), T("Include the API version in the URL: OpenAI and Anthropic usually use /v1, Gemini uses /v1beta. The native request path is appended automatically; a complete endpoint URL is also accepted. No API version is guessed."))
 			if mui.TextInput(c, &a.OneOffDraft.BaseURL).Label(T("Base URL")).
 				Placeholder(a.oneOffBasePlaceholder()).Changed() {
-				a.OneOffNotice = ""
+				a.oneOffDraftChanged(true)
 			}
 		})
 
@@ -121,17 +124,12 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			settingsHeading(c, T("API key"), T("OpenAI sends Authorization: Bearer, Anthropic sends x-api-key, and Gemini sends x-goog-api-key. The key is stored in settings.json (mode 0600), not in agent configuration or logs. Leave it empty for an endpoint that needs no key."))
 			if mui.TextInput(c, &a.OneOffDraft.APIKey).Label(T("API key")).
 				Placeholder(T("Optional for endpoints that do not require a key")).Password().Changed() {
-				a.OneOffNotice = ""
+				a.oneOffDraftChanged(true)
 			}
 		})
 
-		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, T("Model"), T("Type the model id exactly as your endpoint expects it. No model list is fetched and no provider prefix is added to the request."))
-			if mui.TextInput(c, &a.OneOffDraft.Model).Label(T("Model")).
-				Placeholder(a.oneOffModelPlaceholder()).Changed() {
-				a.OneOffNotice = ""
-			}
-		})
+		a.oneOffModelSettings(c)
+		a.oneOffTestSettings(c)
 
 		mui.Row(c).Gap(8).Wrap().AlignItems(mui.Center).Children(func() {
 			if primaryButton(c, T("Save one-off settings")).Clicked() {
@@ -141,15 +139,11 @@ func (a *App) oneOffSettings(c *mui.Context) {
 			clear.Tooltip(T("Clear the saved API settings and disable one-off tasks until configured again"))
 			clear.Disabled(a.OneOff == (settings.OneOff{}) && a.OneOffDraft == (settings.OneOff{}))
 			if clear.Clicked() {
+				a.oneOffDraftChanged(true)
 				a.applyOneOffSettings(settings.OneOff{}, T("Cleared. Configure an API URL and model before running a one-off task."))
 			}
 		})
-		if notice := strings.TrimSpace(a.OneOffNotice); notice != "" {
-			text := mutedText(c, notice, 10).Selectable()
-			if strings.HasPrefix(notice, "⚠") {
-				text.TextColor(c.Theme().Danger)
-			}
-		}
+		oneOffSettingsNotice(c, a.OneOffNotice)
 	})
 }
 
@@ -159,6 +153,8 @@ func oneOffError(err error) string {
 	switch {
 	case errors.Is(err, oneshot.ErrNotConfigured):
 		return T("Configure an API URL and model in Settings → One-off tasks first.")
+	case errors.Is(err, oneshot.ErrModelListNotConfigured):
+		return T("Enter an API URL before fetching models.")
 	case errors.Is(err, oneshot.ErrInvalidURL):
 		return T("Enter an http(s) API URL without credentials or a fragment.")
 	case errors.Is(err, oneshot.ErrInvalidAPIKey):

@@ -67,7 +67,7 @@
 
 ### 一次性任务用量
 
-设置里的「一次性任务」（目前只有思考块总结）直接请求配置的 OpenAI / Anthropic / Gemini 原生 API，
+「一次性任务」的思考块总结与设置面板的简短问答测试，直接请求配置的 OpenAI / Anthropic / Gemini 原生 API，
 不启动 pi、不走 ACP 或协议转换桥、不属于任何会话，但一样烧 token。它的用量单独记在 `sessions.json`
 **顶层**的 `oneOffs[]`，和 `sessions[]` 并列：
 
@@ -84,7 +84,7 @@
 - **幂等**：`id` 是每次运行现生成的 `oneoff-<hex>`，由 `internal/ui/archive.go` 的 `newOneOffID()` 独立生成，不引依赖；
   默认为 8 字节随机值的 16 位十六进制编码，随机读取失败时回退到当前 `UnixNano` 的十六进制值。写入前按 id 查重，
   `archive.cleanOneOffs` 读盘时同样按 id 去重、丢掉空 id / 无 tokens / 全零行、负 `durationMs` 归零。
-- `kind` 是哪一种一次性任务（`thought_summary`，将来可能有 `title`）；新调用的 `agentId` 固定为 `oneoff`，
+- `kind` 是哪一种一次性任务（思考块总结为 `thought_summary`，设置问答测试为 `api_test`，将来可能有 `title`）；新调用的 `agentId` 固定为 `oneoff`，
   Agent usage 表显示本地化的 **One-off tasks**，不算到 pi 或当前会话。旧 pi 一次性调用保留其原 `agentId=pi`。
 - `model` 是所选 API 格式加实际响应模型的 `protocol/model`，已带相同前缀就不重复；原生响应缺模型时回退请求模型。
 - `tokens` 来自本次原生响应。OpenAI 的输入扣除缓存读，输出已含 reasoning；Anthropic 的输入/输出/缓存计数直取；
@@ -92,7 +92,7 @@
   只作明细，`total` 取上游总量，缺失/记账时为 0 按 `input+output+cachedRead+cachedWrite` 补，不再叠加 thought。
   具体映射与原生请求格式见 [one-off.md](one-off.md)。
 - 失败（未配置、HTTP/JSON 错误、上游拒绝、超时/取消、空文本）不记，成功但没有 token 不补数；重试成功仅新增本次用量。
-- 总结结果本身仍然不落盘，落盘的只有用量。
+- 总结和测试回复本身都不落盘，落盘的只有用量。测试使用未保存配置也按实际响应模型记账；随后编辑使测试回复不再展示，不抹掉已完成调用的用量。模型列表 GET 不产生生成 token，也不记运行数。
 
 读取点（`internal/ui/usagepanel.go`）：`usageEntries()` 遍历 `App.Archived` 的每个会话、每行 `userTurns`，
 产出 `usage.Entry{Date, AgentID, Model, Tokens}`；图表交给 `usage.File.Series` 构建完整日历，再用 `Aggregate` 折叠各桶。
@@ -369,7 +369,9 @@ Agent 总量、完整值/组价/裸名优先级与多货币合计、日/月日�
   `internal/usage.TestAggregateCountsSubagentRuns` 和 `internal/archive.TestCleanSubagents` 固定「加 token 不加 turn」。
 - 一次性任务：`TestThoughtSummaryUsesNativeAPIsWithoutPi` 验证三种原生 API 的 UI → HTTP → 用量链路和 `agentId=oneoff`；
   `TestThoughtSummaryRecordsOneOffUsage` 验证顶层 oneOffs 的 kind/model/tokens/startedAt 与落盘、
-  不污染 userTurns/subagents；`TestThoughtSummarySkipsFailedOneOff`、`TestUsageCountsArchivedOneOffs`、
+  不污染 userTurns/subagents；`TestOneOffSettingsFetchSelectAndTestNativeAPI` 验证三协议 × 中英文的设置测试记为 `api_test`、不保存草稿，
+  `TestOneOffSettingsChecksDuplicateClicksAndDraftSnapshots` 验证已完成但不再展示的测试仍保留实际用量；
+  `TestThoughtSummarySkipsFailedOneOff`、`TestOneOffSettingsChecksValidateLocallyAndSkipFailedUsage`、`TestUsageCountsArchivedOneOffs`、
   `TestUsageOneOffWithoutAModelShowsUnknown`，以及 `TestAggregateCountsOneOffRuns` / `TestCleanOneOffs` 固定失败不记、无模型不借会话模型。
 
 UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交互测试：

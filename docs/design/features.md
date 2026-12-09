@@ -90,7 +90,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 ## 用量统计
 
 - 侧栏左下角 `Settings` 正下方的柱状图按钮（Lucide `chart-column`）打开 `Usage` 图表 modal；数字只读本地 `sessions.json`，`usage.json` 只存设置，不连 agent、不需要网络，离线或 agent 未安装时也能看。
-- 账本就是会话存档：每回合结束把该回合的 `usage` 和模型写进 `userTurns`；子代理（pi delegate）终态用量记在 `subagents[]`；一次性任务（思考块总结）成功用量记在顶层 `oneOffs[]`，不属于任何会话。图按本地日/月和分组/未分组模型聚合；子代理/一次性任务各按自己的模型计 token 和运行数，不加用户回合数。会话累计（如 `_meta.piAcp.sessionTokens`）只用于 composer，不进统计，避免重复计数。没有 usage 的回合不补数。
+- 账本就是会话存档：每回合结束把该回合的 `usage` 和模型写进 `userTurns`；子代理（pi delegate）终态用量记在 `subagents[]`；一次性任务（思考块总结、设置问答测试）成功用量记在顶层 `oneOffs[]`，不属于任何会话。图按本地日/月和分组/未分组模型聚合；子代理/一次性任务各按自己的模型计 token 和运行数，不加用户回合数。会话累计（如 `_meta.piAcp.sessionTokens`）只用于 composer，不进统计，避免重复计数。没有 usage 的回合不补数。
 - **旧 Today / Last 7 days / Last 30 days / All time 按钮已删除**。默认本月完整日历按天堆叠，实际 28/29/30/31 天；本年按 1–12 月堆叠。空日/月和未来槽位保留；只汇总规范、有效且落在完整当前日历期内的本地日期，不猜无日期记录为今天。
 - 每个堆叠系列是一个分组或未分组模型，颜色按 key 从主题取；图表、整期/日月桶总量及估算花费包含所有模型，不裁前 10。下方只显示 hover 日/月按 token 总量降序的最多前 10 **行**；行可包含多个原始模型，详情只读计数和全部完整模型值，不再编辑价格。
 - 前 10 个模型下方显示同一 hover 日/月的 `Agent usage` 表，与模型表共用滚动区域；列为 Agent / Tokens / Input / Output / Cost，按 token 降序、不截前 10，汇总该 Agent 的全部模型。用户回合/子代理归属会话 Agent，一次性任务按自身 agentId 归属；成本复用完整值/组价/裸名优先级与多币种合计，空日/月有中英文提示。
@@ -110,7 +110,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。
-- `One-off tasks` 分类只保留 OpenAI / Anthropic / Gemini 请求格式、URL、API Key 和手填模型 ID，显式保存或清除；思考块总结按所选原生格式直接请求 API，无 pi/Node/模型探测/本地转换桥。结果不保存，成功用量记在顶层 `oneOffs` 并归属 `oneoff`（用量表显示一次性任务），旧 pi 用量保留原归属。详见 [one-off.md](one-off.md)。
+- `One-off tasks` 分类提供 OpenAI / Anthropic / Gemini 请求格式、URL、API Key 和模型，显式保存或清除；可按未保存草稿 **Fetch models** 并在下拉框选择，始终保留模型名自由输入，上游无目录/空目录不阻止手填、测试或保存。**Test API** 发送“2 加 3 等于多少？请用一句简短的话回答。”（英文界面用对应英文问题），展示实际回复与耗时/错误；测试可能消耗 token，但不自动保存配置。列表获取和测试均异步、禁用重复点击，编辑/重开/清除后丢弃旧结果。思考块总结和测试按原生格式直接请求 API，无 pi/Node/本地转换桥；结果不保存，成功用量记在顶层 `oneOffs`（`thought_summary` / `api_test`）并归属 `oneoff`（用量表显示一次性任务），GET 列表不记用量，旧 pi 用量保留原归属。详见 [one-off.md](one-off.md)。
 - `Quick messages` 分类新增、编辑、删除自定义快捷消息；内置项显示 `Built-in` 标记、不可编辑，但可以删除。恢复内置消息只替换带标记的内置项，不改动自定义消息或其未保存草稿。表单要求标题和内容都非空，保存后立即出现在 composer 的消息列表中并写入 `settings.json`。表单里的消息输入框高度可由用户拖动（见下方快捷消息一节）。
 - 开关改动立即生效并写入 `settings.json`；测试按钮发送一条标题为 `ACP GUI` 的桌面通知，不依赖窗口焦点，用于检查系统通知权限。通知关闭时测试按钮禁用，并提示先开启。
 - `Dock badge` 开关与系统通知开关并列，独立持久化；切换后立即重算或清空角标。默认开启，不依赖通知开关。

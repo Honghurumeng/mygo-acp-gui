@@ -131,7 +131,7 @@ func TestPanelsButtonStyleSettingsActions(t *testing.T) {
 				app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{{ID: "vendor/model"}}
 				labels := []string{"Send test notification", "Send test message"}
 				if scene == "one-off" {
-					labels = []string{"Save one-off settings", "Clear configuration"}
+					labels = []string{"Fetch models", "Test API", "Save one-off settings", "Clear configuration"}
 				} else if scene == "provider models" {
 					labels = []string{"Remove vendor/model from the model list"}
 				}

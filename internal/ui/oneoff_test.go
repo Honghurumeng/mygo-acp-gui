@@ -145,7 +145,7 @@ func TestOneOffSettingsConfigureNativeAPI(t *testing.T) {
 					t.Fatal(err)
 				}
 				tt.Frame()
-				for _, label := range []string{"Request format", "Base URL", "API key", "Model", "Save one-off settings", "Clear configuration"} {
+				for _, label := range []string{"Request format", "Base URL", "API key", "Model", "Fetch models", "API test", "Test API", "Save one-off settings", "Clear configuration"} {
 					if !tt.HasText(T(label)) {
 						t.Errorf("settings missing %q; texts: %q", T(label), tt.Texts())
 					}

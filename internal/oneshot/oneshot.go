@@ -1,16 +1,14 @@
 // Package oneshot runs bounded, non-streaming one-off prompts directly against
 // OpenAI Chat Completions, Anthropic Messages or Gemini generateContent APIs.
-// It uses only native HTTP/JSON formats: no agents, subprocesses, tools, model
-// discovery, retries or alternate-protocol conversions are involved.
+// It also fetches the configured endpoint's native model list on request.
+// No agents, subprocesses, tools, retries or protocol conversions are involved.
 package oneshot
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,6 +20,7 @@ const DefaultTimeout = 60 * time.Second
 const (
 	JobOther          = "oneoff"
 	JobThoughtSummary = "thought_summary"
+	JobAPITest        = "api_test"
 )
 
 const (
@@ -70,15 +69,6 @@ type Result struct {
 	Tokens     Tokens
 }
 
-// This client shares the standard transport's connection pool but never follows
-// redirects, even on the same origin. In particular, custom Anthropic/Gemini
-// credential headers must not be forwarded to a redirect destination.
-var nativeClient = http.Client{
-	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-}
-
 func Run(ctx context.Context, req Request) (string, error) {
 	result, err := RunResult(ctx, req)
 	if err != nil {
@@ -117,71 +107,15 @@ func RunResult(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("one-off %s request could not be encoded", protocol)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
+	body, status, err := requestJSON(ctx, req.Config, http.MethodPost, endpoint, payload, maxResponseBytes)
 	if err != nil {
-		return Result{}, ErrInvalidURL
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	switch protocol {
-	case ProtocolOpenAI:
-		if req.APIKey != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+req.APIKey)
-		}
-	case ProtocolAnthropic:
-		httpReq.Header.Set("anthropic-version", "2023-06-01")
-		if req.APIKey != "" {
-			httpReq.Header.Set("x-api-key", req.APIKey)
-		}
-	case ProtocolGemini:
-		if req.APIKey != "" {
-			httpReq.Header.Set("x-goog-api-key", req.APIKey)
-		}
-	}
-
-	resp, err := nativeClient.Do(httpReq)
-	if err != nil {
-		if canceled := contextError(ctx, protocol, 0); canceled != nil {
-			return Result{}, canceled
-		}
-		// url.Error includes the full URL (and its query). Only diagnose the
-		// underlying transport failure, redact it, and do not wrap the raw error.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return Result{}, fmt.Errorf("one-off %s HTTP request failed: %s", protocol, safeDiagnostic(err.Error(), req.APIKey))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		// Do not include Location or the redirect body, which may echo secrets.
-		return Result{}, responseError(protocol, resp.StatusCode, "redirects are disabled", req.APIKey)
-	}
-	if resp.ContentLength > maxResponseBytes {
-		return Result{}, responseError(protocol, resp.StatusCode, "response body exceeds the 8 MiB limit", req.APIKey)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if canceled := contextError(ctx, protocol, resp.StatusCode); canceled != nil {
-		return Result{}, canceled
-	}
-	if err != nil {
-		return Result{}, responseError(protocol, resp.StatusCode, "could not read response body", req.APIKey)
-	}
-	if len(body) > maxResponseBytes {
-		return Result{}, responseError(protocol, resp.StatusCode, "response body exceeds the 8 MiB limit", req.APIKey)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		diagnostic := errorDiagnostic(body)
-		if diagnostic == "" {
-			diagnostic = "upstream request failed"
-		}
-		return Result{}, responseError(protocol, resp.StatusCode, diagnostic, req.APIKey)
+		return Result{}, err
 	}
 	result, err := decodeNativeResponse(protocol, body)
 	if err != nil {
-		return Result{}, responseError(protocol, resp.StatusCode, err.Error(), req.APIKey)
+		return Result{}, responseError(protocol, status, err.Error(), req.APIKey)
 	}
-	if canceled := contextError(ctx, protocol, resp.StatusCode); canceled != nil {
+	if canceled := contextError(ctx, protocol, status); canceled != nil {
 		return Result{}, canceled
 	}
 	result.Provider = string(protocol)
@@ -190,20 +124,6 @@ func RunResult(ctx context.Context, req Request) (Result, error) {
 	}
 	result.DurationMs = time.Since(started).Milliseconds()
 	return result, nil
-}
-
-func contextError(ctx context.Context, protocol Protocol, status int) error {
-	if err := ctx.Err(); err != nil {
-		action := "canceled"
-		if errors.Is(err, context.DeadlineExceeded) {
-			action = "timed out"
-		}
-		if status != 0 {
-			return fmt.Errorf("one-off %s HTTP %d: request %s: %w", protocol, status, action, err)
-		}
-		return fmt.Errorf("one-off %s request %s: %w", protocol, action, err)
-	}
-	return nil
 }
 
 // endpointURL never guesses a version. API roots are extended without path
