@@ -21,12 +21,28 @@ func TestInsertQuickMessageTextKeepsDraftAndCaret(t *testing.T) {
 		want  string
 		at    int
 	}{
-		{"middle", "hello world", 6, "quick text", "hello quick text world", 17},
-		{"start", "hello", 0, "quick", "quick hello", 6},
-		{"end", "hello ", 6, "world", "hello world", 11},
-		{"rune offsets", "你好世界", 2, "朋友", "你好 朋友 世界", 6},
-		{"caret clamped", "hi", 99, "there", "hi there", 8},
-		{"empty draft", "", 0, "hello", "hello", 5},
+		{"middle", "hello world", 6, "quick text", "hello \n\nquick text\n\nworld", 20},
+		{"start", "hello", 0, "quick", "quick\n\nhello", 7},
+		{"end", "hello ", 6, "world", "hello \n\nworld\n\n", 15},
+		{"rune offsets", "你好世界", 2, "朋友", "你好\n\n朋友\n\n世界", 8},
+		{"caret clamped", "hi", 99, "there", "hi\n\nthere\n\n", 11},
+		{"negative caret", "hi", -1, "there", "hi\n\nthere\n\n", 11},
+		{"empty draft", "", 0, "hello", "hello\n\n", 7},
+		{"newline before", "hello\nworld", 6, "quick", "hello\n\nquick\n\nworld", 14},
+		{"blank line before", "hello\n\nworld", 7, "quick", "hello\n\nquick\n\nworld", 14},
+		{"newline after", "hello\nworld", 5, "quick", "hello\n\nquick\n\nworld", 14},
+		{"blank line after", "hello\n\nworld", 5, "quick", "hello\n\nquick\n\nworld", 14},
+		{"between newlines", "hello\n\nworld", 6, "quick", "hello\n\nquick\n\nworld", 14},
+		{"blank lines on both sides", "hello\n\n\n\nworld", 7, "quick", "hello\n\nquick\n\nworld", 14},
+		{"start with newline", "\nhello", 0, "quick", "quick\n\nhello", 7},
+		{"start with blank line", "\n\nhello", 0, "quick", "quick\n\nhello", 7},
+		{"keep extra blank lines", "\n\n\nhello", 0, "quick", "quick\n\n\nhello", 7},
+		{"whitespace blank line before", "hello\n \nworld", 8, "quick", "hello\n \nquick\n\nworld", 15},
+		{"whitespace blank line after", "hello\n \nworld", 5, "quick", "hello\n\nquick\n \nworld", 15},
+		{"whitespace-only prefix", "  ", 2, "quick", "  quick\n\n", 9},
+		{"multiline message", "ab", 1, "one\ntwo", "a\n\none\ntwo\n\nb", 12},
+		{"CRLF before", "hello\r\nworld", 7, "quick", "hello\r\n\nquick\n\nworld", 15},
+		{"CRLF after", "hello\r\nworld", 5, "quick", "hello\n\nquick\n\r\nworld", 15},
 	}
 	for _, tc := range cases {
 		got, at := insertQuickMessageText(tc.input, tc.caret, tc.text)
@@ -89,14 +105,60 @@ func TestQuickMessageButtonOpensListAndInsertsAtCaret(t *testing.T) {
 	if chat.QuickMessagesOpen {
 		t.Error("quick message list stayed open")
 	}
-	if got := chat.Input; got != "hello quick text world" {
-		t.Fatalf("draft = %q, want the message inserted at the caret without deleting the selection", got)
+	if got := chat.Input; got != "hello \n\nquick text\n\nworld" {
+		t.Fatalf("draft = %q, want the message separated by blank lines without deleting the selection", got)
 	}
-	// The caret follows the inserted text, so typing continues there.
+	// The caret follows the lower blank line, so typing stays separate.
 	tt.Type("!")
 	tt.Frame()
-	if got := chat.Input; got != "hello quick text !world" {
+	if got := chat.Input; got != "hello \n\nquick text\n\n!world" {
 		t.Fatalf("draft after typing = %q", got)
+	}
+}
+
+func TestQuickMessageButtonInsertsAtStartWithoutLeadingBlankLines(t *testing.T) {
+	app, tt := newFakeApp(t)
+	app.QuickMessages = []settings.QuickMessage{{Title: "Greeting", Text: "quick text"}}
+	tt.Frame()
+	if err := tt.Click("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("question")
+	for range "question" {
+		tt.Key(0, mui.KeyLeft)
+	}
+	tt.Frame()
+	if err := tt.Click("Open quick message list"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	chat := current(app)
+	if chat.quickMessageCaret != 0 {
+		t.Fatalf("insertion caret = %d, want 0", chat.quickMessageCaret)
+	}
+	if err := tt.Click("Insert quick message: Greeting"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := chat.Input; got != "quick text\n\nquestion" {
+		t.Fatalf("draft = %q, want no leading blank lines", got)
+	}
+	tt.Type("!")
+	tt.Frame()
+	if got := chat.Input; got != "quick text\n\n!question" {
+		t.Fatalf("draft after typing = %q", got)
+	}
+}
+
+func TestQuickMessageInsertionKeepsConsecutiveMessagesSeparated(t *testing.T) {
+	input, caret := insertQuickMessageText("", 0, "first")
+	input, caret = insertQuickMessageText(input, caret, "second")
+	if input != "first\n\nsecond\n\n" || caret != len([]rune(input)) {
+		t.Fatalf("consecutive insertion = %q at %d", input, caret)
+	}
+	input, caret = insertQuickMessageText(input, 0, "intro")
+	if input != "intro\n\nfirst\n\nsecond\n\n" || caret != 7 {
+		t.Fatalf("insertion at start = %q at %d", input, caret)
 	}
 }
 

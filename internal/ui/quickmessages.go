@@ -59,7 +59,7 @@ func quickMessageTitle(message settings.QuickMessage) string {
 func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) {
 	t := c.Theme()
 	button := a.composerControl(quietButtonBase(c, T("Open quick message list")))
-	button.Tooltip(T("Insert a saved quick message at the cursor"))
+	button.Tooltip(T("Insert a saved quick message at the cursor, separated by blank lines"))
 	button.Disabled(!chat.canType())
 	button.Children(func() {
 		mui.Icon(c, messagesSquareIcon).
@@ -127,8 +127,8 @@ func (a *App) quickMessageButton(c *mui.Context, chat *Chat, input mui.Element) 
 
 // insertQuickMessage adds text at the caret recorded when the list opened.
 // Existing text stays in place, including a selection: the message starts at
-// the caret rather than replacing what is selected. A space separates it from
-// text on either side of the insertion point.
+// the caret rather than replacing what is selected. Blank lines separate it
+// from surrounding text, without adding a leading separator at the start.
 func (a *App) insertQuickMessage(chat *Chat, text string) {
 	if chat == nil || !chat.canType() || strings.TrimSpace(text) == "" {
 		return
@@ -140,22 +140,41 @@ func (a *App) insertQuickMessage(chat *Chat, text string) {
 	chat.composerCaret = caret
 }
 
-// insertQuickMessageText is the pure insertion step: it keeps the text
-// around caret, adds the message, and returns the caret after the addition.
+// insertQuickMessageText keeps the text around caret, fills blank-line
+// separators, and returns the caret below the message. Existing whitespace
+// counts toward each separator without being removed from the draft.
 func insertQuickMessageText(input string, caret int, text string) (string, int) {
 	runes := []rune(input)
 	if caret < 0 || caret > len(runes) {
 		caret = len(runes)
 	}
+	before, after := string(runes[:caret]), string(runes[caret:])
 	insert := text
-	if caret > 0 && !unicode.IsSpace(runes[caret-1]) {
-		insert = " " + insert
+	if strings.TrimSpace(before) != "" {
+		newlinesBefore := 0
+		for i := caret - 1; i >= 0 && newlinesBefore < 2; i-- {
+			if runes[i] == '\n' {
+				newlinesBefore++
+			} else if !unicode.IsSpace(runes[i]) {
+				break
+			}
+		}
+		insert = strings.Repeat("\n", 2-newlinesBefore) + insert
 	}
-	if caret < len(runes) && !unicode.IsSpace(runes[caret]) {
-		insert += " "
+	// Always leave a lower blank line, including in an empty draft. Move
+	// past reused newlines too, so continued typing stays below the message.
+	newlinesAfter, reusedAfter := 0, 0
+	for i := caret; i < len(runes) && newlinesAfter < 2; i++ {
+		if runes[i] == '\n' {
+			newlinesAfter++
+			reusedAfter = i - caret + 1
+		} else if !unicode.IsSpace(runes[i]) {
+			break
+		}
 	}
-	next := string(runes[:caret]) + insert + string(runes[caret:])
-	return next, caret + len([]rune(insert))
+	insert += strings.Repeat("\n", 2-newlinesAfter)
+	next := before + insert + after
+	return next, caret + len([]rune(insert)) + reusedAfter
 }
 
 // quickMessageSettings is the Settings category that adds, edits and removes
@@ -165,7 +184,7 @@ func (a *App) quickMessageSettings(c *mui.Context) {
 	t := c.Theme()
 	mui.Column(c).Gap(10).Children(func() {
 		mui.Text(c, T("Quick messages")).FontSize(15).Bold()
-		mutedText(c, T("Saved prompts the composer's message button inserts at the cursor. The title names a row in the list; the message is the text added to the draft."), 10)
+		mutedText(c, T("Saved prompts the composer's message button inserts at the cursor, separated by blank lines. The title names a row in the list; the message is the text added to the draft."), 10)
 
 		mui.Column(c).Gap(8).Padding(10, 12).Radius(8).Background(t.Surface).
 			Children(func() {
