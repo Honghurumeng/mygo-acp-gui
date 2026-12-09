@@ -42,7 +42,7 @@ func (a *App) startIdleSleeper() {
 
 // hibernateIdleChats closes the process of every conversation that has been
 // idle for idleHibernateAfter. Chats that are connecting, streaming, waiting
-// for permission, replaying or owned by a task runner are left alone.
+// for permission, replaying or still in a live turn are left alone.
 func (a *App) hibernateIdleChats(now time.Time) {
 	for _, chat := range a.chatsSnapshot() {
 		if chat.canHibernate(now) {
@@ -55,7 +55,7 @@ func (a *App) hibernateIdleChats(now time.Time) {
 // later. A chat without a saved ACP session id has nothing to load, and one
 // with an unfinished turn or dialog would lose work.
 func (c *Chat) canHibernate(now time.Time) bool {
-	if c == nil || c.Closed || c.taskActive || c.Session == nil {
+	if c == nil || c.Closed || c.Session == nil {
 		return false
 	}
 	// Shared-process agents (OpenCode) keep one process for the whole app, so

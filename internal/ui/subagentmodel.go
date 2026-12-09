@@ -30,7 +30,6 @@ func (a *App) subagentModelChip(c *mui.Context, chat *Chat) {
 		mui.Text(c, Tf("Subagent: %s", detail)).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
 	})
 	chip.Tooltip(T("Model and reasoning effort the acp_gui_delegate tool starts its child pi with"))
-	chip.Disabled(chat.taskActive)
 	if chip.Clicked() {
 		chat.SubagentOpen = !chat.SubagentOpen
 		if chat.SubagentOpen {

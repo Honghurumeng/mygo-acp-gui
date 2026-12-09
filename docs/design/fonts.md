@@ -46,9 +46,8 @@ a.gitFont(size)       // Git 面板
   不再复用固定 9 DIP 的 `sectionLabel`。
 - Git 面板例外：commit message 输入框与 Staged/Changes 行同为内置 10 DIP 基准，只乘 Git 百分比，
   一个设置管住整个面板的正文。
-- 右侧 `Tasks` 和 `Files` tab 与 Git 共用同一个 `gitFont` 缩放，包括任务行、Run/Stop 按钮、
-  Markdown / Diff 总结卡片，以及 Files 的面板标题、目录行和状态字母；Git / Tasks / Files 的共享查看卡片
-  也使用 Git 百分比。任务与 Files 的新建/重命名/
+- 右侧 `Files` tab 与 Git 共用同一个 `gitFont` 缩放，包括 Files 的面板标题、目录行和状态字母；
+  Git / Files 的共享查看卡片也使用 Git 百分比。Files 的新建/重命名/
   删除模态沿用全局模态字号。仍只有四个设置项，不新增第五个区域。
 - Markdown 只设置 `a.MD.Theme = &markdown.Theme{FontSize: ...}`，颜色和间距仍由当前主题的
   `markdown.DefaultTheme` 解析；标题和代码块按 em 跟随正文字号。

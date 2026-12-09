@@ -24,12 +24,11 @@
 - `docs/design/features.md`：多会话、发现探测、配置/模式、历史、图片、空回复告警、用户消息复制、快捷消息（内置标记/只读/保留自定义恢复）、MCP、命令面板、消息跳转、计划/用量。
 - `docs/design/webhook.md`：飞书 Webhook 通知（自定义机器人地址、事件选择、发送/失败处理、持久化与安全）。
 - `docs/design/toolcards.md`：对话流工具卡片：`parseToolCall` 解析管道、按 ACP kind 的形态（edit 内联 diff、execute 输出/exit、read/search 代码块、think/fetch/MCP）、截断与 i18n。
-- `docs/design/viewer.md`：Git / Tasks / Files 共用的浮动查看卡片：Diff/View/Edit、Markdown、保存、可调宽度。
+- `docs/design/viewer.md`：Git / Files 共用的浮动查看卡片：Diff/View/Edit、Markdown、保存、可调宽度。
 - `docs/design/mermaid.md`：Markdown 里的 Mermaid 图表：streameraid / go-mermaid SVG、主题调色板、尺寸、缓存、回退。
 - `docs/design/multi-session.md`：pi / Command Code / OpenCode 单进程多会话能力调查与结论。
 - `docs/design/group-chat.md`：Grok Bot 群聊调研、共享事件日志 + 每 Bot 独立 runtime 的推断，以及本应用群聊 MVP（路由、handoff、权限、成本）。
 - `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、当前分支提交总数、提交、fetch/pull/push）与 Files 面板（居中图标工具栏、懒加载文件树、Git 状态、右键、拖动移动）。
-- `docs/design/tasks.md`：右侧 Tasks 面板、任务持久化、串行执行/检查双 agent、成功提交与失败回滚。
 - `docs/design/usage.md`：Settings 下方的本月/本年日历堆叠图、hover 日/月前 10 行明细与同范围 Agent 汇总、独立用量设置（模型分组含价格/模型分配两页）、模型冒号标签解析、usage.json v2 设置与只读 archive 账本、缓存失效。
 - `docs/design/components.md`：本地 UI 组件层（widgets.go 样式、buttoncolors.go 派生色、components.go 有状态组件、图标子集）、交互约定。
 - `docs/design/button-contrast.md`：按钮辨识度审计、任务拆解、宿主感知三态与轮廓、线性 sRGB 对比度、i18n/交互回归与复核边界。

@@ -1,6 +1,6 @@
 # 会话能力与 UI
 
-本文记录除基础聊天之外的 ACP 能力：多会话、发现探测、配置/模式、已保存会话、图片、命令面板、计划与用量、Git / Tasks / Files 面板。
+本文记录除基础聊天之外的 ACP 能力：多会话、发现探测、配置/模式、已保存会话、图片、命令面板、计划与用量、Git / Files 面板。
 
 ## 发现与状态
 
@@ -31,7 +31,7 @@
 - 会话名前的内联图标是 agent 标记：pi 用 `pi.dev` 的方块 mark，Command Code 用其扩展里的 `#` 徽标，Codex 用终端 mark（`internal/ui/icons/*.svg`，`//go:embed` 进二进制）。`mui.Icon` 以文字颜色绘制，所以跟随主题；未知 agent（如测试的 fake）不画图标。已保存会话按存档 `agentId` 画图标，标题栏也显示当前会话的 agent 图标，hover 提示 “pi agent” / “Command Code agent” / “Codex agent” / “Antigravity agent”。
 - 工作区头部右侧 `⋯` 提供 `Remove workspace`：软删除只隐藏该分组，已打开会话、已保存会话和目录本身都不动，记录仍在 `workspaces` 里。移除后侧栏出现 “Show removed (N)”，展开后分组显示为 `[removed]`，同一菜单可 `Restore workspace`；重新通过 `＋` 添加或打开该目录下的存档也会恢复。
 - 会话右侧 `⋯` 打开重命名/删除；`Force stop` 只在会话 live 时可用：弹确认框，关闭该会话（共享进程的 agent 只 detach 自己的 ACP session）并中断当前回合，但保留 transcript、session id、配置和输入，标签页进入休眠状态（行首 `◷`），下次发送用 `session/load` 恢复；它不会把标签页重置成新草稿。删除会关闭该会话的进程，并把对应存档记录标为 `show=false`。工作区上的 `＋` 在该目录下新建独立会话，并先丢弃该目录里未使用的空草稿（没有进程、会话、消息、输入、附件、重命名或连接错误），避免反复新建后堆积空标签。
-- 空闲休眠（`internal/ui/hibernate.go`）：会话空闲 15 分钟后，后台 sleeper 关闭它的 agent 进程；共享进程的 agent（OpenCode）不休眠——进程本来就常驻，关闭单个会话不释放运行时，只会让下次发送走一遍 `session/load` 重放，但保留 transcript、session id、配置/mode 和输入框；列表行继续用存档行的 `◷` 图标表示进程未运行。下一次发送会用 `session/load` 重放历史，再发 prompt；休眠期间改的 model/thinking/mode 在唤醒后补发。连接中、流式中、等权限、重放中、有进行中回合和任务会话不休眠。
+- 空闲休眠（`internal/ui/hibernate.go`）：会话空闲 15 分钟后，后台 sleeper 关闭它的 agent 进程；共享进程的 agent（OpenCode）不休眠——进程本来就常驻，关闭单个会话不释放运行时，只会让下次发送走一遍 `session/load` 重放，但保留 transcript、session id、配置/mode 和输入框；列表行继续用存档行的 `◷` 图标表示进程未运行。下一次发送会用 `session/load` 重放历史，再发 prompt；休眠期间改的 model/thinking/mode 在唤醒后补发。连接中、流式中、等权限、重放中或有进行中回合时不休眠。
 - 启动时默认创建一个草稿会话；在草稿里输入第一条消息时自动连接，成功后立即发送。
 
 ### 子代理
@@ -62,7 +62,7 @@ pi-acp 的启动信息（pi 版本、Extensions、Skills 等）、重试、自�
 英文/中文都走 i18n；移除空 assistant 占位行，不将 adapter 的 retry/usage/config 信息当成有效回复。
 只检查当前 turn 的行，不使用历史回复判断。用户取消（包括取消已请求但 agent 回 `end_turn`）、
 已有错误、后台子代理仍在运行时不误报。此告警是本地检测，不是 ACP 错误或具体上游失败原因；
-保留原 stop reason，但把本地错误传给系统/Webhook 失败通知及任务 runner，避免空输出被当成成功。
+保留原 stop reason，但把本地错误传给系统/Webhook 失败通知，避免空输出被当成成功。
 诊断另写 `[prompt] session=<id> ended without output` 到 agent 日志，不记录 prompt 或凭据。
 agy 1.5.24 的静默失败与 Gemini JSON/SSE 兼容细节见 [agy.md](agy.md#已知限制)。
 
@@ -71,7 +71,7 @@ agy 1.5.24 的静默失败与 Gemini JSON/SSE 兼容细节见 [agy.md](agy.md#�
 权限请求和一轮回答结束时会发系统通知（`internal/ui/notify.go`，`mygo.NewNotification`），只在用户看不到应用内提示时才发：窗口已关闭/失去焦点，或事件发生在非当前会话。当前会话 + 前台窗口里，权限弹窗、侧栏标记和 `Took` 行已经足够。
 
 - 权限：标题 `Permission needed`，副标题是会话名，正文优先用工具的 `rawInput.description`，其次 `title`；同一会话复用通知 ID，后来的请求替换前者。
-- 完成：标题 `Task complete`，失败（包括整轮空回复）为 `Task failed`；正文是最后一条 assistant 回答压成单行并截断，只有工具/思考等有效活动而没有正文时显示 `Finished in …`。用户自己 Stop 的 `cancelled` 回合不发通知。任务 executor 的中间回合不发通知，整个任务结束（pass 或 failure）时按任务 ID 发一次通知（副标题是任务标题）。
+- 完成：标题 `Task complete`，失败（包括整轮空回复）为 `Task failed`；正文是最后一条 assistant 回答压成单行并截断，只有工具/思考等有效活动而没有正文时显示 `Finished in …`。用户自己 Stop 的 `cancelled` 回合不发通知。
 - `Group` 按 agent + ACP session ID（草稿按 chat ID）分会话，完成和权限各自用稳定 ID，重复事件不会堆叠同一类通知。
 - 通知在后台 goroutine 调 `Show`，不阻塞 UI；macOS 需要打包应用（`mygo dev` / `mygo build`），Linux 走 D-Bus，Windows 是通知气球；`NotificationsSupported` 为 false 时静默跳过。点击通知会打开/聚焦窗口，应用变为 active 时 `ClearNotifications` 清掉已看过的通知。
 - 测试通过 `App.notify` 注入记录器，不启动桌面后端。
@@ -214,16 +214,6 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 标题行的 `repo · ⑂ 分支` 可点开本地分支选择器切换分支；提交行右键 `Create branch here…` 在目标提交创建分支（不切换）。composer 的分支芯片在草稿阶段同样可切换分支，已有会话时只显示当前分支。切换被本地修改挡住时 popover 完整显示 git 错误，并列出 `Stash & switch` 的 stash → switch → `stash pop --index` 三步；成功后关闭，恢复冲突时改动留在 `stash@{0}` 并给出 drop 提示。新分支没有 upstream 时首次 Push 自动设置到 origin 或唯一 remote；Pull 没有 upstream 时会匹配同名远端分支。
 - Commit 只提交暂存内容；Fetch/Pull/Push 不等待凭据终端，Undo 用 soft reset 保留改动；所有命令有超时和 generation 校验，切换会话不会串仓库。
 - 详细设计见 [git.md](git.md)。
-
-## Tasks 面板
-
-- 右侧与 Git 面板共用同一列（宽度可拖动，默认 300 DIP），窗口最右缘图标栏的 Tasks 图标按钮打开、切换或关闭；面板内只显示当前面板名称，不再有内建 tab 条。Tasks 跟随当前会话 / 草稿的 workspace。
-- 每个 workspace 有有序任务；状态只有 `pending`、`ongoing`、`complete`，complete 带 `pass` / `failure`。`Run pending` 串行跑完所有 pending，`Stop` 把当前任务退回 pending 并停止队列；失败任务留在 complete(failure)，但队列继续执行剩余 pending。
-- 每个任务新建独立 executor Chat / agent 进程 / ACP 会话；回合结束后取最后一段 assistant 文本，另起隔离 checker 进程和新会话判断。checker 收到任务文本、本轮最后一段以及之前每轮的总结 + feedback，没有工具；返回严格 JSON。
-- incomplete 时把 checker reason 发回同一个 executor 会话继续；complete 时写 `<workspace>/tasks/<id>-<slug>.md`，执行一次 `git add -A` + commit（不 push），再开始下一个任务。
-- 失败时先恢复任务开始前的 work tree 快照（丢弃本次成果），再写总结并标记 complete(failure)，不 commit，然后继续执行剩余 pending；只有用户 Stop 才停队列。非 Git 仓库或快照失败时在 note 里说明无法回滚。
-- 任务索引保存在 `<data>/tasks.json`，任务记录、result、轮次、note、summaryPath 跨重启恢复；上次退出遗留的 ongoing 自动改回 pending。只有 pending 可编辑 / 排序；删除任务保留已写出的 Markdown。
-- complete 任务可打开浮动总结卡片：使用共享查看卡片，默认 Markdown 渲染，可切换 all-additions 的 Diff 或编辑 Markdown 源码并保存；failure 行显示 `✗ failure`，卡片标题显示 `Task failure`。详细设计见 [tasks.md](tasks.md)、[viewer.md](viewer.md)。
 
 ## 设置持久化
 

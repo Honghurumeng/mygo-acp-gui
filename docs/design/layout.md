@@ -1,7 +1,7 @@
 # 窗口布局与可拖动分栏
 
 本文记录窗口三栏的宽度、左右分栏的拖动交互、边界收口与持久化。实现见 `internal/ui/layout.go`、
-`sidebar.go`、`rightpanel.go`、`gitpanel.go`、`tasks.go`、`filepanel.go`。
+`sidebar.go`、`rightpanel.go`、`gitpanel.go`、`filepanel.go`。
 
 ## 结构
 
@@ -11,8 +11,8 @@
 [左侧工作区/会话栏] [对话 + composer] [右侧面板（可选）] [38 DIP 图标栏]
 ```
 
-- 左侧栏由标题栏的侧栏按钮开关；右侧面板由最右缘图标栏开关 Git / Files 两个 tab；Tasks 共用同一宽度，但图标栏不显示它的按钮，任务开始运行时自动打开
-  （见 [git.md](git.md) / [tasks.md](tasks.md) / [files.md](files.md)）。
+- 左侧栏由标题栏的侧栏按钮开关；右侧面板由最右缘图标栏开关 Git / Files 两个 tab，共用同一宽度
+  （见 [git.md](git.md) / [files.md](files.md)）。
 - 两栏各自的「内侧边缘」（左栏右缘、右栏左缘）是拖动分栏热区；对话始终 `Grow(1)` 吃掉剩余空间，
   分栏只改两栏自己的宽度，不动其余布局。
 

@@ -89,16 +89,16 @@ pi --mode json --no-session --no-tools --no-extensions --no-mcp
 一次成功的一次性任务（目前只有 `thought_summary`）会把这次运行烧掉的 token 记进 `sessions.json` **顶层**的 `oneOffs[]`，让用量面板把它算进来。
 
 ```json
-{"id": "oneoff-3f2a9c51b1", "kind": "thought_summary", "agentId": "pi",
+{"id": "oneoff-3f2a9c51b19d7e42", "kind": "thought_summary", "agentId": "pi",
  "model": "command/deepseek/deepseek-v4.1-flash",
  "startedAt": "2026-01-02T08:31:00.123Z", "durationMs": 1200,
  "tokens": {"total": 450, "input": 447, "output": 3, "thought": 1, "cachedRead": 0, "cachedWrite": 0}}
 ```
 
 - 位置：顶层 `oneOffs[]`，和 `sessions[]` 并列。**不放进** `Session.Subagents`（它不是子代理，也没有父回合），也不塞进 `UserTurns`（没有第几个用户回合这种语义）。这类调用不属于任何会话，所以也不该为它在侧栏长出一条会话记录。
-- 写入点：`internal/ui/oneoff.go` 的 `startThoughtSummary` 在 UI 线程（`a.Post`）里调 `a.recordOneOff(chat, job, result, startedAt)`；`recordOneOff` 追加一行并 `saveArchive()`。`chat` 仅用于取工作区，调用返回时对话已切换/关闭也不影响记账。
+- 写入点：`internal/ui/oneoff.go` 的 `startThoughtSummary` 在 UI 线程（`a.Post`）里调 `a.recordOneOff(chat, job, result, startedAt)`；`recordOneOff` 追加一行并 `saveArchive()`。传入的 `chat` 不参与用量记录，调用返回时对话已切换/关闭也不影响记账。
 - `Job`：`oneshot.Request.Job` 说明这次调用是什么任务（现在是 `thought_summary`，将来会有 `title` 等），留空按 `oneoff` 落盘。
-- 幂等：`id` 是每次运行现生成的 `oneoff-<16 hex>`（复用 `internal/tasks.NewID`，不引新依赖），写入前按 id 查重；`archive.cleanOneOffs` 读盘时同样按 id 去重、丢掉空 id / 无 tokens / 全零行、负 `durationMs` 归零。
+- 幂等：`id` 是每次运行现生成的 `oneoff-<hex>`，由 `internal/ui/archive.go` 的 `newOneOffID()` 独立生成，不引新依赖。默认将 8 字节随机值编码为 16 位十六进制，随机读取失败时回退到当前 `UnixNano` 的十六进制值。写入前按 id 查重；`archive.cleanOneOffs` 读盘时同样按 id 去重、丢掉空 id / 无 tokens / 全零行、负 `durationMs` 归零。
 - `model` 是这次运行真正用的 `provider/model`（`result.Provider + "/" + result.Model`，`Model` 已带同前缀就不重复拼）；为空就留空，面板显示 `unknown`——一次性任务没有会话可以“回退会话 model”。
 - `tokens.total` 用 pi 的 `totalTokens`，为 0 时按 `input+output+cachedRead+cachedWrite` 兜底，**不含 `thought`**；`thought` 只是明细。
 - 失败不记：`ErrNoPi`、超时、非零退出、空文本、流内的 `stopReason=error/aborted` 都不写盘。`StartedAt` 是点击时刻（UTC，RFC3339Nano），面板按它算本地日期。

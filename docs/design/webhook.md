@@ -16,10 +16,9 @@
 
 - 权限：标题 `Permission needed`、副标题会话名、正文是工具描述（`rawInput.description`，退回 `title`）。
 - 回合完成：标题 `Task complete` / `Task failed`、副标题会话名、正文是**这一轮的用户消息**（压成一行、截断 240 字符；纯图片的消息显示 `N images`）。这一点和桌面通知不同：桌面通知的正文仍是最后一条 assistant 回答，飞书卡片发的是提问，因为手机上看的是「刚才让它做了什么」，而不是被截断的回答。失败时正文仍是错误原因。
-- 任务：整个任务结束（pass / failure）时发一次，副标题是任务标题；executor 的中间回合不发。
 - 用户自己 Stop 的 `cancelled` 回合、`acp.ErrClosed` 不发。
 
-区别在门槛和正文：桌面通知受 `canNotify` 限制（窗口聚焦且正在看这个会话时不发），Webhook 只受自己的开关和事件选择限制；卡片正文优先用 `desktopNotification.Prompt`（本轮用户消息），没有时退回 `Body`（权限的工具描述、任务总结、错误原因、测试文案）。`NotificationsEnabled`（系统通知开关）和 `DockBadge` 都不影响 Webhook。
+区别在门槛和正文：桌面通知受 `canNotify` 限制（窗口聚焦且正在看这个会话时不发），Webhook 只受自己的开关和事件选择限制；卡片正文优先用 `desktopNotification.Prompt`（本轮用户消息），没有时退回 `Body`（权限的工具描述、助手回复摘要、错误原因、测试文案）。`NotificationsEnabled`（系统通知开关）和 `DockBadge` 都不影响 Webhook。
 
 ## 发送
 

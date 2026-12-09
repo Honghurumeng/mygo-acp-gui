@@ -34,7 +34,7 @@ func (a *App) confirmForceStop() {
 // next prompt resumes the session with session/load, exactly like waking a
 // sleeping chat. An in-flight turn is marked as stopped.
 func (a *App) forceStopChat(chat *Chat) {
-	if chat == nil || chat.Closed || chat.taskActive {
+	if chat == nil || chat.Closed {
 		return
 	}
 	s := chat.Session

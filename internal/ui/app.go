@@ -31,7 +31,6 @@ import (
 	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/session"
 	"github.com/reed/acp-gui/internal/settings"
-	taskstore "github.com/reed/acp-gui/internal/tasks"
 	"github.com/reed/acp-gui/internal/updatecheck"
 	"github.com/reed/acp-gui/internal/usage"
 )
@@ -246,12 +245,9 @@ type turnState struct {
 	// is when it was sent. Both stay zero for replayed history.
 	number    int
 	startedAt time.Time
-	// startMessage is the first chat row of this turn, so a task runner reads
-	// only the summary the current turn produced.
+	// startMessage is the first chat row of this turn, so empty-reply checks
+	// inspect only the messages this turn produced.
 	startMessage int
-	// endNotified keeps a task runner from receiving the same turn's end
-	// twice when both the prompt result and the process exit arrive.
-	endNotified bool
 	// tokensAuthoritative is set when a usage_update inside this turn carried
 	// the agent's own session token totals. The prompt result's usage is then
 	// already included and must not be added again.
@@ -338,47 +334,11 @@ type App struct {
 	WorkspaceMenuOpen     string
 	SidebarOpen           bool
 	GitPanelOpen          bool
-	// RightTab selects the right column: "git", "tasks" or "files". The
-	// panel width and open/closed state are shared, so tabs never stack.
+	// RightTab selects the right column: "git" or "files". The panel width
+	// and open/closed state are shared, so tabs never stack.
 	RightTab string
 	Git      gitPanelState
 	Files    filePanelState
-
-	// Tasks is the ordered task index. It is loaded before the first frame
-	// and persisted in <data>/tasks.json; summaries go to the task
-	// workspace's tasks/ folder. TaskRun owns the single serial runner.
-	Tasks      []taskstore.Task
-	TaskRun    taskRunState
-	taskStore  *taskstore.Store
-	TaskError  string
-	TaskNotice string
-
-	// Task editor and delete confirmation are tied to the workspace they
-	// were opened in, so switching groups cannot save into another folder.
-	TaskEditorOpen    bool
-	TaskEditID        string
-	TaskEditWorkspace string
-	TaskEditTitle     string
-	TaskEditText      string
-	TaskEditorError   string
-	TaskDeleteOpen    bool
-	TaskDeleteID      string
-
-	// TaskSummary is the floating Markdown card opened from a complete task.
-	TaskSummaryOpen   bool
-	TaskSummaryTaskID string
-	TaskSummaryTitle  string
-	TaskSummaryPath   string
-	TaskSummaryBody   string
-	TaskSummaryBusy   bool
-	TaskSummaryErr    string
-	TaskSummaryGen    int
-	// TaskSummaryMode shows the summary as rendered Markdown, an editor or
-	// an all-additions diff in the shared viewer card.
-	TaskSummaryMode    viewerMode
-	TaskSummarySaving  bool
-	TaskSummarySaveErr string
-	TaskSummaryNotice  string
 
 	Chats  []*Chat
 	Active int
@@ -527,10 +487,10 @@ type App struct {
 	permissionQueue []*permissionPrompt
 
 	MD markdown.Options
-	// TaskMD renders task summaries with the right panel's font scale. It is
-	// a separate Options value because markdown.Options contains a sync.Map
-	// and must not be copied.
-	TaskMD markdown.Options
+	// ViewerMD renders Markdown previews in the floating viewer card with the
+	// right panel's font scale. It is a separate Options value because
+	// markdown.Options contains a sync.Map and must not be copied.
+	ViewerMD markdown.Options
 	// mermaidCache keeps parsed Mermaid diagrams for redraws. The hooks in
 	// mermaid.go fill both Options' Code maps before a frame.
 	mermaidCache mermaidCache
@@ -770,7 +730,6 @@ func New(opts Options) *App {
 	}
 	a.loadSettings(opts.DataDir, strings.TrimSpace(opts.Workspace) == "")
 	a.loadSessionArchive(opts.DataDir)
-	a.loadTaskStore(opts.DataDir)
 	a.loadModelConfigs(opts.DataDir)
 	a.loadUsage(opts.DataDir)
 	a.ensureWorkspace(a.Workspace)
@@ -1045,7 +1004,7 @@ func (a *App) View(c *mui.Context) {
 	// Markdown headings and code are sized in ems of this body size, so one
 	// value scales the whole message while keeping its hierarchy.
 	a.MD.Theme = &markdown.Theme{FontSize: a.chatBodyFont(c)}
-	a.TaskMD.Theme = &markdown.Theme{FontSize: a.gitFont(c.Theme().FontSize)}
+	a.ViewerMD.Theme = &markdown.Theme{FontSize: a.gitFont(c.Theme().FontSize)}
 	a.syncWorkspaces()
 	chat := a.activeChat()
 	var rows []*Message
@@ -1064,8 +1023,6 @@ func (a *App) View(c *mui.Context) {
 		a.conversation(c, chat, rows)
 		if a.GitPanelOpen {
 			switch a.RightTab {
-			case rightTabTasks:
-				a.taskSummaryPopover(c, a.taskPanel(c))
 			case rightTabFiles:
 				a.fileViewerPopover(c, a.filePanel(c))
 			default:
@@ -1088,8 +1045,6 @@ func (a *App) View(c *mui.Context) {
 	a.usageDialog(c)
 	a.renameDialog(c)
 	a.forceStopDialog(c)
-	a.taskEditorDialog(c)
-	a.taskDeleteDialog(c)
 	a.fileCreateDialog(c)
 	a.fileRenameDialog(c)
 	a.fileDeleteDialog(c)
@@ -1183,11 +1138,7 @@ func (a *App) headerActions(c *mui.Context, chat *Chat) {
 	if chat.Connecting {
 		mutedText(c, T("Connecting…"), 11)
 		if action(T("Cancel"), T("Cancel connecting")).Clicked() {
-			if chat.taskActive {
-				a.stopTaskRun(T("Stopped while starting."))
-			} else {
-				a.Disconnect()
-			}
+			a.Disconnect()
 		}
 		return
 	}

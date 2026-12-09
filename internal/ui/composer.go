@@ -208,7 +208,7 @@ func (a *App) modeChip(c *mui.Context, chat *Chat) {
 		mui.Text(c, current).FontSize(a.composerFont(9)).SingleLine()
 	})
 	chip.Tooltip(T("Session mode"))
-	chip.Disabled(chat.taskActive || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" || (chat.Session != nil && chat.Info.SessionID == ""))
+	chip.Disabled(chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" || (chat.Session != nil && chat.Info.SessionID == ""))
 	if chip.Clicked() {
 		chat.ModeOpen = !chat.ModeOpen
 	}
@@ -310,7 +310,6 @@ func (a *App) autoApproveChip(c *mui.Context, chat *Chat) {
 		mui.Text(c, T("Auto-approve")).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
 	})
 	chip.Tooltip(T("Automatically approve Antigravity permission requests"))
-	chip.Disabled(chat.taskActive)
 	if chip.Clicked() {
 		a.setAutoApprove(chat, !chat.AutoApprove)
 	}
@@ -370,7 +369,6 @@ func (a *App) modelChip(c *mui.Context, chat *Chat) {
 		}
 	})
 	chip.Tooltip(T("Agent, provider, model and thinking"))
-	chip.Disabled(chat.taskActive)
 	if chip.Clicked() {
 		chat.ModelOpen = !chat.ModelOpen
 		if chat.ModelOpen {
@@ -412,7 +410,7 @@ func (a *App) modelPanel(c *mui.Context, chat *Chat) {
 	if modes, _ := a.chatModes(chat); len(modes) > 0 {
 		extras = withoutModeOptions(extras)
 	}
-	locked := chat.taskActive || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != ""
+	locked := chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != ""
 	configLocked := locked
 
 	mui.Row(c).Height(252).Gap(1).Children(func() {
@@ -421,7 +419,7 @@ func (a *App) modelPanel(c *mui.Context, chat *Chat) {
 				a.composerCaption(inner, T("No agents"))
 				return
 			}
-			agentLocked := chat.taskActive || chat.Connecting || chat.Session != nil || chat.sleeping()
+			agentLocked := chat.Connecting || chat.Session != nil || chat.sleeping()
 			for i, spec := range a.Agents {
 				i, spec := i, spec
 				selected := spec.ID == chat.Agent.ID
@@ -1058,7 +1056,7 @@ func containsString(values []string, want string) bool {
 
 // canAttach reports whether images can be added to the draft.
 func (c *Chat) canAttach() bool {
-	if c == nil || c.Closed || c.Connecting || c.Busy != "" || c.taskActive {
+	if c == nil || c.Closed || c.Connecting || c.Busy != "" {
 		return false
 	}
 	if c.Session == nil {
@@ -1071,19 +1069,10 @@ func (c *Chat) canAttach() bool {
 // canType reports whether the composer accepts text. Drafts type before
 // their first connect; sending connects and then submits.
 func (c *Chat) canType() bool {
-	return c != nil && !c.Closed && !c.Connecting && c.Busy == "" && !c.taskActive
+	return c != nil && !c.Closed && !c.Connecting && c.Busy == ""
 }
 
 func (c *Chat) canSend() bool {
-	if c != nil && c.taskActive {
-		return false
-	}
-	return c.canSubmit()
-}
-
-// canSubmit is the session-state part of canSend. The task runner calls it
-// directly so its own prompts can run while the composer stays locked.
-func (c *Chat) canSubmit() bool {
 	if c == nil || c.Closed || c.Connecting || c.Streaming || c.Busy != "" || c.ConfigBusy != "" {
 		return false
 	}

@@ -387,7 +387,7 @@ Gemini 直连、gateway、OpenAI/Anthropic 协议都走同一条 ACP 返回路�
   chunk，最后仍返回 `{"stopReason":"end_turn"}`。2026-12-07 的 Carbon 请求返回 503（模型无可用渠道）；
   Neon 请求记录多次 `model output must contain either output text or tool calls`，59 秒后空结束。
   真实 agy + 本地空 SSE mock 已复现。GUI 现在对整轮没有正文/思考/图片/工具/子代理活动的成功结果
-  显示中英文空回复错误，提示重试或检查模型/供应商，并按失败通知和交给任务 runner；不会猜测上游原因。
+  显示中英文空回复错误，提示重试或检查模型/供应商，并发送系统/Webhook 失败通知；不会猜测上游原因。
   用户取消、已有错误、仅工具/思考/图片输出、后台子代理仍在运行的回合不误报（见 [features.md](features.md#空回复告警)）。
 - 不配供应商且账号无有效 license 时，`agy` 不返回 ACP 错误，而是在 `session/prompt` 里
   回一条 assistant 文本（“You do not have a valid license …”）。本应用会把它当普通回复
@@ -440,8 +440,8 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGeminiJSONBridge -v -c
 ```
 
 桥单测覆盖原生 SSE 提前 Flush、JSON 对象/数组回放、字段与数字精度保留、query/header/body、
-错误/无效/截断/超限响应、有限回退与请求取消；UI 单测覆盖空回复英文/中文实际渲染、失败通知、
-任务回调和日志，以及无 Models 的 Gemini 也使用同一桥。
+错误/无效/截断/超限响应、有限回退与请求取消；UI 单测覆盖空回复英文/中文实际渲染、失败通知和日志，
+以及无 Models 的 Gemini 也使用同一桥。
 
 真实 `agy` + 本地桥 + 只实现非流式接口的 OpenAI mock（不访问外网、不花额度）：
 

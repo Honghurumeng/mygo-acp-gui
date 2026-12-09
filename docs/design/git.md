@@ -5,7 +5,7 @@
 ## 布局
 
 - 窗口右侧可折叠面板，宽度可拖动（左缘热区，默认 300 DIP、双击恢复，见 [layout.md](layout.md)），窗口最右缘还有一条 38 DIP 的窄图标栏（`rightRailWidth`），跟随当前会话的 workspace；没有会话时跟随草稿 workspace。
-- 图标栏常驻，背景由 `sunkenSurface` 从主题 Surface 派生（比面板深一阶，见 [themes.md](themes.md)），竖排 Git / Files 两个无文字的图标按钮（`git-branch`、`folder-tree`），是右侧列的开关：点未显示的 tab 打开/切换，点当前 tab 关闭。Tasks 共用同一列和宽度，但不在图标栏出现，只在任务开始运行时自动打开。当前 tab 的按钮为 Accent 底 + Accent 图标，另一个为次要色；按钮 label / tooltip 为 `Show Git panel` / `Hide Git panel`（Files 同名规则）。面板内只显示当前面板名称。
+- 图标栏常驻，背景由 `sunkenSurface` 从主题 Surface 派生（比面板深一阶，见 [themes.md](themes.md)），竖排 Git / Files 两个无文字的图标按钮（`git-branch`、`folder-tree`），是右侧列的开关：点未显示的 tab 打开/切换，点当前 tab 关闭。当前 tab 的按钮为 Accent 底 + Accent 图标，另一个为次要色；按钮 label / tooltip 为 `Show Git panel` / `Hide Git panel`（Files 同名规则）。面板内只显示当前面板名称。
 - 初始打开。面板不被持久化，重启后恢复默认打开。
 - 有仓库时从上到下：带边框的 commit message 输入框、Commit 按钮、错误/成功提示、暂存/更改列表、Git 图表和功能按钮；输入框和按钮之间不再放常驻状态条。
   commit message 输入框的正文与 Staged/Changes 行同为 10 DIP 基准，只受 Git 面板字号设置缩放。
@@ -154,7 +154,6 @@
   之后 Pull 也有 upstream 可用。多个 remote 且没有 origin 时不猜，显示需要显式 upstream 的错误；
   仍不使用 force push。
 - Refresh：重新执行状态和图表读取。
-- 任务 runner 成功完成一个任务后会执行一次 `git add -A` + `git commit -m "task: <title>"`，不 push；失败任务不 commit，而是恢复到任务开始前的 work tree 快照（任务外的用户改动会保留）。提交或回滚后若 Git 面板正在显示同一 workspace 会自动刷新。详见 [tasks.md](tasks.md)。
 - 一轮对话结束时（`session/prompt` 返回或报错）自动重读一次，agent 刚写入的文件立即出现在列表里。
   Files 面板也遵循同一时机；Git 和 Files 各自维护 generation，互不阻塞（见 [files.md](files.md)）。
   只刷新当前会话所在的 workspace；面板隐藏时只把状态标记为待刷新（下次打开再读），正在读取或操作进行中时跳过，
@@ -184,14 +183,14 @@
 
 - 点“Staged”/“Changes”里的文件名，或展开提交后的文件行，在 Git 面板左侧打开共享浮动卡片
   （`internal/ui/viewer.go`，详见 [viewer.md](viewer.md)）。显著位置、锚点、圆角、阴影和关闭方式与
-  任务总结、Files 文件查看一致；对话布局不变，面板不被遮挡。
+  Files 文件查看一致；对话布局不变，面板不被遮挡。
 - 标题按来源和模式变化：`Diff · <path>`、`Staged diff · <path>`、`Commit <7 位 hash> · <path>`，
   View/Edit 时为 `File · <path>` / `Edit · <path>`。
 - 模式：Staged 与提交历史只有 Diff / View，不能改写 index 或历史；未暂存、未删除、非冲突的工作区文件
   额外有 Edit，保存后写回工作区。
 - 宽度默认 `clamp((windowW - rightPaneWidth) * 0.62, 480, 900)`，`rightPaneWidth` 是右侧列当前宽度
   （默认 300 DIP，可拖动，见 [layout.md](layout.md)）；左缘拖动范围 420 DIP 到窗口可用宽度，
-  拖动结果保存在 settings 的 `viewerWidth`；跨 Git / Tasks / Files 共用。
+  拖动结果保存在 settings 的 `viewerWidth`；跨 Git / Files 共用。
 - 布局响应式：卡片宽 `≥ 700` DIP 时用 Split 左右对比，否则用 Unified 上下对比；切换布局保留同一个
   `editor.DiffState`（滚动位置和状态不丢），两栏都开启 `Wrap`，横向不滚动。
 - 点卡片外、按 Esc 或 `✕` 关闭（前两者是 `PopoverBase` 的 `Dismissed`）；隐藏 Git 面板、切换 tab

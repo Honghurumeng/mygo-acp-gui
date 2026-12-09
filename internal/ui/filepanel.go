@@ -346,27 +346,6 @@ func (a *App) refreshFilesAfterTurn(chat *Chat) {
 	a.refreshFilesOnFocus()
 }
 
-// refreshFilesAfterTask makes a task's files and commit visible to the Files
-// panel, with the same stale-while-hidden rule as a turn.
-func (a *App) refreshFilesAfterTask(workspace string) {
-	if a.closed.Load() || workspace == "" {
-		return
-	}
-	if !sameWorkspace(a.activeFileWorkspace(), workspace) {
-		if sameWorkspace(a.Files.Workspace, workspace) {
-			a.Files.Checked = false
-		}
-		return
-	}
-	if a.GitPanelOpen && a.RightTab == rightTabFiles {
-		a.refreshFilesOnFocus()
-		return
-	}
-	if sameWorkspace(a.Files.Workspace, workspace) {
-		a.Files.Checked = false
-	}
-}
-
 func (a *App) filePanel(c *mui.Context) mui.Element {
 	a.ensureFilePanel()
 	t := c.Theme()

@@ -89,11 +89,11 @@ func (a *App) installMermaidHooks() {
 	if _, ok := a.MD.Code["mermaid"]; !ok {
 		a.MD.Code["mermaid"] = a.chatMermaidBlock
 	}
-	if a.TaskMD.Code == nil {
-		a.TaskMD.Code = make(map[string]func(*mui.Context, *markdown.CodeBlockView), 1)
+	if a.ViewerMD.Code == nil {
+		a.ViewerMD.Code = make(map[string]func(*mui.Context, *markdown.CodeBlockView), 1)
 	}
-	if _, ok := a.TaskMD.Code["mermaid"]; !ok {
-		a.TaskMD.Code["mermaid"] = a.viewerMermaidBlock
+	if _, ok := a.ViewerMD.Code["mermaid"]; !ok {
+		a.ViewerMD.Code["mermaid"] = a.viewerMermaidBlock
 	}
 }
 

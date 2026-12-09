@@ -286,13 +286,6 @@ func TestChatButtonsAutoApproveStatesAndSwitch(t *testing.T) {
 		tt.Frame()
 		r := buttonTestRect(t, tt, "Auto-approve permissions: On")
 		chatButtonsTestColors(t, tt, r, accentButtonColors(theme, theme.Surface, buttonNormal, false), theme.Surface)
-		chat.taskActive = true
-		tt.Frame()
-		_ = tt.Click("Auto-approve permissions: On")
-		tt.Key(0, mui.KeySpace)
-		if info, ok := tt.AccessByRole(mui.RoleSwitch, "Auto-approve permissions: On"); !ok || !info.Disabled || !info.Checked || !chat.AutoApprove {
-			t.Fatal("task-owned switch lost its disabled/checked state or accepted input")
-		}
 	})
 }
 

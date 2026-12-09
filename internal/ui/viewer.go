@@ -87,15 +87,9 @@ type viewerSpec struct {
 	BusyText string
 	// ErrorTitle heads the danger alert, as "Cannot show this diff".
 	ErrorTitle string
-	// Empty text and title fill the diff's empty state and an empty Markdown
-	// view; both have defaults.
-	EmptyDiffTitle string
-	EmptyDiffText  string
+	// Empty text and title fill an empty Markdown view; both have defaults.
 	EmptyViewTitle string
 	EmptyViewText  string
-
-	// HeightPercent is the card's height, 86% when zero.
-	HeightPercent float32
 }
 
 // viewerCardState is the cross-frame state of one document: the editable
@@ -114,10 +108,10 @@ type viewerCardState struct {
 	svgErr string
 }
 
-// viewerCard draws the floating card that the Git, Tasks and Files panels
-// share: a header with mode buttons, save and close, and a body that is a
-// diff, a read-only file or an editor. It also adds the left-edge resize
-// handle. The caller owns the popover and its open flag.
+// viewerCard draws the floating card that the Git and Files panels share:
+// a header with mode buttons, save and close, and a body that is a diff,
+// a read-only file or an editor. It also adds the left-edge resize handle.
+// The caller owns the popover and its open flag.
 func (a *App) viewerCard(c *mui.Context, panel, anchor mui.Element, spec viewerSpec) {
 	if spec.Mode == viewerEdit && spec.Save == nil {
 		spec.Mode = viewerView
@@ -125,11 +119,7 @@ func (a *App) viewerCard(c *mui.Context, panel, anchor mui.Element, spec viewerS
 	t := c.Theme()
 	windowW, _ := c.Size()
 	width := a.viewerCardWidth(windowW)
-	height := spec.HeightPercent
-	if height <= 0 {
-		height = viewerDefaultHeightPct
-	}
-	panel.Width(width).HeightPercent(height).Radius(viewerCardRadius).Clip().
+	panel.Width(width).HeightPercent(viewerDefaultHeightPct).Radius(viewerCardRadius).Clip().
 		Background(t.Background).Border(1, t.Border).
 		Shadow(0, 12, 32, 0, mui.RGBA(0, 0, 0, 0.24)).
 		AttachTo(anchor, mui.AnchorStart, mui.AnchorEnd).
@@ -253,16 +243,8 @@ func (a *App) viewerBody(c *mui.Context, state *viewerCardState, spec viewerSpec
 	switch spec.Mode {
 	case viewerDiff:
 		if spec.Old == spec.New {
-			title := spec.EmptyDiffTitle
-			if strings.TrimSpace(title) == "" {
-				title = T("No changes to show")
-			}
-			text := spec.EmptyDiffText
-			if strings.TrimSpace(text) == "" {
-				text = T("Both sides of this file are identical.")
-			}
 			centered(c, func() {
-				emptyState(c, gitCompareIcon, title, text)
+				emptyState(c, gitCompareIcon, T("No changes to show"), T("Both sides of this file are identical."))
 			})
 			return
 		}
@@ -297,7 +279,7 @@ func (a *App) viewerBody(c *mui.Context, state *viewerCardState, spec viewerSpec
 			}
 			mui.Scroll(c).Grow(1).Children(func() {
 				mui.Column(c).Padding(14, 18).Children(func() {
-					markdown.View(c, body, &a.TaskMD)
+					markdown.View(c, body, &a.ViewerMD)
 				})
 			})
 			return

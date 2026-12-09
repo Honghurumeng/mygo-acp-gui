@@ -71,7 +71,7 @@
 但一样烧 token。它的用量单独记在 `sessions.json` **顶层**的 `oneOffs[]`，和 `sessions[]` 并列：
 
 ```json
-{"id": "oneoff-3f2a9c51b1", "kind": "thought_summary", "agentId": "pi",
+{"id": "oneoff-3f2a9c51b19d7e42", "kind": "thought_summary", "agentId": "pi",
  "model": "command/deepseek/deepseek-v4.1-flash",
  "startedAt": "2026-01-02T08:31:00.123Z", "durationMs": 1200,
  "tokens": {"total": 450, "input": 447, "output": 3, "thought": 1}}
@@ -80,7 +80,8 @@
 - **为什么不放 `Session`**：这类调用既没有会话 id 也没有第几个用户回合，`userTurns[].number` 的序号语义对它不成立
   （`cleanUserTurns` 按 number 去重，塞进去会被同号的真实回合吃掉）；它也不是被某个父回合派出的子代理，所以
   `subagents[]` 里的 `parentTurn` 与 `status` 都不适用。放在会话里还会让侧栏多出一条点不进去的会话记录。
-- **幂等**：`id` 是每次运行现生成的 `oneoff-<hex>`（复用 `internal/tasks.NewID`，不引依赖），写入前按 id 查重，
+- **幂等**：`id` 是每次运行现生成的 `oneoff-<hex>`，由 `internal/ui/archive.go` 的 `newOneOffID()` 独立生成，不引依赖；
+  默认为 8 字节随机值的 16 位十六进制编码，随机读取失败时回退到当前 `UnixNano` 的十六进制值。写入前按 id 查重，
   `archive.cleanOneOffs` 读盘时同样按 id 去重、丢掉空 id / 无 tokens / 全零行、负 `durationMs` 归零。
 - `kind` 是哪一种一次性任务（`thought_summary`，将来可能有 `title`），`agentId` 目前恒为 `pi`（只有 pi 有这条路）。
 - `model` 是子进程 `message_end` 报的 `provider/model`；`tokens` 来自同一条事件，`thought` 是 pi 的 `reasoning`，

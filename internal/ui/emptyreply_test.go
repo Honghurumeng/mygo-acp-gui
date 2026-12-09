@@ -52,8 +52,6 @@ func TestEmptyReplyWarnsOnlyForAnEmptySuccessfulTurn(t *testing.T) {
 			if tc.liveChild {
 				chat.Subagents = map[string]*Subagent{"child": {ID: "child", Live: true, State: "running", spawnTurn: chat.turn}}
 			}
-			var gotErr error
-			chat.onTurnEnd = func(_ *turnState, _ acp.PromptResult, err error) { gotErr = err }
 			app.applyPromptResult(chat, chat.turn, acp.PromptResult{StopReason: tc.stop}, tc.err)
 			warnings := 0
 			for _, message := range chat.Messages {
@@ -66,12 +64,6 @@ func TestEmptyReplyWarnsOnlyForAnEmptySuccessfulTurn(t *testing.T) {
 			}
 			if (warnings == 1) != tc.want || warnings > 1 {
 				t.Errorf("warnings = %d, want warning %v", warnings, tc.want)
-			}
-			if tc.want && (gotErr == nil || gotErr.Error() != emptyReplyWarning) {
-				t.Errorf("task callback error = %v, want empty reply error", gotErr)
-			}
-			if !tc.want && !errors.Is(gotErr, tc.err) {
-				t.Errorf("task callback error = %v, want original %v", gotErr, tc.err)
 			}
 			if chat.Streaming || chat.Cancelling {
 				t.Error("turn remained busy after completion")
@@ -89,8 +81,6 @@ func TestEmptyReplyWarningIsVisibleAndLocalized(t *testing.T) {
 			connect(t, app, tt)
 			chat := current(app)
 			notes := recordNotifications(app)
-			var turnErr error
-			chat.onTurnEnd = func(_ *turnState, _ acp.PromptResult, err error) { turnErr = err }
 			chat.Input = "/empty"
 			if !app.sendChat(chat) {
 				t.Fatal("empty-response test prompt not sent")
@@ -100,9 +90,6 @@ func TestEmptyReplyWarningIsVisibleAndLocalized(t *testing.T) {
 			want := T(emptyReplyWarning)
 			if !tt.HasText(want) {
 				t.Errorf("warning not displayed; texts = %q", tt.Texts())
-			}
-			if turnErr == nil || turnErr.Error() != want {
-				t.Errorf("localized turn error = %v, want %q", turnErr, want)
 			}
 			if chat.LastStop != "end_turn" {
 				t.Errorf("original stop reason changed: %q", chat.LastStop)

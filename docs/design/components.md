@@ -23,7 +23,6 @@
 | `sparklesIcon` | Lucide `sparkles` | 空状态：开始对话 |
 | `gitCompareIcon` | Lucide `git-compare` | Git diff：两边相同 |
 | `gitBranchIcon` | Lucide `git-branch` | 右侧图标栏：Git |
-| `listChecksIcon` | Lucide `list-checks` | Tasks（图标栏按钮已隐藏，保留备用） |
 | `folderTreeIcon` | Lucide `folder-tree` | 右侧图标栏：Files；空 workspace |
 | `folderIcon` / `folderOpenIcon` | Lucide `folder`、`folder-open` | Files：折叠/展开文件夹 |
 | `fileIcon` | Lucide `file` | Files：未知类型的文件 |
@@ -126,7 +125,7 @@
     `Tokenize` 后转成 `mui.Span` 用 `RichText` 画；等宽 `t.Rem(0.8)`、行高 1.6、带行号、长行 `Wrap`。
   - 复制：按标题栏实际 `SurfaceHover` 宿主使用统一三态轮廓；`c.WriteClipboard(code)`，`mui.Local` 记 2 秒「已复制」，
     期间图标换成 `check`，Label 仍为翻译后的 `Copy`；不播声音。
-- `viewerCard`（`viewer.go`）是 Git / Tasks / Files 共用的浮动查看卡片：统一标题栏、Diff/View/Edit 模式按钮、
+- `viewerCard`（`viewer.go`）是 Git / Files 共用的浮动查看卡片：统一标题栏、Diff/View/Edit 模式按钮、
   Save/Close、加载/错误/空状态，以及左缘拖动改宽度。内容和保存由调用方提供，卡片只持有编辑 buffer、diff state
   和 Markdown 视图；详见 [viewer.md](viewer.md)。
 - 所有组件从 `c.Theme()` 取色，不硬编码颜色，也不判断深浅色。唯一例外是阴影的黑色 alpha；主题目录和外观切换见 [themes.md](themes.md)。
@@ -177,7 +176,7 @@ Command Code 的 `ask_user_question` 没有独立的 ACP 方法，适配器把�
 ## 使用位置
 
 - 空状态与连接/探测中：`app.go`，`busyLine` + `emptyState`。
-- 共享查看卡片：`gitpanel.go` 的 Git diff / 文件、`tasks.go` 的任务总结、`filepanel.go` 的文件行，
+- 共享查看卡片：`gitpanel.go` 的 Git diff / 文件、`filepanel.go` 的文件行，
   加载中 `busyLine`、错误 `dangerAlert`、Diff 两边相同与空 Markdown `emptyState`。
 - 权限弹窗：`permission.go`，`codeBlock` + `arrive`/`shade` 的遮罩与面板。
 - 提问面板：`question.go`，composer 上方的全宽卡片；问题与选项都用默认换行的 `Text`，选项为纵向 `ButtonBase` 行，不套 `DialogBase`。

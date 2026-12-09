@@ -8,7 +8,7 @@ import (
 )
 
 // TestRightRailSwitchesRightColumn covers the icon strip at the window's
-// right edge: Git and Files buttons, stacked, with the Tasks button hidden.
+// right edge: Git and Files buttons, stacked.
 func TestRightRailSwitchesRightColumn(t *testing.T) {
 	app := New(Options{Version: "test", Workspace: t.TempDir(), DataDir: t.TempDir(), Agents: []agent.LaunchSpec{}})
 	tt := mui.NewTester(app.View, 1200, 760)
@@ -23,9 +23,6 @@ func TestRightRailSwitchesRightColumn(t *testing.T) {
 	}
 	if !tt.HasText("Hide Git panel") || !tt.HasText("Show Files panel") {
 		t.Fatalf("rail does not show its tabs; texts: %q", tt.Texts())
-	}
-	if tt.HasText("Show Tasks panel") || tt.HasText("Hide Tasks panel") {
-		t.Fatalf("rail still shows the hidden Tasks button; texts: %q", tt.Texts())
 	}
 	git, ok := tt.Find("Hide Git panel")
 	if !ok {
@@ -55,15 +52,12 @@ func TestRightRailSwitchesRightColumn(t *testing.T) {
 		t.Fatal("rail button did not close the right column")
 	}
 	for _, text := range tt.Texts() {
-		if text == "Git" || text == "Tasks" || text == "Files" {
+		if text == "Git" || text == "Files" {
 			t.Fatalf("closed column still draws %q; texts: %q", text, tt.Texts())
 		}
 	}
 	if !tt.HasText("Show Git panel") || !tt.HasText("Show Files panel") {
 		t.Fatalf("rail lost a button while closed; texts: %q", tt.Texts())
-	}
-	if tt.HasText("Show Tasks panel") {
-		t.Fatalf("closed rail shows the hidden Tasks button; texts: %q", tt.Texts())
 	}
 
 	if err := tt.Click("Show Files panel"); err != nil {
@@ -78,8 +72,5 @@ func TestRightRailSwitchesRightColumn(t *testing.T) {
 	}
 	if !tt.HasText("Hide Files panel") || !tt.HasText("Show Git panel") {
 		t.Fatalf("rail did not follow the switch; texts: %q", tt.Texts())
-	}
-	if tt.HasText("Show Tasks panel") || tt.HasText("Hide Tasks panel") {
-		t.Fatalf("rail still shows the hidden Tasks button; texts: %q", tt.Texts())
 	}
 }

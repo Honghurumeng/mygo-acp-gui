@@ -4,10 +4,9 @@ import (
 	mui "github.com/egoist/mygo/ui"
 )
 
-// The right column has three tabs that share its width and open state.
+// The right column has two tabs that share its width and open state.
 const (
 	rightTabGit   = "git"
-	rightTabTasks = "tasks"
 	rightTabFiles = "files"
 )
 
@@ -20,10 +19,8 @@ const (
 	rightRailIconSize   = 16
 )
 
-// rightRail draws the tab buttons to the right of the column. They replaced
-// the Git / Tasks text buttons that used to sit in the conversation header;
-// Files joined them as a second icon-only tab. Tasks has no rail button: the
-// panel still opens automatically when a task run starts.
+// rightRail draws the tab buttons to the right of the column. They switch
+// between the Git and Files panels.
 func (a *App) rightRail(c *mui.Context) {
 	t := c.Theme()
 	mui.Column(c).Width(rightRailWidth).FillHeight().Gap(2).Padding(8, 0).
@@ -71,7 +68,7 @@ func (a *App) rightRailButton(c *mui.Context, icon *mui.SVG, name, tab string) {
 	}
 }
 
-// rightPanelName is the title inside the visible panel. The Git / Tasks
+// rightPanelName is the title inside the visible panel. The Git / Files
 // switch lives in the rail at the window's right edge; the panel itself only
 // names the tab that is already showing.
 func (a *App) rightPanelName(c *mui.Context, name string) {
@@ -81,7 +78,7 @@ func (a *App) rightPanelName(c *mui.Context, name string) {
 // setRightTab switches the visible right panel and closes floating cards
 // that belong to the other tab. It does not open a closed panel.
 func (a *App) setRightTab(tab string) {
-	if tab != rightTabGit && tab != rightTabTasks && tab != rightTabFiles {
+	if tab != rightTabGit && tab != rightTabFiles {
 		return
 	}
 	if a.RightTab == tab {
@@ -90,7 +87,6 @@ func (a *App) setRightTab(tab string) {
 	a.RightTab = tab
 	a.Git.DiscardOpen = false
 	a.closeGitOverlays()
-	a.closeTaskSummary()
 	a.closeFileDialogs()
 	a.closeFileViewer()
 	switch tab {
@@ -114,7 +110,6 @@ func (a *App) toggleRightPanel(tab string) {
 	if a.GitPanelOpen && a.RightTab == tab {
 		a.GitPanelOpen = false
 		a.closeGitOverlays()
-		a.closeTaskSummary()
 		a.closeFileDialogs()
 		a.closeFileViewer()
 		a.Git.DiscardOpen = false

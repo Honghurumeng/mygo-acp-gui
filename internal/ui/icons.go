@@ -28,9 +28,6 @@ var gitCompareIconSVG []byte
 //go:embed icons/git-branch.svg
 var gitBranchIconSVG []byte
 
-//go:embed icons/list-checks.svg
-var listChecksIconSVG []byte
-
 //go:embed icons/folder-tree.svg
 var folderTreeIconSVG []byte
 
@@ -89,7 +86,6 @@ var (
 	sparklesIcon       = mui.MustParseSVG(sparklesIconSVG)
 	gitCompareIcon     = mui.MustParseSVG(gitCompareIconSVG)
 	gitBranchIcon      = mui.MustParseSVG(gitBranchIconSVG)
-	listChecksIcon     = mui.MustParseSVG(listChecksIconSVG)
 	folderTreeIcon     = mui.MustParseSVG(folderTreeIconSVG)
 	folderIcon         = mui.MustParseSVG(folderIconSVG)
 	folderOpenIcon     = mui.MustParseSVG(folderOpenIconSVG)

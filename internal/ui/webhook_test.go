@@ -186,7 +186,7 @@ func TestWebhookFailureCardIsRed(t *testing.T) {
 	app.postWebhook(desktopNotification{
 		Title:    "Task failed",
 		Subtitle: "chat",
-		Body:     "the checker disagreed",
+		Body:     "agent exited unexpectedly",
 		Kind:     notificationFailure,
 	})
 

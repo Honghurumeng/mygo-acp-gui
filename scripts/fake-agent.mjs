@@ -19,22 +19,16 @@
  *   /subagent /permission  在子代理会话里请求权限
  *   /live-subagent  父回合先结束，再用 OpenCode 的 child_update 通道
  *                   报告子代理文本、工具与状态（用于计时/待处理测试）
- *   /writefile p  任务 executor 在当前目录写一个文件（用于失败回滚测试）
- *   /refuse       任务 executor 写完文件后以 refusal 结束
- *   /eventually   配合 FAKE_TASK_CHECK_STATE：checker 先 incomplete 再 complete
- *   /alwaysincomplete  任务 checker 永远拒绝
  *
  * 环境变量：
  *   FAKE_AGENT_CHILD_PID_FILE  启动一个子进程并把 pid 写入该文件，
  *                              用于验证关闭时会杀掉整个进程组。
  *   FAKE_AGENT_NO_SESSION      让 session/new 返回 -32000，模拟需要登录的 agent。
- *   FAKE_AGENT_SESSION_LOG     把进程、会话和 prompt 开始/结束追加到文件，
- *                              用于验证 executor 复用会话、checker 独立进程和任务串行。
  *   FAKE_AGENT_AUTH_LOG        把 authenticate 的 methodId 追加到该文件。
  *   FAKE_AGENT_AUTH_FAIL       让 authenticate 返回 -32602，模拟不支持的认证方式。
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import readline from 'node:readline';
 
 const MODELS = ['demo/small', 'demo/large', 'demo/reasoning'];
@@ -154,7 +148,6 @@ function publishCommands(sessionId) {
 function finishTurn(turn, reason = 'end_turn', usage = null) {
   if (!turn || turn.finished) return;
   turn.finished = true;
-  logSession('finish', turn.sessionId, reason);
   if (turn.timer) clearTimeout(turn.timer);
   if (active === turn) active = null;
   const result = { stopReason: reason };
@@ -169,19 +162,6 @@ function sendChunk(turn, text, meta = null) {
   };
   if (meta) update._meta = meta;
   sendUpdate({ sessionId: turn.sessionId, update });
-}
-
-const sessionLogFile = process.env.FAKE_AGENT_SESSION_LOG;
-function logSession(kind, sessionId, detail = '') {
-  if (!sessionLogFile) return;
-  try {
-    appendFileSync(
-      sessionLogFile,
-      `${Date.now()} ${process.pid} ${kind} ${sessionId} ${JSON.stringify(String(detail).slice(0, 200))}\n`,
-    );
-  } catch {
-    // Logging is a test fixture; never disturb the agent turn.
-  }
 }
 
 function sendSubagentChunk(childSessionId, text) {
@@ -596,9 +576,7 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
     return;
   }
   const slow = text.includes('/slow');
-  const taskCheck = text.includes('TASK_COMPLETION_CHECK');
-  const taskExec = text.includes('TASK_EXECUTION');
-  const permission = text.includes('/permission') && !taskCheck;
+  const permission = text.includes('/permission');
   const permissionExit = text.includes('/permission-exit');
   const thought = text.includes('/thought');
   const plan = text.includes('/plan');
@@ -707,52 +685,7 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
     return;
   }
 
-  if (taskExec) {
-    // Deterministic task-runner fixture: let the executor create a file so
-    // tests can verify that a failed run is discarded again.
-    const write = text.match(/\/writefile\s+(\S+)/);
-    if (write && !write[1].startsWith('/') && !write[1].includes('..')) {
-      writeFileSync(write[1], 'task result\n');
-    }
-  }
-  if (taskExec && text.includes('/refuse')) {
-    sendChunk(turn, 'I cannot complete this task.');
-    finishTurn(turn, 'refusal');
-    return;
-  }
-
-  let reply;
-  if (taskCheck) {
-    // A deterministic checker for task-runner tests. The task text decides
-    // whether the first judgment is incomplete; a state file counts attempts
-    // across the fresh checker processes the runner starts.
-    let complete = true;
-    let reason = 'The summary covers the requested task.';
-    let summary = '# Task complete\n\n- The requested change was implemented.';
-    const stateFile = process.env.FAKE_TASK_CHECK_STATE;
-    if (stateFile && text.includes('/eventually')) {
-      let attempt = 0;
-      try {
-        attempt = Number(readFileSync(stateFile, 'utf8')) || 0;
-      } catch {
-        attempt = 0;
-      }
-      attempt += 1;
-      writeFileSync(stateFile, String(attempt));
-      complete = attempt >= 2;
-      reason = complete ? 'The second pass covers the task.' : 'The first pass is only partial.';
-      summary = complete ? summary : '';
-    } else if (text.includes('/alwaysincomplete')) {
-      complete = false;
-      reason = 'The task is still incomplete.';
-      summary = '';
-    }
-    reply = JSON.stringify({ complete, reason, summary });
-  } else if (taskExec) {
-    reply = `Working on the task…\n\nDone: implemented the requested change${text.includes('/eventually') ? ' (first pass)' : ''}.`;
-  } else {
-    reply = `收到：${text}\n\n当前模型 \`${currentModel}\`，思考强度 \`${currentThinking}\`，模式 \`${currentMode}\`。\nimages=${images} files=${files} embedded=${embedded} mcp=${mcpCount}`;
-  }
+  const reply = `收到：${text}\n\n当前模型 \`${currentModel}\`，思考强度 \`${currentThinking}\`，模式 \`${currentMode}\`。\nimages=${images} files=${files} embedded=${embedded} mcp=${mcpCount}`;
   const chars = Array.from(reply);
   const chunkSize = slow ? 2 : Math.max(1, Math.ceil(chars.length / 8));
   let offset = 0;
@@ -853,7 +786,6 @@ rl.on('line', (line) => {
       sessionCounter += 1;
       lastSessionId = sessionCounter === 1 ? 'fake-session' : `fake-session-${sessionCounter}`;
       lastMCPServers = params.mcpServers ?? [];
-      logSession('new', lastSessionId, process.cwd());
       send({
         jsonrpc: '2.0',
         id,
@@ -962,7 +894,6 @@ rl.on('line', (line) => {
         timer: null,
       };
       active = turn;
-      logSession('prompt', turn.sessionId, text);
       startTurn(turn, text, images, lastMCPServers.length, files, embedded);
       return;
     }

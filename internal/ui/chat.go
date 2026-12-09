@@ -151,18 +151,6 @@ type Chat struct {
 	// Connect runs first, then the prompt is sent.
 	pendingSend bool
 
-	// TaskTitle labels a chat created by the serial task runner. It stays
-	// after completion so the conversation is still identifiable in the
-	// sidebar. taskActive locks the composer and session switching while
-	// the runner owns this chat.
-	TaskTitle  string
-	taskActive bool
-	// onConnect receives a task runner's connect result; onTurnEnd receives
-	// each finished prompt exactly once, including an agent exit during the
-	// turn. Both run on the UI thread and are nil for normal chats.
-	onConnect func(error)
-	onTurnEnd func(*turnState, acp.PromptResult, error)
-
 	gitWorkspace  string
 	gitBranchName string
 	// BranchPicker is the composer chip's list while this chat is still a
@@ -217,9 +205,6 @@ type Chat struct {
 func (c *Chat) name() string {
 	if c == nil {
 		return ""
-	}
-	if title := strings.TrimSpace(c.TaskTitle); title != "" {
-		return Tf("Task: %s", singleLine(title))
 	}
 	if title := strings.TrimSpace(c.Title); title != "" {
 		// Views give the full label a SingleLine text, which layout cuts to
@@ -281,9 +266,9 @@ func (c *Chat) rowOf(message *Message) int {
 }
 
 // canForceStop reports whether the row's Force stop action applies: a
-// process is running or starting, and no task runner owns the chat.
+// process is running or starting.
 func (c *Chat) canForceStop() bool {
-	return c != nil && !c.Closed && !c.taskActive && c.live()
+	return c != nil && !c.Closed && c.live()
 }
 
 // sleeping reports whether the chat kept its transcript and ACP session id
@@ -306,7 +291,7 @@ func (c *Chat) markActive() {
 // Creating a conversation can drop such a tab instead of stacking another
 // empty one next to it; a draft the user typed into or renamed is kept.
 func (c *Chat) emptyDraft() bool {
-	if c == nil || c.Closed || c.taskActive || c.Session != nil || c.Connecting {
+	if c == nil || c.Closed || c.Session != nil || c.Connecting {
 		return false
 	}
 	if c.Info.SessionID != "" || c.pendingSessionID != "" || c.ConnectError != "" {
@@ -663,9 +648,6 @@ func (a *App) removeChat(chat *Chat) {
 	index := a.chatIndex(chat)
 	if index < 0 || chat.Closed {
 		return
-	}
-	if chat.taskActive {
-		a.stopTaskRun(T("The task conversation was closed."))
 	}
 	chat.Closed = true
 	chat.cancelConnect()

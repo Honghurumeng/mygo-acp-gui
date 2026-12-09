@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,7 +13,6 @@ import (
 	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/session"
-	taskstore "github.com/reed/acp-gui/internal/tasks"
 )
 
 const archiveFileName = "sessions.json"
@@ -853,7 +855,7 @@ func (a *App) recordOneOff(chat *Chat, job string, result oneshot.Result, starte
 	if tokens == nil {
 		return
 	}
-	key := "oneoff-" + taskstore.NewID()
+	key := "oneoff-" + newOneOffID()
 	for _, off := range a.ArchivedOneOffs {
 		if off.ID == key {
 			return
@@ -918,4 +920,12 @@ func oneOffTokensArchive(tokens oneshot.Tokens) *archive.Tokens {
 		return nil
 	}
 	return out
+}
+
+func newOneOffID() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return hex.EncodeToString(buf[:])
+	}
+	return fmt.Sprintf("%x", time.Now().UnixNano())
 }

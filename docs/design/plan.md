@@ -11,7 +11,7 @@
 - `internal/logs`：追加、1 MiB 滚动与备份、超大 chunk、并发写入
 - `internal/files`：排序、跳过 `.git`、新建/重命名/移动/删除、重名、非法名字、越界路径、符号链接
 - `internal/usage`：把存档的每回合 token 折叠成按模型的行、不同供应商同名模型合并、自定义分组合并、价格查找与花费估算、时间范围、坏设置清洗、原子读写
-- `internal/ui`：启动发现状态机、侧栏状态、draft 补选 agent、权限允许/拒绝/取消、异常退出、Git 远程操作、任务进程隔离/串行、附件数量与大小限制
+- `internal/ui`：启动发现状态机、侧栏状态、draft 补选 agent、权限允许/拒绝/取消、异常退出、Git 远程操作、附件数量与大小限制
 
 探测失败 fixture 直接写在 `internal/session/probe_errors_test.go`，用 POSIX shell 模拟；不再依赖不存在的 `testdata/`。
 复用 `scripts/fake-agent.mjs` 作为假 agent，跑 UI/客户端集成测试。真正的 CLI 探针用 `ACP_REAL_*` 环境变量显式开启。
@@ -22,11 +22,8 @@
 - `/slow` 放慢输出，用于测 Stop / `session/cancel`；
 - `/permission` 先发 `tool_call`，再发 `session/request_permission`；
 - `/thought` 先发 `agent_thought_chunk`；
-- `TASK_EXECUTION` 返回任务执行总结，`TASK_COMPLETION_CHECK` 返回 `{complete, reason, summary}` 供任务 runner 测试；`/refuse` 让 executor 以 refusal 结束，`/writefile <path>` 让 executor 在 workspace 写一个文件，用于验证失败回滚；
-- `FAKE_TASK_CHECK_STATE` + 任务文本里的 `/eventually` 让连续 checker 第一次 incomplete、第二次 complete；`/alwaysincomplete` 让 checker 一直拒绝，用于测 8 轮失败；
 - `FAKE_AGENT_CHILD_PID_FILE` 启动一个子进程，验证关闭时整个进程组都被清理；
 - `/exit` 在流式输出中途退出，`/permission-exit` 在权限请求挂起时退出，用于测 `applyExit`、stderr 和权限取消；
-- `FAKE_AGENT_SESSION_LOG` 记录进程、会话、`session/new` cwd 以及 prompt start/finish，用于断言 executor 跨轮复用会话、checker 每轮独立进程、任务串行；
 - `FAKE_AGENT_NO_SESSION` 让 `session/new` 返回 `-32000`，配合 initialize 的 `authMethods` 测 `needs-auth`。
 
 对应测试：
@@ -34,7 +31,7 @@
 ```bash
 go test ./... -race
 go test ./internal/session -run 'TestFakeAgent|TestCloseKillsProcessGroup|TestProbe|TestStartReportsAuth|TestVendored' -v
-go test ./internal/ui -run 'TestDiscovery|TestChatWithFakeAgent|TestMultipleChats|TestBackgroundChat|TestPermission|TestCloseTab|TestSavedSessionOpensNewTab|TestGitPanel|TestFilePanel|TestTask|TestAttachment' -v
+go test ./internal/ui -run 'TestDiscovery|TestChatWithFakeAgent|TestMultipleChats|TestBackgroundChat|TestPermission|TestCloseTab|TestSavedSessionOpensNewTab|TestGitPanel|TestFilePanel|TestAttachment' -v
 ```
 
 pi-acp bundle 冒烟（只 `initialize`，不 spawn pi、不碰凭据）：
@@ -88,7 +85,6 @@ Feature tests:
 ```bash
 go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestCloseChat|TestSendImage|TestPromptUsageFallback|TestGitPanel' -v
 go test ./internal/git -v
-go test ./internal/tasks -v
 go test ./internal/settings -v
 go test ./internal/logs -v
 go test ./internal/ui -run 'TestSettings|TestShutdownPersists|TestCorruptSettings|TestExplicitWorkspace|TestSessionWritesAgentLog' -v
@@ -115,7 +111,6 @@ go test ./internal/ui -run 'TestSettings|TestShutdownPersists|TestCorruptSetting
 13. 设置持久化：改 agent/工作区/model/thinking/mode 后退出，再启动应恢复（模型面板与草稿都停在原选择）；手改 `lastSelections` 成已下架的 model 或 mode 后重启，Connect 应跳过并保持 agent 默认，不报错；手工损坏 `settings.json` 或写入相对路径，应正常启动并在工具栏显示警告。
 14. 日志：连接后 `logs/<agent>.log` 有连接头和 stderr，超过 1 MiB 后生成 `.1` 备份（当前没有查看面板）。
 15. Git：打开非仓库 workspace，右侧提示 “Not a Git repository” 并可 `git init`；PATH 中无 git 时提示安装；仓库内可 stage/commit、查看提交图、切换 workspace 后不串仓库；提交行右键创建分支不切换，Git 标题行和 composer 草稿可切换分支，脏工作区冲突时 `Stash & switch` 暂存后切换并恢复，新分支首次 Push 设置 upstream、Pull 匹配同名远端分支。
-16. Tasks：创建两个任务并 Run pending；每个任务应新建会话，checker 先拒绝再通过时同一 executor 会话继续，第二次 checker 应能看到第一轮总结和反馈；完成后 `tasks/` 有 Markdown、每个任务各一次 commit、没有 push；失败任务应回滚 executor 文件、保留用户已有改动、写 failure 总结且不 commit；Stop 后任务回 pending，重启后仍未完成的任务仍可编辑。
 
 ### 常用命令
 
@@ -148,7 +143,6 @@ scripts/vendor-codex-acp.sh          # 可选：vendor 官方 npm bundle
 - [x] 侧栏用量面板：从 `sessions.json` 的每回合 token 汇总、按模型统计、同名模型自动合并且可拆开、自定义分组、每百万 token 价格与估算花费（见 [usage.md](usage.md)）
 - [x] composer：可拖动高度、附件/git 分支切换/mode/上下文环/模型面板/thinking/发送；首条消息自动连接
 - [x] 右侧 Git 面板：可折叠、无 git/无仓库提示、status、紧凑可展开提交图、逐文件 diff 预览、stage/commit/fetch/pull/push/undo soft reset、本地分支读取/切换/从提交新建，新分支首次 push 设置 upstream、pull 匹配同名远端分支
-- [x] 右侧 Tasks 面板：任务创建/排序/删除、pending/ongoing/complete + pass/failure、串行 executor + 隔离 checker（多轮上下文）、成功 Markdown 总结 + 每任务一次 commit（不 push）、失败回滚 + 无 commit
 - [x] pi-acp 单文件 bundle vendored（`resources/agents/pi-acp/`）
 - [x] codex-acp 官方单文件 bundle vendored（`resources/agents/codex-acp/`）+ 系统 Codex CLI（`CODEX_PATH`）
 - [x] 系统 Node / pi / command-code / codex / opencode / agy 定位（登录 shell + 绝对路径覆盖）+ 登录指引（只展示，不代登录）
@@ -163,7 +157,6 @@ scripts/vendor-codex-acp.sh          # 可选：vendor 官方 npm bundle
 - [x] 发现测试：内置 agent 的 ready/not-installed/installed-not-acp/error/needs-auth 状态、缺 agent 不阻塞、draft 补选、保存 agent 回退、刷新探测
 - [x] 失败路径测试：probe 非 JSON/立即退出/stderr/超时、认证 `-32000`、agent 中途退出、权限挂起时退出、权限 Reject/Allow always
 - [x] Git 远程测试：临时 bare remote 下的 Fetch/Pull/Push、UnstageAll、新分支首次 Push 设置 upstream、UI Fetch/Pull/Push/Undo/Unstage all；分支读取/创建/切换与右键创建分支、composer 草稿切换
-- [x] Task 断言：成功任务文件和 commit message、executor 跨轮同 session、checker 每轮独立进程/cwd、prompt 不重叠（串行）
 - [x] 新能力测试：probe、config/mode、list/load/close、侧栏已保存会话 UI、图片 prompt、命令面板、图片发送 UI、附件数量/大小/删除、设置持久化、agent 日志写入
 - [x] 存档测试：文件读写/容错、重命名与软删除跨重启、删除后同步不复活、按记录的 agent load、工作区软删除/恢复跨重启
 - [x] 主题系统：System/Light/Dark 外观 + Default/Nord/Solarized/Catppuccin/Claude/Green/Green Soft/VS Code/Everforest/One Dark/Tokyo Night 配色，设置面板切换、跨重启恢复、原生窗口外观同步（见 [themes.md](themes.md)）

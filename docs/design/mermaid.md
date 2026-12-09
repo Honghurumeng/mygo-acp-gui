@@ -24,7 +24,7 @@
 | 选项 | 使用处 | 标签字号 |
 |---|---|---|
 | `a.MD` | 对话消息、归档会话 | `chatBodyFont * 0.9` |
-| `a.TaskMD` | 浮动查看卡片、任务总结 | `gitFont(theme.FontSize)` |
+| `a.ViewerMD` | 浮动查看卡片 | `gitFont(theme.FontSize)` |
 
 - 钩子是幂等的；`&App{}` 这类测试构造也能在首帧装上。
 - `CodeBlockView.Open` 为真（代码块还在流式写入）时继续显示默认代码块，闭尾后再画图。
@@ -59,8 +59,8 @@ flowchart / sequence 先走 streameraid；它解析失败时还会再试 go-merm
   按精确比例重画，既流畅又清晰。
   图放进固定大小、`Clip` 的盒子里，超出部分裁掉，`ImageView.X/Y` 负责摆放。
 - 指针拖动画布平移（`Box.Dragged`，光标 `CursorGrab`/`CursorGrabbing`），拖到边缘停住；图小于盒子时保持居中。
-- 从浮动查看卡片打开预览时，卡片在预览期间不构建（`ImageOpen` 时跳过 `fileViewerPopover` / `taskSummaryPopover` /
-  `gitDiffPopover`）：popover 会把预览里的第一次按下当成「点击外部」关掉自己，并把点击透传到下面的卡片；关闭预览后卡片原样回来。
+- 从浮动查看卡片打开预览时，卡片在预览期间不构建（`ImageOpen` 时跳过 `fileViewerPopover` / `gitDiffPopover`）：
+  popover 会把预览里的第一次按下当成「点击外部」关掉自己，并把点击透传到下面的卡片；关闭预览后卡片原样回来。
 - 工具栏：`−`、当前百分比（点击重置为 100%）、`+`、`Download`、`Close`；状态存在 `App.ImageView`，关闭预览时和
   `DiagramPreview` 一起清空。
 - `Download` 用 `mygo.Dialog.Save` 让用户选路径，写出的就是渲染器的原始 SVG（`mermaidDiagram.source`，随缓存的 `*mui.SVG`

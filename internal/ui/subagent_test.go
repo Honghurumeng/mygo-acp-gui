@@ -604,16 +604,6 @@ func TestSubagentPermissionRoutesToParentChat(t *testing.T) {
 	})
 }
 
-func TestTaskSummaryIgnoresSubagentReply(t *testing.T) {
-	chat := &Chat{Messages: []*Message{
-		{Role: RoleAssistant, Text: "Main task summary."},
-		{Role: RoleAssistant, Text: "Child investigation notes.", SubagentID: "child-1", SubagentName: "Researcher"},
-	}}
-	if got := lastAgentParagraph(chat, nil); got != "Main task summary." {
-		t.Errorf("task summary = %q, want the root assistant reply", got)
-	}
-}
-
 func TestNotificationSummaryIgnoresSubagentReply(t *testing.T) {
 	chat := &Chat{Messages: []*Message{
 		{Role: RoleAssistant, Text: "Main answer."},

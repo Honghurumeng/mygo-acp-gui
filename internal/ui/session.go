@@ -478,8 +478,8 @@ func (a *App) Connect() {
 	a.connectChat(chat)
 }
 
-// connectChat is Connect for one specific chat. The task runner uses it so a
-// background task conversation can connect without changing the active tab.
+// connectChat is Connect for one specific chat, so a background conversation
+// can connect without changing the active tab.
 func (a *App) connectChat(chat *Chat) {
 	if a.closed.Load() || chat == nil {
 		return
@@ -494,9 +494,6 @@ func (a *App) connectChat(chat *Chat) {
 			chat.ConnectError = T("No agent selected.")
 			chat.clearPendingSession()
 			chat.pendingSend = false
-			if chat.onConnect != nil {
-				chat.onConnect(errors.New(chat.ConnectError))
-			}
 			return
 		}
 		spec = selected
@@ -516,9 +513,6 @@ func (a *App) connectChat(chat *Chat) {
 		chat.WorkspaceError = err.Error()
 		chat.clearPendingSession()
 		chat.pendingSend = false
-		if chat.onConnect != nil {
-			chat.onConnect(err)
-		}
 		return
 	}
 	chat.Workspace = workspace
@@ -610,9 +604,6 @@ func (a *App) connectChat(chat *Chat) {
 				chat.pendingSend = false
 				a.markAgentAuth(spec.ID, err)
 				chat.clearConnect(gen)
-				if chat.onConnect != nil {
-					chat.onConnect(err)
-				}
 			})
 			return
 		}
@@ -640,9 +631,6 @@ func (a *App) connectChat(chat *Chat) {
 				chat.Busy = ""
 				chat.ConnectError = T("The agent exited immediately after creating the session.")
 				chat.clearConnect(gen)
-				if chat.onConnect != nil {
-					chat.onConnect(errors.New(chat.ConnectError))
-				}
 				return
 			default:
 			}
@@ -684,9 +672,6 @@ func (a *App) connectChat(chat *Chat) {
 			}
 			a.markAgentReady(spec.ID)
 			chat.clearConnect(gen)
-			if chat.onConnect != nil {
-				chat.onConnect(nil)
-			}
 
 			// Flush history and available_commands_update buffered during
 			// initialize/session setup after the UI state is installed.
@@ -810,7 +795,7 @@ func (a *App) Disconnect() {
 // draft. It backs Cancel while connecting; a running process goes through
 // Force stop instead.
 func (a *App) disconnectChat(chat *Chat) {
-	if chat == nil || chat.Closed || chat.taskActive {
+	if chat == nil || chat.Closed {
 		return
 	}
 	chat.cancelConnect()
@@ -902,19 +887,14 @@ func (a *App) send() bool {
 	return a.sendChat(a.activeChat())
 }
 
-// sendChat sends one chat's composer. Task execution calls it directly so a
-// user switching tabs cannot redirect a queued prompt to another conversation.
+// sendChat sends one chat's composer directly so a tab switch cannot redirect
+// a queued prompt to another conversation.
 func (a *App) sendChat(chat *Chat) bool {
 	if chat == nil {
 		return false
 	}
 	chat.markActive()
-	taskPrompt := chat.taskActive && a.TaskRun.Active && a.TaskRun.Chat == chat
-	if taskPrompt {
-		if !chat.canSubmit() {
-			return false
-		}
-	} else if !chat.canSend() {
+	if !chat.canSend() {
 		return false
 	}
 	text := strings.TrimSpace(chat.Input)
@@ -1038,7 +1018,7 @@ func (a *App) stop() {
 
 func (a *App) setConfigOption(id, value string) {
 	chat := a.activeChat()
-	if chat == nil || chat.taskActive || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" {
+	if chat == nil || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" {
 		return
 	}
 	if chat.Session == nil {
@@ -1094,7 +1074,7 @@ func (a *App) setConfigOption(id, value string) {
 
 func (a *App) setMode(modeID string) {
 	chat := a.activeChat()
-	if chat == nil || chat.taskActive || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" {
+	if chat == nil || chat.ConfigBusy != "" || chat.Connecting || chat.Streaming || chat.Busy != "" {
 		return
 	}
 	if chat.Session == nil {
@@ -1131,7 +1111,7 @@ func (a *App) setMode(modeID string) {
 // leaving other chats untouched.
 func (a *App) newSession() {
 	chat := a.activeChat()
-	if chat == nil || chat.taskActive || chat.Session == nil || chat.Busy != "" || chat.Streaming {
+	if chat == nil || chat.Session == nil || chat.Busy != "" || chat.Streaming {
 		return
 	}
 	s := chat.Session
@@ -1173,7 +1153,7 @@ func (a *App) newSession() {
 
 func (a *App) closeActiveSession() {
 	chat := a.activeChat()
-	if chat == nil || chat.taskActive || chat.Session == nil || chat.Busy != "" || chat.Info.SessionID == "" {
+	if chat == nil || chat.Session == nil || chat.Busy != "" || chat.Info.SessionID == "" {
 		return
 	}
 	s := chat.Session
@@ -1200,7 +1180,7 @@ func (a *App) closeActiveSession() {
 // loadHistory opens a saved session in the active chat, replaying history.
 func (a *App) loadHistory(sessionID, title, cwd string) {
 	chat := a.activeChat()
-	if chat == nil || chat.taskActive || chat.Session == nil || chat.Busy != "" || chat.Streaming {
+	if chat == nil || chat.Session == nil || chat.Busy != "" || chat.Streaming {
 		return
 	}
 	s := chat.Session
@@ -2381,8 +2361,8 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 		return
 	}
 	// Some agents (agy 1.5.24 included) swallow provider failures and return
-	// end_turn with no output. Treat that as a local failure, including for
-	// notifications and task runners, without inventing an upstream cause.
+	// end_turn with no output. Treat that as a local failure for the chat and
+	// notifications, without inventing an upstream cause.
 	normalEnd := res.StopReason == "" || strings.EqualFold(strings.TrimSpace(res.StopReason), "end_turn")
 	if err == nil && normalEnd && !chat.Cancelling && !chat.hasLiveSubagentsFor(turn) && !turnHasOutput(chat, turn) {
 		err = errors.New(T("The agent ended the turn without any output. Please retry or check the model and provider settings."))
@@ -2456,7 +2436,6 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 	if !deferred {
 		a.notifyTurnFinished(chat, elapsed, res.StopReason, err)
 	}
-	a.notifyTurnEnd(chat, turn, res, err)
 }
 
 // finishTurnRuntime records the runtime of a live turn once and clears its
@@ -2502,11 +2481,6 @@ func (a *App) applyExit(chat *Chat, exit session.Exit) {
 	}
 	if chat.turn != nil {
 		chat.turn.finishAssistants()
-		exitErr := exit.Err
-		if exitErr == nil {
-			exitErr = errors.New("agent exited")
-		}
-		a.notifyTurnEnd(chat, chat.turn, acp.PromptResult{}, exitErr)
 		chat.turn = nil
 	}
 	a.cancelPermissionsFor(chat)

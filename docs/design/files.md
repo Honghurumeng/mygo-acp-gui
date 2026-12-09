@@ -12,8 +12,8 @@
 
 ## 右侧栏
 
-- Files 是右侧列第三个 tab，和 Git / Tasks 共用可拖动宽度（默认 300 DIP，见 [layout.md](layout.md)）、`GitPanelOpen` 开关和窗口最右缘 38 DIP 的图标栏。
-- 图标栏只有 Git `git-branch`、Files `folder-tree` 两个按钮；Tasks 按钮已隐藏，任务开始运行时自动打开 Tasks。label / tooltip 为
+- Files 是右侧列第二个 tab，和 Git 共用可拖动宽度（默认 300 DIP，见 [layout.md](layout.md)）、`GitPanelOpen` 开关和窗口最右缘 38 DIP 的图标栏。
+- 图标栏有 Git `git-branch`、Files `folder-tree` 两个按钮。label / tooltip 为
   `Show Files panel` / `Hide Files panel`；当前 tab 用 Accent 底和 Accent 图标。
 - 默认仍打开 Git；切到 Files 时才开始读树。关闭右栏、切到其他 tab 或切换 workspace 会关闭 Files 的
   新建 / 重命名 / 删除对话框。
@@ -65,7 +65,7 @@
   隐藏时只标记 stale。保存失败在标题栏下方显示错误，原文件不动。
 - 关闭右栏、切到其他 tab 或切换 workspace 会关闭卡片；读取与保存用 generation + workspace + path 守卫，
   过期结果直接丢弃。
-- 卡片宽度可拖左缘调整，和 Git / Tasks 共用 settings 的 `viewerWidth`。
+- 卡片宽度可拖左缘调整，和 Git 共用 settings 的 `viewerWidth`。
 
 ## Git 状态
 
