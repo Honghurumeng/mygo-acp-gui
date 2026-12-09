@@ -35,7 +35,7 @@
 - `docs/design/button-contrast.md`：按钮辨识度审计、任务拆解、宿主感知三态与轮廓、线性 sRGB 对比度、i18n/交互回归与复核边界。
 - `docs/design/layout.md`：窗口三栏宽度、左右分栏拖动热区、边界收口、双击重置与持久化。
 - `docs/design/themes.md`：外观（system/light/dark）、主题目录（default/nord/solarized/catppuccin/claude/green/green-soft/vscode/everforest/one-dark/tokyo-night）、按钮派生色、持久化、原生外观同步。
-- `docs/design/fonts.md`：分区字体大小（workspace 列表、对话流、输入框、Git 面板）、百分比缩放、持久化。
+- `docs/design/fonts.md`：分区字体大小（workspace 列表、对话流含子代理任务/结果详情、输入框、Git 面板）、标题层级、百分比缩放、持久化。
 - `docs/design/i18n.md`：中英双语（系统/en/zh-Hans）、`T`/`Tf`/`TS`、词典与 MyGo 自带文案、设置面板切换、翻译校验。
 - `docs/design/plan.md`：测试、MVP 范围、后续、非目标、待定问题、参考链接。
 

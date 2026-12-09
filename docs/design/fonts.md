@@ -41,6 +41,9 @@ a.gitFont(size)       // Git 面板
 - 每个函数把内置字号乘以该区域的百分比，标题、正文、caption 一起按比例变化，保持原有层级。
 - 正文（Markdown、对话输入框）从 `c.Theme().FontSize` 起算，再乘区域百分比；
   这样 MyGo 的系统字号缩放不会被覆盖。
+- 子代理任务/结果详情弹窗归属对话区域；“发送给子代理的任务”和“子代理返回的结果”标题
+  使用 `chatBodyFont(c) × 1.1` 并加粗，比 Markdown 正文大 10%，随对话百分比和系统字号一起变化，
+  不再复用固定 9 DIP 的 `sectionLabel`。
 - Git 面板例外：commit message 输入框与 Staged/Changes 行同为内置 10 DIP 基准，只乘 Git 百分比，
   一个设置管住整个面板的正文。
 - 右侧 `Tasks` 和 `Files` tab 与 Git 共用同一个 `gitFont` 缩放，包括任务行、Run/Stop 按钮、
@@ -62,7 +65,7 @@ a.gitFont(size)       // Git 面板
 | 区域 | 主要文件 | 覆盖内容 |
 |---|---|---|
 | Workspace list | `sidebar.go`、`saved.go` | 标题、分组、打开/存档会话行、筛选、展开/收起、侧栏底部 agent 状态 |
-| Conversation | `app.go`、`jump.go`、`scrollbottom.go`、`turntimer.go`、`attachments.go` | 用户/assistant/系统/错误消息、Markdown、thinking、tool card、plan、Took 行、跳转列表、Latest 和运行计时 |
+| Conversation | `app.go`、`jump.go`、`scrollbottom.go`、`turntimer.go`、`attachments.go`、`subagentdetail.go` | 用户/assistant/系统/错误消息、Markdown、thinking、tool card、plan、Took 行、跳转列表、Latest、运行计时与子代理任务/结果详情标题和正文 |
 | Input box | `composer.go`、`mentions.go`、`jump.go` | 输入框正文、附件/Jump/分支/mode/usage/model chip、模型面板、斜杠命令、@ 文件面板 |
 | Git panel | `gitpanel.go`、`gitgraph.go`、`filepanel.go`、`viewer.go` | 面板头、提交框、暂存/更改行、提交图、提交详情卡、共享查看卡片（Diff/View/Edit/Markdown）字号；Files 文件树和状态字母 |
 
@@ -82,5 +85,7 @@ a.gitFont(size)       // Git 面板
 
 - `internal/settings`：旧文件默认 100、四字段往返、缺字段补齐。
 - `internal/ui/fonts_test.go`：归一化/夹取、四个缩放函数、设置面板点击后落盘并在重启后恢复。
+- `internal/ui/subagentdetail_test.go`：中英文任务/结果标题比正文大 10%，80%/100%/150% 和系统字号缩放
+  立即作用于已打开的弹窗。
 - 手动检查：四个区域分别调到 80% 和 150%，确认侧栏行高、输入框、Git 图行高和 diff 不重叠；
   在 System/Light/Dark × 五个主题下各看一次。

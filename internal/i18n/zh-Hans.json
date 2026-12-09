@@ -350,7 +350,7 @@
  "Merged rows share one name across providers. Separate rows keep every full model value.": "合并后，不同供应商的同名模型共用一个名字和一行；分开显示时每个完整模型值各占一行。",
  "Mermaid diagram": "Mermaid 图表",
  "Message": "消息",
- "Messages, tool calls and Markdown in the chat.": "聊天中的消息、工具调用和 Markdown。",
+ "Messages, tool calls, Markdown and subagent task/result details.": "聊天中的消息、工具调用、Markdown 和子代理任务/结果详情。",
  "Model": "模型",
  "Model and reasoning effort the acp_gui_delegate tool starts its child pi with": "acp_gui_delegate 工具启动子 pi 时使用的模型与推理强度",
  "Model assignments": "模型分配",

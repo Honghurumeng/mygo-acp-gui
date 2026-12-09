@@ -105,7 +105,7 @@ func (a *App) subagentDetailDialog(c *mui.Context, chat *Chat) {
 				a.subagentDetailSection(c, T("Task sent to the subagent"), task,
 					T("No task content was recorded."))
 				mui.Column(c).Gap(4).Children(func() {
-					sectionLabel(c, T("Result returned by the subagent"))
+					a.subagentDetailHeading(c, T("Result returned by the subagent"))
 					switch {
 					case errorText != "":
 						dangerAlert(c, T("Error"), errorText)
@@ -128,12 +128,18 @@ func (a *App) subagentDetailDialog(c *mui.Context, chat *Chat) {
 	}
 }
 
+// subagentDetailHeading follows the conversation's body size, including the
+// system text scale, while keeping task and result headings slightly larger.
+func (a *App) subagentDetailHeading(c *mui.Context, title string) mui.Element {
+	return mui.Text(c, title).FontSize(a.chatBodyFont(c) * 1.1).Bold().TextColor(c.Theme().TextMuted)
+}
+
 // subagentDetailSection is one titled body of the dialog. The body is
 // rendered as Markdown because both prompts and replies often carry lists or
 // code fences.
 func (a *App) subagentDetailSection(c *mui.Context, title, body, empty string) {
 	mui.Column(c).Gap(4).Children(func() {
-		sectionLabel(c, title)
+		a.subagentDetailHeading(c, title)
 		if strings.TrimSpace(body) != "" {
 			markdown.View(c, body, &a.MD)
 			return

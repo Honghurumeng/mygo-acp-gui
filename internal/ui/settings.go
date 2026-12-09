@@ -136,7 +136,7 @@ func (a *App) fontSettings(c *mui.Context) {
 			T("Groups, conversations and saved sessions in the sidebar."),
 			&a.Fonts.WorkspaceList)
 		a.fontScaleRow(c, T("Conversation"),
-			T("Messages, tool calls and Markdown in the chat."),
+			T("Messages, tool calls, Markdown and subagent task/result details."),
 			&a.Fonts.Chat)
 		a.fontScaleRow(c, T("Input box"),
 			T("The message box, its chips and its menus."),
