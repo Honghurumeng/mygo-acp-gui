@@ -122,6 +122,7 @@ func DefaultQuickMessages() []QuickMessage {
 		{Title: "Review", Text: "审查当前改动中的 bug、边界情况以及缺失的测试。", BuiltIn: true},
 		{Title: "Write tests", Text: "为当前改动补充测试并运行。", BuiltIn: true},
 		{Title: "Fix tests", Text: "找出并修复失败的测试。", BuiltIn: true},
+		{Title: "Assistant mode", Text: "当前的任务比较复杂，由你来进行规划，分配子代理进行探索和执行，对执行结果的疑问由子代理进行查证和修复，最后生成一个报告列表，告诉用户自己如何拆解任务，执行结果怎么样，遇到了什么问题是怎么解决的。", BuiltIn: true},
 	}
 }
 
@@ -538,8 +539,10 @@ func decodeQuickMessages(raw json.RawMessage, problems *[]error) []QuickMessage 
 		} else {
 			title := strings.Join(strings.Fields(message.Title), " ")
 			text := strings.TrimSpace(message.Text)
+			// A new built-in need not have an English legacy prompt.
+			legacyText, hasLegacyText := legacyQuickMessages[title]
 			for _, builtIn := range DefaultQuickMessages() {
-				if title == builtIn.Title && (text == builtIn.Text || text == legacyQuickMessages[title]) {
+				if title == builtIn.Title && (text == builtIn.Text || hasLegacyText && text == legacyText) {
 					message = builtIn
 					break
 				}

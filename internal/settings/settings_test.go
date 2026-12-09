@@ -585,6 +585,26 @@ func TestDisabledWebhookIsNotValidated(t *testing.T) {
 	}
 }
 
+func TestDefaultQuickMessagesIncludesAssistantMode(t *testing.T) {
+	want := QuickMessage{
+		Title:   "Assistant mode",
+		Text:    "当前的任务比较复杂，由你来进行规划，分配子代理进行探索和执行，对执行结果的疑问由子代理进行查证和修复，最后生成一个报告列表，告诉用户自己如何拆解任务，执行结果怎么样，遇到了什么问题是怎么解决的。",
+		BuiltIn: true,
+	}
+	count := 0
+	for _, message := range DefaultQuickMessages() {
+		if message.Title == want.Title {
+			count++
+			if message != want {
+				t.Errorf("assistant mode = %+v, want %+v", message, want)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("assistant mode entries = %d, want 1", count)
+	}
+}
+
 func TestQuickMessagesDefaultForOlderFilesAndRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"version": 1, "lastAgent": "pi"}`), 0o600); err != nil {
@@ -682,26 +702,31 @@ func TestLegacyEnglishQuickMessagesAreUpgraded(t *testing.T) {
 }
 
 func TestLegacyQuickMessagesOnlyMarkUnchangedBuiltIns(t *testing.T) {
+	type testCase struct {
+		name           string
+		message        QuickMessage
+		explicitCustom bool
+		want           QuickMessage
+	}
 	for _, builtIn := range DefaultQuickMessages() {
 		customCopy := builtIn
 		customCopy.BuiltIn = false
-		english := QuickMessage{Title: builtIn.Title, Text: legacyQuickMessages[builtIn.Title]}
 		renamed := QuickMessage{Title: "My " + builtIn.Title, Text: builtIn.Text}
-		renamedEnglish := QuickMessage{Title: renamed.Title, Text: english.Text}
 		edited := QuickMessage{Title: builtIn.Title, Text: "My own prompt."}
-		cases := []struct {
-			name           string
-			message        QuickMessage
-			explicitCustom bool
-			want           QuickMessage
-		}{
+		cases := []testCase{
 			{"Chinese built-in", customCopy, false, builtIn},
-			{"English built-in", english, false, builtIn},
 			{"renamed Chinese", renamed, false, renamed},
-			{"renamed English", renamedEnglish, false, renamedEnglish},
 			{"edited text", edited, false, edited},
 			{"explicit custom Chinese copy", customCopy, true, customCopy},
-			{"explicit custom English copy", english, true, english},
+		}
+		if legacyText, ok := legacyQuickMessages[builtIn.Title]; ok {
+			english := QuickMessage{Title: builtIn.Title, Text: legacyText}
+			renamedEnglish := QuickMessage{Title: renamed.Title, Text: legacyText}
+			cases = append(cases,
+				testCase{"English built-in", english, false, builtIn},
+				testCase{"renamed English", renamedEnglish, false, renamedEnglish},
+				testCase{"explicit custom English copy", english, true, english},
+			)
 		}
 		for _, tc := range cases {
 			t.Run(builtIn.Title+"/"+tc.name, func(t *testing.T) {
@@ -771,6 +796,8 @@ func TestQuickMessagesDropBlankTextAndFillMissingTitle(t *testing.T) {
 	document := `{"version": 1, "quickMessages": [
 		{"title": "  Keep   this  ", "text": "  message text  "},
 		{"title": "No text", "text": "   "},
+		{"title": "Assistant mode", "text": "   "},
+		{"title": "Assistant mode"},
 		{"title": "   ", "text": "first line\nsecond line"},
 		{"text": "` + strings.Repeat("a", 50) + `"}
 	]}`

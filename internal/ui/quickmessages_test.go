@@ -364,8 +364,8 @@ func TestRestoreQuickMessagesKeepsCustomEditAtNewIndex(t *testing.T) {
 // English titles kept in the catalog.
 func TestBuiltInQuickMessagesAreChinese(t *testing.T) {
 	messages := settings.DefaultQuickMessages()
-	if len(messages) != 6 {
-		t.Fatalf("built-in quick messages = %d, want 6", len(messages))
+	if len(messages) != 7 {
+		t.Fatalf("built-in quick messages = %d, want 7", len(messages))
 	}
 	for _, message := range messages {
 		if !message.BuiltIn {
@@ -380,14 +380,27 @@ func TestBuiltInQuickMessagesAreChinese(t *testing.T) {
 	}
 	t.Cleanup(func() { i18n.Set(i18n.English) })
 	i18n.Set(i18n.English)
-	if got := quickMessageTitle(messages[0]); got != "Continue" {
-		t.Errorf("English title = %q, want the key itself", got)
+	for _, message := range messages {
+		if got := quickMessageTitle(message); got != message.Title {
+			t.Errorf("English title = %q, want the key %q", got, message.Title)
+		}
 	}
 	i18n.Set(i18n.Chinese)
-	if got := quickMessageTitle(messages[0]); got != "继续" {
-		t.Errorf("Chinese title = %q, want 继续", got)
+	chineseTitles := map[string]string{
+		"Continue":       "继续",
+		"Summarize":      "总结",
+		"Explain":        "解释",
+		"Review":         "审查",
+		"Write tests":    "写测试",
+		"Fix tests":      "修测试",
+		"Assistant mode": "助理模式",
 	}
-	for _, title := range []string{"Continue", "Settings", "我的提示"} {
+	for _, message := range messages {
+		if got, want := quickMessageTitle(message), chineseTitles[message.Title]; got != want {
+			t.Errorf("Chinese title for %q = %q, want %q", message.Title, got, want)
+		}
+	}
+	for _, title := range []string{"Continue", "Assistant mode", "助理模式", "Settings", "我的提示"} {
 		if got := quickMessageTitle(settings.QuickMessage{Title: title}); got != title {
 			t.Errorf("custom title = %q, want the unchanged %q", got, title)
 		}
