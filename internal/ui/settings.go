@@ -24,6 +24,7 @@ func (a *App) openSettings() {
 	a.NotificationTestNotice = ""
 	a.WebhookNotice = ""
 	a.resetQuickMessageDraft()
+	a.loadOneOffDraft()
 	a.loadAgyProviderDraft()
 	a.SettingsOpen = true
 }

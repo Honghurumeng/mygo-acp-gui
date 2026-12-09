@@ -110,6 +110,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。
+- `One-off tasks` 分类只保留 OpenAI / Anthropic / Gemini 请求格式、URL、API Key 和手填模型 ID，显式保存或清除；思考块总结按所选原生格式直接请求 API，无 pi/Node/模型探测/本地转换桥。结果不保存，成功用量记在顶层 `oneOffs` 并归属 `oneoff`（用量表显示一次性任务），旧 pi 用量保留原归属。详见 [one-off.md](one-off.md)。
 - `Quick messages` 分类新增、编辑、删除自定义快捷消息；内置项显示 `Built-in` 标记、不可编辑，但可以删除。恢复内置消息只替换带标记的内置项，不改动自定义消息或其未保存草稿。表单要求标题和内容都非空，保存后立即出现在 composer 的消息列表中并写入 `settings.json`。表单里的消息输入框高度可由用户拖动（见下方快捷消息一节）。
 - 开关改动立即生效并写入 `settings.json`；测试按钮发送一条标题为 `ACP GUI` 的桌面通知，不依赖窗口焦点，用于检查系统通知权限。通知关闭时测试按钮禁用，并提示先开启。
 - `Dock badge` 开关与系统通知开关并列，独立持久化；切换后立即重算或清空角标。默认开启，不依赖通知开关。

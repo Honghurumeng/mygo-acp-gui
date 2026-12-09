@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/reed/acp-gui/internal/agyprovider"
+	"github.com/reed/acp-gui/internal/oneshot"
 )
 
 func TestLoadMissingFileReturnsDefaults(t *testing.T) {
@@ -52,7 +54,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		ViewerWidth:         720,
 		Notifications:       true,
 		DockBadge:           true,
-		OneOff:              OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"},
+		OneOff: OneOff{Protocol: oneshot.ProtocolOpenAI, BaseURL: "https://api.example.com/v1",
+			APIKey: "one-off-key", Model: "deepseek/deepseek-v4.1-flash"},
 		AgyProvider: agyprovider.Config{
 			Enabled:  true,
 			APIKey:   "key-123",
@@ -125,16 +128,66 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 func TestOneOffNormalizesWhitespace(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	store := Open(path)
-	if err := store.Save(File{Version: CurrentVersion, OneOff: OneOff{Model: "  command/deepseek-v4.1-flash  ", Thinking: "  high  "}}); err != nil {
+	if err := store.Save(File{Version: CurrentVersion, OneOff: OneOff{
+		Protocol: " OpenAI ", BaseURL: "  https://api.example.com/v1///?channel=work/  ",
+		APIKey: "  secret  ", Model: "  deepseek/deepseek-v4.1-flash  ",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := OneOff{Model: "command/deepseek-v4.1-flash", Thinking: "high"}
+	want := OneOff{Protocol: oneshot.ProtocolOpenAI, BaseURL: "https://api.example.com/v1?channel=work/",
+		APIKey: "secret", Model: "deepseek/deepseek-v4.1-flash"}
 	if got.OneOff != want {
 		t.Fatalf("oneOff = %+v, want %+v", got.OneOff, want)
+	}
+}
+
+func TestOneOffLoadsLegacyPiModelWithoutGuessingEndpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"theme":"nord","oneOff":{"model":"command/deepseek-v4.1-flash","thinking":"high"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := Open(path)
+	file, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Theme != "nord" || file.OneOff != (OneOff{Model: "command/deepseek-v4.1-flash"}) {
+		t.Fatalf("legacy settings changed: %+v", file)
+	}
+	if err := file.OneOff.Validate(); !errors.Is(err, oneshot.ErrNotConfigured) {
+		t.Fatalf("legacy config must require an explicit endpoint: %v", err)
+	}
+	if err := store.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "thinking") {
+		t.Fatal("removed pi thinking field survived saving")
+	}
+}
+
+func TestOneOffClearOmitsConfiguration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	if err := store.Save(File{OneOff: OneOff{BaseURL: "https://api.example.com/v1", APIKey: "removed-key", Model: "model"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(File{}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "oneOff") || strings.Contains(string(data), "removed-key") {
+		t.Fatal("cleared configuration or credential survived saving")
 	}
 }
 

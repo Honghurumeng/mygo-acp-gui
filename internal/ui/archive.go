@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/reed/acp-gui/internal/acp"
-	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/session"
@@ -844,13 +843,13 @@ func (a *App) hiddenArchivedCount() int {
 // thinking-block summary. The call ran outside every session, so its row goes
 // to the archive's top level (OneOffs) instead of a Session: there is no
 // session id, no user turn and no workspace to attach it to, and the sidebar
-// must not grow a saved session for a button click. chat may be nil when no
-// chat is open; the ledger does not depend on one.
+// must not grow a saved session for a button click. Direct API calls use a
+// dedicated usage identity; older pi one-off rows retain their original agent.
 //
 // The id is generated per run, so the ledger stays idempotent even if the same
 // save is written twice. A run that reported no tokens at all is left out
 // rather than stored as a zero row the panel would have to filter.
-func (a *App) recordOneOff(chat *Chat, job string, result oneshot.Result, startedAt time.Time) {
+func (a *App) recordOneOff(job string, result oneshot.Result, startedAt time.Time) {
 	tokens := oneOffTokensArchive(result.Tokens)
 	if tokens == nil {
 		return
@@ -872,7 +871,7 @@ func (a *App) recordOneOff(chat *Chat, job string, result oneshot.Result, starte
 	a.ArchivedOneOffs = append(a.ArchivedOneOffs, archive.OneOff{
 		ID:         key,
 		Kind:       strings.TrimSpace(job),
-		AgentID:    agent.PiID,
+		AgentID:    oneOffUsageAgentID,
 		Model:      oneOffModelValue(result),
 		StartedAt:  stamp.UTC().Format(time.RFC3339Nano),
 		DurationMs: duration,
@@ -881,17 +880,15 @@ func (a *App) recordOneOff(chat *Chat, job string, result oneshot.Result, starte
 	a.saveArchive()
 }
 
-// oneOffModelValue is the full "provider/model" the run actually used. A pi
-// build that already reports a prefixed model keeps it instead of gaining a
-// doubled prefix. An empty model stays empty: a one-off call has no session to
-// fall back to, and the panel shows "unknown" rather than borrowing a model
-// from a session the call never belonged to.
+// oneOffModelValue is the full "protocol/model" the API run actually used. An
+// already-prefixed model keeps its value instead of gaining a doubled prefix.
+// An empty model stays empty: there is no session model to fall back to.
 func oneOffModelValue(result oneshot.Result) string {
 	provider := strings.TrimSpace(result.Provider)
 	model := strings.TrimSpace(result.Model)
 	switch {
 	case model == "":
-		return provider
+		return ""
 	case provider == "", strings.HasPrefix(model, provider+"/"):
 		return model
 	default:
@@ -899,10 +896,9 @@ func oneOffModelValue(result oneshot.Result) string {
 	}
 }
 
-// oneOffTokensArchive keeps the counters a one-off reported. pi counts
-// reasoning inside output, so the thought counter is a detail here and Total is
-// never input+output+thought: when pi did not report a total, the counters are
-// summed without it.
+// oneOffTokensArchive keeps the native API counters normalized by oneshot.
+// Output already includes reasoning, so Thought remains a detail and is never
+// added again when a missing total is filled from the disjoint counters.
 func oneOffTokensArchive(tokens oneshot.Tokens) *archive.Tokens {
 	out := &archive.Tokens{
 		Total:       max(tokens.Total, 0),

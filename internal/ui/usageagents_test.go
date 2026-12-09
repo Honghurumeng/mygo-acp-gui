@@ -142,6 +142,24 @@ func TestUsageAgentUsageTracksDayAndMonth(t *testing.T) {
 	}
 }
 
+func TestUsageAgentUsageDirectAPIsDoNotCountAsPi(t *testing.T) {
+	app, tt := newOneOffSettingsApp(t)
+	seedUsageTurns(t, app, usageTurn{agent: agent.PiID, model: "pi/model", input: 100, output: 10})
+	stamp := time.Now().Format(time.RFC3339Nano)
+	app.ArchivedOneOffs = []archive.OneOff{
+		{ID: "legacy-pi", AgentID: agent.PiID, Model: "old/model", StartedAt: stamp,
+			Tokens: &archive.Tokens{Total: 22, Input: 20, Output: 2}},
+		{ID: "native-openai", AgentID: oneOffUsageAgentID, Model: "openai/vendor/model", StartedAt: stamp,
+			Tokens: &archive.Tokens{Total: 44, Input: 40, Output: 4}},
+		{ID: "native-anthropic", AgentID: oneOffUsageAgentID, Model: "anthropic/model", StartedAt: stamp,
+			Tokens: &archive.Tokens{Total: 55, Input: 50, Output: 5}},
+	}
+	app.saveArchive()
+	usageOpened(t, app, tt)
+	assertUsageAgentRow(t, tt, agent.PiID, usage.Tokens{Turns: 1, OneOffRuns: 1, Input: 120, Output: 12}, "—")
+	assertUsageAgentRow(t, tt, oneOffUsageAgentID, usage.Tokens{OneOffRuns: 2, Input: 90, Output: 9}, "—")
+}
+
 func TestUsageAgentUsageLocalizedNamesAndEmptyStates(t *testing.T) {
 	for _, language := range []string{i18n.English, i18n.Chinese} {
 		t.Run(language, func(t *testing.T) {
@@ -153,6 +171,7 @@ func TestUsageAgentUsageLocalizedNamesAndEmptyStates(t *testing.T) {
 			for id, want := range map[string]string{
 				" pi ": "pi", agent.CommandCodeID: "Command Code", agent.CodexID: "Codex",
 				agent.OpenCodeID: "OpenCode", agent.AgyID: "Antigravity", " custom ": "custom", " ": T("Unknown"),
+				oneOffUsageAgentID: T("One-off tasks"),
 			} {
 				if got := usageAgentName(id); got != want {
 					t.Errorf("usageAgentName(%q) = %q, want %q", id, got, want)

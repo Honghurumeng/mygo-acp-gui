@@ -142,7 +142,7 @@ func TestButtonStyleTranslationsAndActions(t *testing.T) {
 						mui.Icon(c, settingsIcon).Size(14, 14)
 					})
 					copyButton(c, "translated copy action")
-					settingsHeading(c, T("Custom provider"), T("Using pi's default model"))
+					settingsHeading(c, T("Custom provider"), T("Save one-off settings"))
 				})
 			}, 240, 360)
 			// MyGo AccessSelected delegates to Checked. Radios report Checked

@@ -45,7 +45,7 @@ MyGo 原生窗口 (Go + ui)
   internal/session/        进程组 + ACP 会话生命周期 + update/permission 分发；Shared 单进程多会话视图（OpenCode，见 multi-session.md）
   internal/settings/       settings.json 读写、容错与原子落盘（已实现）
   internal/archive/        sessions.json 本地会话存档（agent/session 关系、show/showName、最近上下文用量、累计 token、每回合 token 与模型、子代理运行、不属于任何会话的一次性任务用量）
-  internal/oneshot/       一次性任务的一次性 pi 调用（`pi --mode json`，不走 ACP；取最后一条 assistant 文本与 usage，见 one-off.md）
+  internal/oneshot/        一次性任务直接请求 OpenAI / Anthropic / Gemini 原生 HTTP API（无 agent / ACP / 协议转换；取正文与 usage，见 one-off.md）
   internal/usage/          用量数据层：只读 archive 的用户回合/子代理/一次性 token，构建完整月/年日历 Series、分组/模型合并与估算花费；usage.json v2 只存价格/分组/显式 modelGroups/显示设置（见 usage.md）
   internal/files/          workspace 文件树、文本读取/保存与新建/重命名/移动/删除（不经过 shell）
   internal/logs/           每个 agent 的滚动日志文件（已实现）
@@ -80,7 +80,7 @@ MyGo 原生窗口 (Go + ui)
 
 ```
 启动 app
-  → internal/settings 读取 PathUserData/settings.json（上次 agent/工作区、外观/主题、分区字号、左右分栏宽度、查看卡片宽度、路径覆盖、Antigravity 供应商）
+  → internal/settings 读取 PathUserData/settings.json（上次 agent/工作区、外观/主题、分区字号、左右分栏宽度、查看卡片宽度、路径覆盖、Antigravity 供应商、一次性任务 API）
   → internal/archive 读取 PathUserData/sessions.json，立即按 cwd 展示已保存会话（不等 agent）
   → internal/usage 读 PathUserData/usage.json v2 的价格/分组/显式分配/显示设置，只读 sessions.json 的 userTurns/subagents/oneOffs 构建本月/本年用量图，入口在侧栏 Settings 下方（见 usage.md）
   → internal/agent.ResolveEnvironment（环境变量 > settings paths > 登录 shell；node/pi/command-code/codex/opencode/agy 绝对路径）
@@ -97,7 +97,7 @@ MyGo 原生窗口 (Go + ui)
   → session/prompt（文本 + 图片；@ 文件以路径文本出现）
   → session/update → 所属 *Chat → Window.Update → root / subagent markdown / tool / plan / usage
   → prompt 结果 usage → 写进 sessions.json 对应用户回合的 tokens/model（用量面板据此汇总；会话累计另存，不重复计算）
-  → 思考块总结（一次性任务）→ oneshot.RunResult（`pi --mode json`，不走 ACP）→ 写进 sessions.json 顶层 oneOffs[]
+  → 思考块总结（一次性任务）→ oneshot.RunResult（直连所选格式的原生 API，不走 ACP / 转换桥）→ 成功用量写进 sessions.json 顶层 oneOffs[]（agentId=oneoff）
   → session/set_config_option / set_mode
   → 点击存档行 → 按记录里的 agent + sessionId 执行 session/load 重放历史；cwd 不同则新建进程
   → 右侧 Git 面板 → 异步探测 workspace 仓库 → status/log 展示与 stage/commit/fetch/pull/push
@@ -201,7 +201,7 @@ pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`
 存储在 `mygo.App.Path(mygo.PathUserData)`：
 
 ```
-settings.json        lastAgent、lastWorkspace、workspaces、removedWorkspaces、lastSelections（每个 agent 的模型/thinking/mode）、appearance、theme、fonts、viewerWidth、sidebarWidth、rightPanelWidth、notifications、dockBadge、webhook（飞书通知）、paths 覆盖、agyProvider（可选 Gemini 兼容网关）
+settings.json        lastAgent、lastWorkspace、workspaces、removedWorkspaces、lastSelections（每个 agent 的模型/thinking/mode）、appearance、theme、fonts、viewerWidth、sidebarWidth、rightPanelWidth、notifications、dockBadge、webhook（飞书通知）、paths 覆盖、agyProvider（可选供应商网关）、oneOff（独立原生 API 的 protocol/baseURL/apiKey/model）
 agy-provider.env    agyProvider 生成的 0600 env 文件（AGY_ACP_ENABLE_GATEWAY_AUTH / AGY_LLM_GATEWAY_URL / AGY_LLM_GATEWAY_API_KEY / AGY_LLM_GATEWAY_HEADERS / 额外变量）
 sessions.json        唯一用量账本及本地会话存档：agentId、sessionId、cwd、title、showName、show、会话时间、用户消息发送时间/运行时间/token/模型、子代理运行、最近一次上下文用量；顶层还存不属于任何会话的一次性任务用量（oneOffs）
 usage.json           v2 用量设置：prices、groups（保留旧 Models 规则）、modelGroups（完整模型显式分配/取消）、mergeModels、period（month/year）；不存 token 数字
@@ -212,15 +212,16 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 
 `settings.json` 由 `internal/settings` 读写：
 
-- 结构：`{version, lastAgent, lastWorkspace, workspaces, removedWorkspaces, lastSelections, appearance, theme, language, fonts, viewerWidth, sidebarWidth, rightPanelWidth, notifications, dockBadge, webhook:{enabled,feishuURL,skipPermission,skipFinished}, paths:{shell,node,pi,commandCode,codex,openCode,agy}, agyProvider:{enabled,baseURL,apiKey,headers,extraEnv}}`。`workspaces` 保留全部已知目录（含软删除项），`removedWorkspaces` 是软删除标记，二者都按侧栏顺序保存；`lastSelections` 按 agent ID 保存 `{configOptions:{id:value}, mode}`（模型、thinking、其他 select 和 session mode，见 [features.md](features.md)）；`appearance`/`theme` 缺省为 `system`/`default`（见 [themes.md](themes.md)）；`language` 缺省为空（跟随系统），可选 `system`/`en`/`zh-Hans`（见 [i18n.md](i18n.md)）；`notifications` 和 `dockBadge` 缺省为 true，显式 false 会持久化；`sidebarWidth`/`rightPanelWidth` 是拖动后的左右分栏宽度，缺省 0 表示内置宽度（292/300 DIP，见 [layout.md](layout.md)）。
-- 保存时机：切换会话、选择 agent/目录/model/thinking/mode、添加/移除/恢复工作区、切换设置面板里的语言/外观/主题/系统通知/Dock 角标、修改飞书 Webhook 开关/地址/事件、保存 Antigravity 供应商、Connect 校验成功、退出。写入是原子的（同目录临时文件 + rename，0600），父目录不存在时创建。
+- 结构：`{version, lastAgent, lastWorkspace, workspaces, removedWorkspaces, lastSelections, appearance, theme, language, fonts, viewerWidth, sidebarWidth, rightPanelWidth, notifications, dockBadge, webhook:{enabled,feishuURL,skipPermission,skipFinished}, paths:{shell,node,pi,commandCode,codex,openCode,agy}, agyProvider:{enabled,baseURL,apiKey,headers,extraEnv}, oneOff:{protocol,baseURL,apiKey,model}}`。`workspaces` 保留全部已知目录（含软删除项），`removedWorkspaces` 是软删除标记，二者都按侧栏顺序保存；`lastSelections` 按 agent ID 保存 `{configOptions:{id:value}, mode}`（模型、thinking、其他 select 和 session mode，见 [features.md](features.md)）；`appearance`/`theme` 缺省为 `system`/`default`（见 [themes.md](themes.md)）；`language` 缺省为空（跟随系统），可选 `system`/`en`/`zh-Hans`（见 [i18n.md](i18n.md)）；`notifications` 和 `dockBadge` 缺省为 true，显式 false 会持久化；`sidebarWidth`/`rightPanelWidth` 是拖动后的左右分栏宽度，缺省 0 表示内置宽度（292/300 DIP，见 [layout.md](layout.md)）。
+- 保存时机：切换会话、选择 agent/目录/model/thinking/mode、添加/移除/恢复工作区、切换设置面板里的语言/外观/主题/系统通知/Dock 角标、修改飞书 Webhook 开关/地址/事件、保存 Antigravity 供应商、保存/清除一次性任务 API 设置、Connect 校验成功、退出。写入是原子的（同目录临时文件 + rename，0600），父目录不存在时创建。
 - `webhook` 是可选的通知通道：只向用户填写的飞书自定义机器人地址发一张 1.0 结构卡片（事件标题配色 + 会话名 + 本轮提问或截断正文 + `agent · workspace · 时间` 页脚），可填写 `签名校验` 的密钥给每次请求签名；不重试、不排队，失败只写设置面板的 notice；地址在加载和发送前校验（https + `/open-apis/bot/v2/hook/`），非法时只警告、保留原值。详见 [webhook.md](webhook.md)。
 - 加载容错：文件缺失用默认值；JSON 损坏、相对路径、未来版本只产生警告（标题栏/侧栏显示），其余字段照常使用，绝不阻塞启动。
 - 路径优先级：`ACP_GUI_*` 环境变量 > `settings.json` 的 `paths` > 登录 shell 解析。显式覆盖无效时保留 shell 结果并警告，不会把可用的路径清空。
 - Codex 使用 CLI 自己的供应商与模型配置；旧版 `codexProvider` 设置会被忽略并在下次保存时移除，旧的模型 catalog 文件不再被引用。详见 [codex.md](codex.md)。
 - `agyProvider` 不读写 `agy` 自己的登录和 settings.json；`protocol`/`streaming`/`tools`/`baseURL`/`apiKey`/`headers`/`modelEntries`/额外变量保存在 0600 的 settings.json 中，并原子生成 `<data>/agy-provider.env`（0600），关闭供应商或清空字段时删除。`modelEntries.reasoning` 是每模型的固定推理值，由用户手动输入，留空不覆盖；旧 `reasoningMapping` / `levels` 仅用于迁移，规范化后清除。应用注入 `AGY_ACP_ENABLE_GATEWAY_AUTH=1` 与 `AGY_LLM_GATEWAY_*`，并在 initialize 后调用 ACP `authenticate("gateway")`；模型列表来自网关 `/v1beta/models`（有 `modelEntries` 时由桥直接返回）。子进程环境只在启动时注入，但已连接的桥会话在下一次请求使用保存后的配置；关闭供应商时，已有桥地址保留到应用退出供旧会话使用；切换协议或清空模型列表不绕过桥。安装的 agy 帮助里列出 `--env-file` 时再按位置附加 `agy --env-file <path> acp` 或 `agy acp --env-file <path>`（帮助探测按路径+版本缓存、2 秒超时，超时按不支持处理）。非法 Base URL、请求头、推理值格式或额外变量在加载时警告并禁用该条，保存时拒绝。详见 [agy.md](agy.md)。
+- `oneOff` 是一次性任务的独立 API 配置：表单参考 agy 供应商的显式保存/密码框，只保留请求格式、URL、Key 和模型。OpenAI Chat Completions / Anthropic Messages / Gemini generateContent 各自直接 HTTP 请求，不依赖 pi/Node、模型目录或本地协议转换桥；不读 agent 的凭据、不生成 env 文件。旧 `thinking` 字段忽略，旧模型保留文字但需用户补 URL 和正确 API 模型；清除设置不删历史用量。详见 [one-off.md](one-off.md)。
 - 保存最后一次状态（当前会话的 agent/工作区）、每个 agent 的模型/thinking/mode、侧栏工作区列表和每个工作区的折叠状态；不保存会话布局、图片草稿或消息。
-- 会话索引单独放在 `sessions.json`，由 `internal/archive` 读写：`{version, sessions:[{agentId,sessionId,cwd,title,showName,createdAt,updatedAt,userTurns:[{number,sentAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite},model}],subagents:[{id,parentTurn,model,status,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}],usage:{used,size,cost:{amount,currency}},tokens:{total,input,output,thought,cachedRead,cachedWrite},show}], oneOffs:[{id,kind,agentId,model,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}]}`。`(agentId, sessionId)` 唯一；`show=false` 是软删除，`showName` 是本地重命名；`userTurns` 按用户轮次保存本地发送时间和该轮运行时间（prompt 发送到结果返回），供 Jump 和会话流在 `session/load` 重放后显示。pi 的 fork 回放会带每条消息的发送时间；Command Code 和旧 bundle 没有时间元数据，退回本地 `userTurns`（ACP 本身不提供消息时间或耗时）。`userTurns` 每行还带该回合的 `tokens` 与运行的 `model`，用量面板只读这些行，按本地日/月与分组或未分组模型汇总（见 [usage.md](usage.md)）。`subagents` 是已到终态的子代理运行的用量（pi 在 plan 的 `_meta.piAcp.subagent` 里上报，`id` 是 producer 的幂等键，`startedAt` 取父回合发送时间或本机启动时刻），面板把它的 token 按自己的 `model` 并入同名行、只计子代理次数不计回合（见 [pi-subagent.md](pi-subagent.md)）。顶层 `oneOffs` 是跑在任何会话之外的一次性任务调用（设置里的 One-off tasks，目前只有思考块总结；`kind` 说明是哪种任务，`id` 是每次运行的幂等键），它不属于任何会话，所以不放进 `Session`：既无 sessionId 也无用户回合序号，面板按它的 `provider/model` 并入同名行、只计 `OneOffRuns` 不计回合（见 [one-off.md](one-off.md)）。`model` 是会话最近一次报告 usage 时的模型值。`usage` 是最近一次 `usage_update` 的上下文快照；agent 在 `session/load` 时通常不重放 usage，所以重启后先用它显示上下文环，新报告到达后覆盖。`tokens` 是会话 token 总量：pi 通过 `usage_update._meta.piAcp.sessionTokens` 报告权威 session 统计时整体覆盖；其它 agent 把每轮 `PromptResponse.usage` 相加作为兜底。`session/load` 不重放这些报告，重启后同样先用存档恢复 composer 上下文环上的会话 token 合计。
+- 会话索引单独放在 `sessions.json`，由 `internal/archive` 读写：`{version, sessions:[{agentId,sessionId,cwd,title,showName,createdAt,updatedAt,userTurns:[{number,sentAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite},model}],subagents:[{id,parentTurn,model,status,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}],usage:{used,size,cost:{amount,currency}},tokens:{total,input,output,thought,cachedRead,cachedWrite},show}], oneOffs:[{id,kind,agentId,model,startedAt,durationMs,tokens:{total,input,output,thought,cachedRead,cachedWrite}}]}`。`(agentId, sessionId)` 唯一；`show=false` 是软删除，`showName` 是本地重命名；`userTurns` 按用户轮次保存本地发送时间和该轮运行时间（prompt 发送到结果返回），供 Jump 和会话流在 `session/load` 重放后显示。pi 的 fork 回放会带每条消息的发送时间；Command Code 和旧 bundle 没有时间元数据，退回本地 `userTurns`（ACP 本身不提供消息时间或耗时）。`userTurns` 每行还带该回合的 `tokens` 与运行的 `model`，用量面板只读这些行，按本地日/月与分组或未分组模型汇总（见 [usage.md](usage.md)）。`subagents` 是已到终态的子代理运行的用量（pi 在 plan 的 `_meta.piAcp.subagent` 里上报，`id` 是 producer 的幂等键，`startedAt` 取父回合发送时间或本机启动时刻），面板把它的 token 按自己的 `model` 并入同名行、只计子代理次数不计回合（见 [pi-subagent.md](pi-subagent.md)）。顶层 `oneOffs` 是跑在任何会话之外的一次性任务调用（设置里的 One-off tasks，目前只有思考块总结；`kind` 说明是哪种任务，`id` 是每次运行的幂等键），它不属于任何会话，所以不放进 `Session`：既无 sessionId 也无用户回合序号，新 API 调用按 `protocol/model` 并入同名行、`agentId=oneoff` 显示为一次性任务，旧 pi 调用保留 `provider/model` 和原归属；只计 `OneOffRuns` 不计回合（见 [one-off.md](one-off.md)）。`model` 是会话最近一次报告 usage 时的模型值。`usage` 是最近一次 `usage_update` 的上下文快照；agent 在 `session/load` 时通常不重放 usage，所以重启后先用它显示上下文环，新报告到达后覆盖。`tokens` 是会话 token 总量：pi 通过 `usage_update._meta.piAcp.sessionTokens` 报告权威 session 统计时整体覆盖；其它 agent 把每轮 `PromptResponse.usage` 相加作为兜底。`session/load` 不重放这些报告，重启后同样先用存档恢复 composer 上下文环上的会话 token 合计。
 - 存档写入时机：session/new、load 成功，标题/轮次/上下文用量/累计 token 更新，重命名、删除/恢复。启动只读存档，且不会从存档补建 workspace；discovery 完成后，每个 ready agent 在后台自动调一次 `session/list` 合并（`cwd: null` 表示全部工作区并走完分页；有已连接进程时复用，否则临时 spawn；失败下次连接重试），之后该 agent 连接成功时再补一次。合并只保留 cwd 属于已添加 workspace 的会话，且绝不覆盖 `show/showName`。`session_info_update.title` 会立即写入存档；启动读存档时会把旧版本用首条 user 消息生成的图片临时路径标题清洗成正文或 `[Image]`，并把超过 15 个 rune 的 `title`/`showName` 截断（`internal/ui/title.go`，含 `…`、按 rune 切分），避免侧栏、标题栏和通知副标题被超长标题撑开。新增 workspace 时按该 cwd 过滤同步一次。文件为原子写入、0600；损坏 JSON 只在侧栏提示，不阻塞启动。
 - 用量设置单独放在 `usage.json`，由 `internal/usage` 读写：`{version:2, prices, groups, modelGroups, mergeModels, period}`，0600 原子保存；默认 Merge=true、period=month，旧 today/7d/30d/all 和未知范围迁移到 month，旧 days 不导入，坏设置不影响 archive 账本。`modelGroups` 以去首尾空白、转小写的完整模型值为 key，空值是显式未分组、优先于旧通配规则；完整模型列表从全历史用量生成，不受图表 period/分组过滤。
   组改名迁移显式成员和精确价格 key；删除不删账本，并显式取消当前已记录的旧通配成员，保留其它组的旧 Models 规则。价格仍共用完整值/裸名/组名的旧 key 命名空间，UI 拒绝创建/改名到独立价格占用的组名；取价顺序是完整值 → 分组 → 裸名。价格编辑只在模型分组内提供；四费率必须有限非负，组价可清零移除而保留组。已有独立模型价格继续读取和保存，不提供独立增删改 UI；thought 已含在 output，不重复计数/收费。
@@ -245,6 +246,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - 不声明 `fs/*`、`terminal/*` 能力；未知 agent→client 请求一律拒绝。
 - 本地存档含 cwd 和 session id，只写用户数据目录（0600），不上传、不跨设备同步。
 - 唯一的出站通知是用户自己填的飞书 Webhook（`settings.json` 的 `webhook`）：地址含 token、签名密钥也是凭据，都存 0600 文件、不进日志；卡片只发事件标题 + 截断正文 + agent/workspace 末级目录，不发完整 transcript、绝对路径或模型凭据，不内置地址、不做发现。
+- 一次性任务仅向用户填写的原生 API 发送固定提示和选中的思考文本；Key 用对应协议请求头，保存在本应用的 0600 settings.json，不进日志/会话账本。请求 60 秒超时、body 8 MiB 上限、错误脱敏、禁止重定向；不使用 agent 登录或上传整个会话/工作区。
 - 不管登录与模型可用性：不检测凭据/配额，不代跑登录命令，不在应用内打开终端。
 - 不管理 Node 运行时（不捆绑、不安装、不升级），只定位用户已有的 Node。
 - Git 面板只调用用户已有的 git，不经过 shell、不代登录、不弹出凭据提示；不执行 force push / hard reset / clean。
@@ -259,6 +261,7 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - [OpenCode 集成](opencode.md)
 - [Codex 集成](codex.md)
 - [会话能力与 UI](features.md)
+- [一次性任务原生 API](one-off.md)
 - [用量日历图与独立设置](usage.md)
 - [飞书 Webhook 通知](webhook.md)
 - [UI 组件库](components.md)

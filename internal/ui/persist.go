@@ -10,9 +10,9 @@ import (
 // persistSettings writes the last agent, workspace and MCP defaults. It is
 // called from UI events and again on shutdown, and does nothing when the app
 // was started without a data directory (tests, portable runs).
-func (a *App) persistSettings() {
+func (a *App) persistSettings() error {
 	if a.settings == nil {
-		return
+		return nil
 	}
 	file := settings.File{
 		Version:      settings.CurrentVersion,
@@ -53,7 +53,9 @@ func (a *App) persistSettings() {
 	}
 	if err := a.settings.Save(file); err != nil {
 		a.SettingsWarning = err.Error()
+		return err
 	}
+	return nil
 }
 
 // savedWorkspaces returns the sidebar list plus any workspace currently in

@@ -67,12 +67,13 @@
 
 ### 一次性任务用量
 
-设置里的「一次性任务」（目前只有思考块总结）跑的是 `pi --mode json` 的一次性进程，不走 ACP、不属于任何会话，
-但一样烧 token。它的用量单独记在 `sessions.json` **顶层**的 `oneOffs[]`，和 `sessions[]` 并列：
+设置里的「一次性任务」（目前只有思考块总结）直接请求配置的 OpenAI / Anthropic / Gemini 原生 API，
+不启动 pi、不走 ACP 或协议转换桥、不属于任何会话，但一样烧 token。它的用量单独记在 `sessions.json`
+**顶层**的 `oneOffs[]`，和 `sessions[]` 并列：
 
 ```json
-{"id": "oneoff-3f2a9c51b19d7e42", "kind": "thought_summary", "agentId": "pi",
- "model": "command/deepseek/deepseek-v4.1-flash",
+{"id": "oneoff-3f2a9c51b19d7e42", "kind": "thought_summary", "agentId": "oneoff",
+ "model": "openai/vendor/model-id",
  "startedAt": "2026-01-02T08:31:00.123Z", "durationMs": 1200,
  "tokens": {"total": 450, "input": 447, "output": 3, "thought": 1}}
 ```
@@ -83,12 +84,14 @@
 - **幂等**：`id` 是每次运行现生成的 `oneoff-<hex>`，由 `internal/ui/archive.go` 的 `newOneOffID()` 独立生成，不引依赖；
   默认为 8 字节随机值的 16 位十六进制编码，随机读取失败时回退到当前 `UnixNano` 的十六进制值。写入前按 id 查重，
   `archive.cleanOneOffs` 读盘时同样按 id 去重、丢掉空 id / 无 tokens / 全零行、负 `durationMs` 归零。
-- `kind` 是哪一种一次性任务（`thought_summary`，将来可能有 `title`），`agentId` 目前恒为 `pi`（只有 pi 有这条路）。
-- `model` 是子进程 `message_end` 报的 `provider/model`；`tokens` 来自同一条事件，`thought` 是 pi 的 `reasoning`，
-  **已经含在 `output` 里**，`total` 用 pi 的 `totalTokens`，缺失时按 `input+output+cachedRead+cachedWrite` 补，
-  不再叠加 `thought`。这条口径对整个面板都成立（见下文「价格与花费」），所以一次性任务的行合计与 pi 自报的
-  `totalTokens` 一致。
-- 失败（`ErrNoPi`、超时、非零退出、空文本）不记：没有可信的用量，也不该让一次重试变成两行。
+- `kind` 是哪一种一次性任务（`thought_summary`，将来可能有 `title`）；新调用的 `agentId` 固定为 `oneoff`，
+  Agent usage 表显示本地化的 **One-off tasks**，不算到 pi 或当前会话。旧 pi 一次性调用保留其原 `agentId=pi`。
+- `model` 是所选 API 格式加实际响应模型的 `protocol/model`，已带相同前缀就不重复；原生响应缺模型时回退请求模型。
+- `tokens` 来自本次原生响应。OpenAI 的输入扣除缓存读，输出已含 reasoning；Anthropic 的输入/输出/缓存计数直取；
+  Gemini 的输入扣除缓存读、输出合并 `candidatesTokenCount+thoughtsTokenCount`。归一化后 `thought` **已经含在 output 里**，
+  只作明细，`total` 取上游总量，缺失/记账时为 0 按 `input+output+cachedRead+cachedWrite` 补，不再叠加 thought。
+  具体映射与原生请求格式见 [one-off.md](one-off.md)。
+- 失败（未配置、HTTP/JSON 错误、上游拒绝、超时/取消、空文本）不记，成功但没有 token 不补数；重试成功仅新增本次用量。
 - 总结结果本身仍然不落盘，落盘的只有用量。
 
 读取点（`internal/ui/usagepanel.go`）：`usageEntries()` 遍历 `App.Archived` 的每个会话、每行 `userTurns`，
@@ -116,7 +119,7 @@
 Agent 表与模型表读取同一个日/月桶的已校验 entries，不另查账本，也不从前 10 个模型行反推：
 
 - 用户回合按会话的 `agentId` 归属，子代理同样归属父会话的 Agent；子代理的模型仍按它实际运行的模型取价。
-- 一次性任务按顶层 `oneOffs[].agentId` 归属，当前是 pi，不借用正在查看的会话。
+- 一次性任务按顶层 `oneOffs[].agentId` 归属：新原生 API 调用为 `oneoff`（显示「一次性任务」），旧 pi 调用仍为 pi，不借用正在查看的会话。
 - `AggregateAgents` 只去除 Agent ID 首尾空白，不根据模型、供应商或当前已安装 Agent 猜归属；缺失 ID 保留为未知行。
   只列所选桶里有统计记录的 Agent，按 token 总量降序、并列按 ID 排序，不截前 10。
 - 每个 `AgentBucket.Models` 保留该 Agent 的全部模型/分组行及完整模型 parts，复用既有回合/运行计数与价格优先级。
@@ -364,7 +367,8 @@ Agent 总量、完整值/组价/裸名优先级与多货币合计、日/月日�
 - 子代理：`TestSubagentUsageIsRecordedOnce`（终态、按 id 幂等、不污染 userTurns、落盘）、
   `TestSubagentUsageSkipsRunningAndUnidentifiedRuns`（运行中/无 id 不记、启动日期回退）、`TestUsageCountsArchivedSubagents`；
   `internal/usage.TestAggregateCountsSubagentRuns` 和 `internal/archive.TestCleanSubagents` 固定「加 token 不加 turn」。
-- 一次性任务：`TestThoughtSummaryRecordsOneOffUsage` 验证顶层 oneOffs 的 kind/model/tokens/startedAt 与落盘、
+- 一次性任务：`TestThoughtSummaryUsesNativeAPIsWithoutPi` 验证三种原生 API 的 UI → HTTP → 用量链路和 `agentId=oneoff`；
+  `TestThoughtSummaryRecordsOneOffUsage` 验证顶层 oneOffs 的 kind/model/tokens/startedAt 与落盘、
   不污染 userTurns/subagents；`TestThoughtSummarySkipsFailedOneOff`、`TestUsageCountsArchivedOneOffs`、
   `TestUsageOneOffWithoutAModelShowsUnknown`，以及 `TestAggregateCountsOneOffRuns` / `TestCleanOneOffs` 固定失败不记、无模型不借会话模型。
 

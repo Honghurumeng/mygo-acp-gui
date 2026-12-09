@@ -17,6 +17,7 @@ import (
 
 	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/feishu"
+	"github.com/reed/acp-gui/internal/oneshot"
 )
 
 // CurrentVersion is the schema version this build writes.
@@ -76,27 +77,11 @@ type Paths struct {
 	Agy         string `json:"agy,omitempty"`
 }
 
-// OneOff is the model one-off tasks use. It is deliberately separate from the
-// per-agent draft selections: those describe an ACP conversation, while a
-// one-off job runs the pi CLI once with --model/--thinking. Empty values keep
-// pi's own default.
-type OneOff struct {
-	// Model is a pi model value, usually "provider/model".
-	Model string `json:"model,omitempty"`
-	// Thinking is a pi thinking level (off, minimal, low, medium, high, xhigh
-	// or max). pi clamps it to what the model supports.
-	Thinking string `json:"thinking,omitempty"`
-}
-
-// Normalize trims the two values. It does not check them against the model
-// catalog: a model can disappear from pi while the setting stays saved, and
-// the one-off run reports the error when it happens.
-func (o OneOff) Normalize() OneOff {
-	return OneOff{
-		Model:    strings.TrimSpace(o.Model),
-		Thinking: strings.TrimSpace(o.Thinking),
-	}
-}
+// OneOff configures direct API calls for small UI tasks. It is independent of
+// ACP selections and agent credentials; an empty value requires configuration
+// before a task can run. Legacy pi "thinking" fields are ignored on load.
+// APIKey is stored only in the application's mode-0600 settings file.
+type OneOff = oneshot.Config
 
 // QuickMessage is one reusable prompt offered by the composer's quick message
 // button. Title is the short label the list shows; Text is inserted into the
@@ -277,8 +262,8 @@ type File struct {
 	// Antigravity. Its values are written to the app's own env file and are
 	// applied to agy child processes only.
 	AgyProvider agyprovider.Config `json:"agyProvider,omitzero"`
-	// OneOff is the model one-off tasks use, such as summarizing a thinking
-	// block. An empty object uses pi's default model.
+	// OneOff is the native API configuration for one-off tasks, such as
+	// summarizing a thinking block. An empty object leaves them unconfigured.
 	OneOff OneOff `json:"oneOff,omitzero"`
 	// QuickMessages are the prompts the composer's message button offers.
 	// An empty list is a real choice; a file without the field gets the
@@ -344,7 +329,7 @@ func (s *Store) Load() (File, error) {
 }
 
 // Save writes the file atomically. Parent directories are created as needed
-// and the file is mode 0600 because it records local paths.
+// and the file is mode 0600 because it records local paths and API credentials.
 func (s *Store) Save(file File) error {
 	if s == nil || s.path == "" {
 		return nil

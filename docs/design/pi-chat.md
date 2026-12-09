@@ -1,7 +1,7 @@
 # pi 简单对话（不走 ACP）
 
 目标：向 pi 提一个问题，拿到最终文本，当普通聊天用。不要求流式，不调用工具，不经过 pi-acp。
-状态：调研结论。一次性任务（设置里的 One-off tasks、思考块总结）已按本文的方案落地，但为了拿到 token 用量改走 `--mode json`（见下文「方案 B」与 [one-off.md](one-off.md)）。实测环境 pi 1.7.0 / macOS，默认模型 `command/deepseek-v4.1-flash`。
+状态：pi 非 ACP 入口的调研结论，不是当前一次性任务的实现。设置里的 One-off tasks / 思考块总结已改为直接请求 OpenAI / Anthropic / Gemini API，不再启动 pi，见 [one-off.md](one-off.md)。本文的实测环境为 pi 1.7.0 / macOS，默认模型 `command/deepseek-v4.1-flash`。
 
 ## 结论：三种非 ACP 入口
 
@@ -13,7 +13,7 @@
 
 只执行一次就用 print：stdout 拿文本、退出码判失败，不用解析协议。RPC 只在需要多轮记忆、长驻进程、`abort`/`set_model` 时才划算（启动实测 0.13 s，每轮只有模型延迟）。json 介于两者之间：一次性但想要结构化字段时用。
 
-**需要用量时用 `--mode json`**：`-p` 的 stdout 只有纯文本，读不到 `usage` / `provider` / `model` / `durationMs`；本应用的一次性任务（思考块总结）要记账，所以固定用 `--mode json`，从最后一条 assistant `message_end` 同时取文本和用量（见 `internal/oneshot`）。`--mode json` 本身就是一次性运行，不要再叠 `-p`。
+**通过 pi CLI 调用且需要用量时用 `--mode json`**：`-p` 的 stdout 只有纯文本，读不到 `usage` / `provider` / `model` / `durationMs`；可以从最后一条 assistant `message_end` 同时取文本和用量。`--mode json` 本身就是一次性运行，不要再叠 `-p`。当前 `internal/oneshot` 已改为原生 HTTP API，不解析 pi JSONL。
 
 ## 先关掉工具和上下文
 
@@ -121,7 +121,7 @@ stdin 写命令、stdout 读 JSONL、stderr 只放日志；每条记录一行，
 
 ## 与 ACP 的关系
 
-这条路径完全绕过 ACP，`docs/design/acp-conformance.md` 的能力协商规则不适用；它也不产生 tool call、plan、权限弹窗等 ACP 事件。一次性调用（标题/摘要/单问单答）用 print；需要用量或结构化字段时用 `--mode json`（本应用的思考块总结就是这么跑的）；需要多轮记忆的极简对话再用 RPC。
+这条路径完全绕过 ACP，`docs/design/acp-conformance.md` 的能力协商规则不适用；它也不产生 tool call、plan、权限弹窗等 ACP 事件。一次性调用（标题/摘要/单问单答）用 print；通过 pi CLI 需要用量或结构化字段时用 `--mode json`；需要多轮记忆的极简对话再用 RPC。
 
 ## 未决
 

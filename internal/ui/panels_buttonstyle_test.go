@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	mui "github.com/egoist/mygo/ui"
-	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/agyprovider"
 	"github.com/reed/acp-gui/internal/git"
 	"github.com/reed/acp-gui/internal/i18n"
@@ -125,13 +124,14 @@ func TestPanelsButtonStyleSettingsActions(t *testing.T) {
 	panelsButtonTestThemes(t, func(t *testing.T, theme *mui.Theme) {
 		for _, scene := range []string{"notifications", "one-off", "provider models"} {
 			t.Run(scene, func(t *testing.T) {
-				app := &App{NotificationsEnabled: true, Agents: []agent.LaunchSpec{{ID: agent.PiID}}}
+				app := &App{NotificationsEnabled: true}
 				app.Webhook.Enabled = true
-				app.OneOff.Model = "vendor/model"
+				app.OneOff = testOneOffConfig()
+				app.loadOneOffDraft()
 				app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{{ID: "vendor/model"}}
 				labels := []string{"Send test notification", "Send test message"}
 				if scene == "one-off" {
-					labels = []string{"Refresh", "Use pi's default"}
+					labels = []string{"Save one-off settings", "Clear configuration"}
 				} else if scene == "provider models" {
 					labels = []string{"Remove vendor/model from the model list"}
 				}
@@ -153,6 +153,8 @@ func TestPanelsButtonStyleSettingsActions(t *testing.T) {
 						colors := quietButtonColors(theme, theme.Background, state, false)
 						if scene == "provider models" {
 							colors = dangerButtonColors(theme, theme.Background, state, false)
+						} else if scene == "one-off" && label == "Save one-off settings" {
+							colors = accentButtonColors(theme, theme.Background, state, false)
 						}
 						chatButtonsTestColors(t, tt, r, colors, theme.Background)
 					})

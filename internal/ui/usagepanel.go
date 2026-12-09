@@ -445,6 +445,9 @@ func (a *App) usageAgents(c *mui.Context, agents []usage.AgentBucket, period str
 }
 
 func usageAgentName(id string) string {
+	if strings.TrimSpace(id) == oneOffUsageAgentID {
+		return T("One-off tasks")
+	}
 	if name := agentIconName(id); name != "" {
 		return name
 	}

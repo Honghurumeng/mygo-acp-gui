@@ -83,9 +83,9 @@ type Options struct {
 	// uses updatecheck.Check against the npm registry; tests inject a fixed
 	// answer so discovery never reaches the network.
 	CheckUpdates func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
-	// OneOffRun executes a one-off pi prompt for a UI task such as a thinking
-	// summary. Nil uses oneshot.RunResult; tests inject a fake so no provider
-	// call happens.
+	// OneOffRun makes a direct one-off API request for a UI task such as a
+	// thinking summary. Nil uses oneshot.RunResult; tests inject a fake so no
+	// provider call happens.
 	OneOffRun func(context.Context, oneshot.Request) (oneshot.Result, error)
 }
 
@@ -421,14 +421,14 @@ type App struct {
 	// was sent yet. Comparing against it keeps UI updates from calling the
 	// platform when the count did not change.
 	dockBadgeCount int
-	// OneOff is the model one-off tasks use, such as summarizing a thinking
-	// block. It is persisted in settings.json; an empty value uses pi's
-	// default model.
+	// OneOff is the saved native API configuration for small UI tasks, such
+	// as summarizing a thinking block. It uses no agent or ACP session.
 	OneOff settings.OneOff
-	// oneOffProvider filters the One-off tasks model list. It is draw state,
-	// like Chat.ModelProvider, and is not persisted.
-	oneOffProvider string
-	// oneOffRun executes a one-off pi call. Tests inject it; New defaults it
+	// OneOffDraft and OneOffNotice belong to the settings editor. Closing and
+	// reopening Settings discards unsaved edits, as for Antigravity providers.
+	OneOffDraft  settings.OneOff
+	OneOffNotice string
+	// oneOffRun makes a direct one-off API call. Tests inject it; New defaults
 	// to oneshot.RunResult.
 	oneOffRun func(context.Context, oneshot.Request) (oneshot.Result, error)
 	// QuickMessages are the prompts the composer's message button offers.
@@ -805,6 +805,7 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.DockBadgeEnabled = file.DockBadge
 	a.Webhook = file.Webhook.Normalize()
 	a.OneOff = file.OneOff.Normalize()
+	a.loadOneOffDraft()
 	a.QuickMessages = file.QuickMessages
 	a.QuickMessageEditorHeight = normalizeQuickMessageEditorHeight(file.QuickMessageEditorHeight)
 	for _, workspace := range file.Workspaces {
