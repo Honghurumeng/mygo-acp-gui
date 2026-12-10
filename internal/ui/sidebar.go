@@ -331,6 +331,13 @@ func (a *App) conversationRow(c *mui.Context, chat *Chat) {
 		}
 		mui.Popover(c, menu, &chat.MenuOpen, func() {
 			mui.Column(c).Width(132).Gap(2).Children(func() {
+				sessionID := chat.Info.SessionID
+				if strings.TrimSpace(sessionID) == "" {
+					sessionID = chat.pendingSessionID
+				}
+				if a.copySessionIDMenuItem(c, chat.Agent.ID, sessionID) {
+					chat.MenuOpen = false
+				}
 				if quietButton(c, T("Rename")).FillWidth().FontSize(a.workspaceFont(11)).Clicked() {
 					chat.MenuOpen = false
 					a.openRename(chat)
@@ -348,6 +355,19 @@ func (a *App) conversationRow(c *mui.Context, chat *Chat) {
 			})
 		})
 	})
+}
+
+// copySessionIDMenuItem shares the compact identity format between open and
+// saved conversations. Drafts without an agent-side session cannot copy an ID.
+func (a *App) copySessionIDMenuItem(c *mui.Context, agentID, sessionID string) bool {
+	agentID, sessionID = strings.TrimSpace(agentID), strings.TrimSpace(sessionID)
+	copy := quietButton(c, T("Copy ID")).FillWidth().FontSize(a.workspaceFont(11))
+	copy.Disabled(agentID == "" || sessionID == "")
+	if copy.Clicked() {
+		c.WriteClipboard(agentID + ":" + sessionID)
+		return true
+	}
+	return false
 }
 
 func (a *App) openRename(chat *Chat) {

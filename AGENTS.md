@@ -21,7 +21,7 @@
 - `docs/design/codex.md`：codex-acp 本地源码构建的 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
 - `docs/design/agy.md`：Antigravity CLI（`agy acp`）的 ACP 实测、登录、供应商（Gemini / OpenAI / Anthropic 本地桥、`.env`）设置、JSON/SSE 流式兼容、静默失败、手动推理档位、模型/模式、每会话进程、路径与更新策略。
-- `docs/design/features.md`：多会话、发现探测、配置/模式、历史、图片、空回复告警、用户消息复制、快捷消息（助理模式/空行分隔/内置标记/只读/保留自定义恢复）、MCP、命令面板、消息跳转、计划/用量。
+- `docs/design/features.md`：多会话、会话 ID 复制、发现探测、配置/模式、历史、图片、空回复告警、用户消息复制、快捷消息（助理模式/空行分隔/内置标记/只读/保留自定义恢复）、MCP、命令面板、消息跳转、计划/用量。
 - `docs/design/webhook.md`：飞书 Webhook 通知（自定义机器人地址、事件选择、发送/失败处理、持久化与安全）。
 - `docs/design/toolcards.md`：对话流工具卡片：`parseToolCall` 解析管道、按 ACP kind 的形态（edit 内联 diff、execute 输出/exit、read/search 代码块、think/fetch/MCP）、截断与 i18n。
 - `docs/design/viewer.md`：Git / Files 共用的浮动查看卡片：Diff/View/Edit、Markdown、保存、可调宽度。

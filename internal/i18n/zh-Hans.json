@@ -154,6 +154,7 @@
  "Conversation name": "对话名称",
  "Copied": "已复制",
  "Copy": "复制",
+ "Copy ID": "复制 ID",
  "Copy commit hash": "复制提交哈希",
  "Copy message": "复制消息",
  "Copy the full commit hash": "复制完整提交哈希",

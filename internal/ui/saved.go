@@ -349,6 +349,10 @@ func (a *App) savedSessionRow(c *mui.Context, item savedSession) {
 		open := a.SavedMenuOpen == rowKey
 		mui.Popover(c, menu, &open, func() {
 			mui.Column(c).Width(132).Gap(2).Children(func() {
+				if a.copySessionIDMenuItem(c, item.AgentID, item.SessionID) {
+					open = false
+					a.SavedMenuOpen = ""
+				}
 				if quietButton(c, T("Rename")).FillWidth().FontSize(a.workspaceFont(11)).Clicked() {
 					open = false
 					a.SavedMenuOpen = ""
