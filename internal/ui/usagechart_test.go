@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,14 +88,19 @@ func TestUsageChartStacksIncludeEveryModel(t *testing.T) {
 	file.AssignModel("provider/model-02", "Family")
 	var entries []usage.Entry
 	for i := 1; i <= 24; i++ {
-		entries = append(entries, usage.Entry{Date: "2026-03-01", Model: fmt.Sprintf("provider/model-%02d", i),
+		model := fmt.Sprintf("provider/model-%02d", i)
+		entries = append(entries, usage.Entry{Date: "2026-03-01", Model: model,
 			Tokens: usage.Tokens{Input: i, Output: 2 * i, Thought: i}})
+		file.SetPrice(usage.Price{Model: model, Input: 1, Output: 2})
 	}
 	entries = append(entries, usage.Entry{Date: "2026-03-02", Model: "provider/model-01", Tokens: usage.Tokens{Input: 100}})
 	series := file.Series(entries, usage.PeriodMonth, now)
-	data := buildUsageChartData(series)
-	if len(data.Rows) != 23 || len(data.Stacks) != 23 || data.Peak != 900 {
-		t.Fatalf("chart geometry truncated series: %+v", data)
+	data := buildUsageChartData(file, series)
+	if len(data.Rows) != 23 || len(data.Stacks) != 23 || data.Peak != 900 || len(data.Costs) != 1 || len(data.Costs[0].Stacks) != 23 {
+		t.Fatalf("chart geometry truncated token or cost series: %+v", data)
+	}
+	if cost := data.Costs[0]; cost.Currency != "USD" || math.Abs(cost.Peak-0.0015) > 1e-9 {
+		t.Fatalf("cost peak = %+v, want 0.0015 USD", cost)
 	}
 	for i, point := range series.Points {
 		var total float64
@@ -107,6 +113,21 @@ func TestUsageChartStacksIncludeEveryModel(t *testing.T) {
 		}
 		if total != float64(point.Tokens.Total()) {
 			t.Errorf("day %d stack = %v, want %d", i, total, point.Tokens.Total())
+		}
+		total = 0
+		for s, stack := range data.Costs[0].Stacks {
+			segment := stack[i]
+			if segment.Lo != total || segment.Hi < segment.Lo {
+				t.Errorf("day %d cost series %d does not form a continuous stack: %+v", i, s, segment)
+			}
+			total = segment.Hi
+		}
+		var want float64
+		if costs := file.Costs(point.Rows); len(costs) > 0 {
+			want = costs[0].Amount
+		}
+		if math.Abs(total-want) > 1e-9 {
+			t.Errorf("day %d cost stack = %v, want %v", i, total, want)
 		}
 	}
 }
@@ -174,6 +195,8 @@ func TestUsageChartsFitTheWindow(t *testing.T) {
 		{"light-en", 1060, 760, AppearanceLight, i18n.English},
 		{"dark-en", 960, 680, AppearanceDark, i18n.English},
 		{"dark-zh", 1060, 760, AppearanceDark, i18n.Chinese},
+		{"narrow-en", 760, 600, AppearanceLight, i18n.English},
+		{"narrow-zh", 760, 600, AppearanceLight, i18n.Chinese},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app := New(Options{Version: "test", DataDir: t.TempDir(), Workspace: t.TempDir(),
@@ -187,6 +210,8 @@ func TestUsageChartsFitTheWindow(t *testing.T) {
 			start := time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, now.Location())
 			app.Usage.SetGroup(-1, usage.Group{Name: "Claude", Models: []string{"claude-*"}})
 			app.Usage.SetPrice(usage.Price{Model: "Claude", Input: 3, Output: 15, CachedRead: 0.3})
+			app.Usage.SetPrice(usage.Price{Model: "gpt-5", Input: 1, Output: 5})
+			app.Usage.SetPrice(usage.Price{Model: "glm-4.6", Input: 0.5, Output: 1})
 			var turns []usageTurn
 			for day := 1; day <= now.Day(); day++ {
 				for i, model := range []string{"anthropic/claude-sonnet", "openai/gpt-5", "z-ai/glm-4.6"} {
@@ -205,6 +230,8 @@ func TestUsageChartsFitTheWindow(t *testing.T) {
 				}
 			}
 			check(T("Usage chart"))
+			check(T("Tokens (left)"))
+			check(T("Estimated spend (right)"))
 			check(T("Top 10 models"))
 			check(Tf("Usage model: %s", "Claude"))
 			check(T("Close"))

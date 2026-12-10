@@ -164,7 +164,7 @@ func (a *App) usageSeries(now time.Time) *usage.Series {
 	key := fmt.Sprintf("%s|%s|%t", period, usage.Since(period, now), a.Usage.MergeModels)
 	if a.usageSeriesKey != key {
 		a.usageSeriesCache = a.Usage.Series(a.usageEntries(), period, now)
-		a.usageChartCache = buildUsageChartData(a.usageSeriesCache)
+		a.usageChartCache = buildUsageChartData(a.Usage, a.usageSeriesCache)
 		a.usageSeriesKey = key
 	}
 	return &a.usageSeriesCache
@@ -309,6 +309,8 @@ func (a *App) usageHoverModels(c *mui.Context, series *usage.Series, now time.Ti
 		mutedText(c, T("Top 10 models"), 10)
 		mui.Spacer(c)
 		mutedText(c, usageSummaryLabel(point.Tokens), 10)
+		costLabel := usageCostLabel(a.usageChartCache.pointCosts(usagePointIndex(series, point.Key)))
+		mutedText(c, costLabel, 10).MaxWidth(180).SingleLine().Tooltip(Tf("Estimated spend: %s", costLabel))
 	})
 	mui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		mui.Column(c).Gap(1).FillWidth().Children(func() {

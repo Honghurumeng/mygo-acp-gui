@@ -19,7 +19,7 @@ MyGo 原生窗口 (Go + ui)
   │    ├─ Git：提交、暂存/更改、分支图、分支创建/切换与 fetch/pull/push
   │    └─ Files：workspace 文件树、Git 状态、查看/编辑文本、新建/重命名/删除、拖动移动
   ├─ 共享浮动查看卡片：Diff / View / Edit，可拖动左缘改宽度
-  ├─ 用量：Settings 下方入口 → 本月每日/本年每月堆叠图 → 独立 Usage settings（模型分组含价格/模型分配两页，替换总览）
+  ├─ 用量：Settings 下方入口 → 本月每日/本年每月双柱堆叠图（左 Token / 右花费）→ 独立 Usage settings（模型分组含价格/模型分配两页，替换总览）
   ├─ 窗口最右缘 38 DIP 图标栏：Git / Files 无文字图标按钮，切换或关闭右侧面板
   ├─ ui/markdown.Stream / View      ← agent_message_chunk
   ├─ ui.List(FollowEnd)             ← 消息列表
@@ -190,7 +190,7 @@ pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`
 - Files 面板与 Git 共用右侧列：懒加载 workspace 文件树，用 `internal/git.LoadStatus` 读取只读状态，支持新建/重命名/删除、右键揭示和拖动移动；只操作当前 workspace，不经过 shell（见 [files.md](files.md)）。
 - 诊断：暂无查看面板；agent stderr、协议错误、探测失败与本地空回复告警仍写入 `logs/<agent>.log`。
 - 计划/会话用量：composer 上方 plan；上下文环形进度 + 会话 token 合计（`2% · 3.2M`）在 composer 右下角，hover 后上方弹出明细 panel（输入 / 缓存写入 / 缓存读取 / 输出 / 思考 / 会话合计 / 上下文 / 额度），会话标题在标题栏显示。
-- 用量图：侧栏 Settings 下方的 Usage modal 默认本月完整日历、按实际 28/29/30/31 天堆叠，可切本年 12 月；旧 Today/7d/30d/All time 按钮删除。每个系列是分组或未分组模型，图、日/月及整期总量、花费包含全部模型，只有下方 hover 日/月模型表按 token 总量截前 10 行；其下 Agent 表汇总同一日/月的全部模型用量与花费，用户回合/子代理归属会话 Agent、一次性任务归属其 agentId，两张表共用滚动区域。初始今天/当前月，保留最后 hover 方便点行；展开只读计数和全部原始完整模型值，不编辑价格。
+- 用量图：侧栏 Settings 下方的 Usage modal 默认本月完整日历、按实际 28/29/30/31 天双柱堆叠，可切本年 12 月；每个日/月左柱 Token、右柱估算花费，左右轴各用独立刻度，多币种右柱可切换查看而不混加/换算，汇总与表格仍列全币种。旧 Today/7d/30d/All time 按钮删除。每个系列是分组或未分组模型，图、日/月及整期总量、花费包含全部模型，只有下方 hover 日/月模型表按 token 总量截前 10 行；其下 Agent 表汇总同一日/月的全部模型用量与花费，用户回合/子代理归属会话 Agent、一次性任务归属其 agentId，两张表共用滚动区域。初始今天/当前月，保留最后 hover 方便点行；展开只读计数和全部原始完整模型值，不编辑价格。
 - 用量设置：Usage 标题行 Settings 打开独立 modal，替换总览且每帧只构建一张；Back 回图、Close 关全部、Esc 仅关设置回图。只保留 groups/assignments 两个标签，分别管理空组及组名+四费率+货币、可搜索的全历史完整模型下拉分配；独立 Prices 标签及其表单已移除，已有完整值/裸名/组名价格保留并继续参与估算。Merge 开关只影响未分组模型，放在 assignments；旧 Groups.Models 保留兼容，详见 [usage.md](usage.md)、[components.md](components.md)。
 - 跨 goroutine 改状态：`win.Update(func(){ ... })`；没有窗口的测试用 `App.Flush` 排队应用。
 - 资源：`mygo.App.Path(mygo.PathResources)`；数据与设置：`mygo.App.Path(mygo.PathUserData)`。

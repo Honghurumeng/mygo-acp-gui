@@ -2,11 +2,11 @@
 
 ## 目标
 
-按模型统计 token 用量和估算花费，默认展示本月完整日历的按天堆叠柱状图，也可切到本年的按月堆叠图；
+按模型统计 token 用量和估算花费，默认展示本月完整日历的按天双柱堆叠图，也可切到本年的按月双柱堆叠图；每个日/月左柱显示 Token 用量，右柱显示估算花费，左右坐标轴使用独立刻度。
 所选日/月的前 10 个模型列表下方同时显示各 Agent 在相同范围的用量。
 同一个模型通过不同供应商接入时（如 `openrouter/anthropic/claude-sonnet-4` 与
 `direct/anthropic/claude-sonnet-4`），未分组模型默认按裸模型名合并，也可拆开；用户通过显式分配建立自定义分组，
-每百万 token 的分组价格由用户在模型分组内填写。入口是侧栏左下角 `Settings` 正下方的柱状图按钮；图表只看用量，编辑放在独立的 `Usage settings` 弹窗。
+每百万 token 的分组价格由用户在模型分组内填写。入口是侧栏左下角 `Settings` 正下方的柱状图按钮；图表展示用量与花费，编辑放在独立的 `Usage settings` 弹窗。
 
 统计完全本地：数字只读 `<data>/sessions.json`，`<data>/usage.json` 只存设置。不向 agent 或任何服务查询，
 离线、重启、agent 未安装时都能看。
@@ -257,8 +257,14 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   不是滚动 30 天，也不只画「截至今天」；无记录及尚未来到的日/月保留空槽位，期内已有的合法未来日期记录照常计入。
 - `Series` 只接受规范 `YYYY-MM-DD` 日期，并检查当前月/年的上下界；日期算术使用日历 `AddDate`，不累加 24 小时，
   避免闰月、DST 和跳过午夜的时区造成漂移。`Since` 只给期首，不能单靠它构造有上界的图表。
-- 每个堆叠系列是一个**分组或未分组模型**，不是输入/输出 token 类型。所有日/月共用整期的系列顺序；颜色按系列 key
-  从当前主题派生，排名或月/年切换不会改变同一 key 的颜色。图表保留所有系列，不把第 11 个以后裁掉或改成 Other。
+- 每个日/月并排显示两根柱子：**左柱 Token，右柱估算花费**。左轴以 token 计，右轴以当前显示货币计；两轴各按整期
+  各自峰值取 nice ticks，不以 token 刻度缩放价格，也不把小于 1 分的花费强行缩到 0–1。图上方显示中英文左右柱说明及货币。
+- 两柱每个堆叠系列都是同一个**分组或未分组模型**，不是输入/输出 token 类型。所有日/月、两种指标共用整期的系列顺序；
+  颜色按系列 key 从当前主题派生，排名或月/年切换不会改变同一 key 的颜色。图表保留所有系列，不把第 11 个以后裁掉或改成 Other。
+- 花费柱复用 `PriceFor` / `CostLabel` 的完整值 → 分组 → 裸名取价与缓存读写/输出费率，合并行内每个原始模型各自计价；
+  未配置价格或适用费率为 0 时不画假花费柱。多货币**不直接相加、不换算**：右柱一次显示一种货币，整期只有一种时显示
+  货币名称，多种时提供 `Cost currency` 下拉切换；保留仍有效的选择，否则优先 USD、再选字典序第一种。无正花费时不指定货币。
+  汇总卡片、日期合计和下方模型/Agent 表继续列出所有货币的各自合计，不受图中货币选择过滤。
 - 汇总卡片覆盖整期的 token、用户回合、子代理/一次性运行、计数器拆项和 `Estimated spend`；子代理和一次性任务只加各自运行数，
   不加 `Turns`。整期总量、每个日/月桶总量、堆叠高度和花费都不做 top-N 截断。
 - 下方模型表格仅展示当前 hover 日/月的**最多前 10 行**，按 `Tokens.Total()` 降序；一行可以是一个组或合并模型，
@@ -268,10 +274,12 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   即使某 Agent 的模型都排在前 10 之外也不遗漏；总 token 的 tooltip 展示回合/子代理/一次性任务次数与 token 拆项。
   空桶显示对应日/月的 Agent 无用量提示；没有用量的 Agent 不补零行。
 - 第一次打开/切换 period 时默认选今天（日图）或当前月（月图）；保留最后 hover 的 key，鼠标离开柱子去点下方行时不清空。
+  同一日期的左右柱及空槽位选择同一个桶，日期合计同时显示 token 与各货币花费；两柱各有独立的无障碍 label/value，键盘
+  仍按日期移动选择。货币下拉覆盖图表时及关闭后的静止鼠标不触发底层 hover，换货币不清空日期或模型详情；鼠标再次移动后恢复选择。
   hover 换桶时收起旧行详情；切换 period 重置 hover/图表索引/选中行并保存 period；跨期旧 key 失效时回退到当前日/月。
 - 点击行在其下方展开**只读明细**：token 计数、Turns、非零 Subagents / One-off runs / 输入 / 输出 / 缓存 / Thought，
   以及全部 `Full model values` 和各自 token 总量（长值可通过 tooltip 看全）。不提供费率输入、编辑价格或删除账本。
-- 空日/月仍有完整柱列命中区域，但不画假的用量柱；显示对应无用量提示。整期没有行时使用统一无用量提示。
+- 空日/月仍有完整双柱命中区域，但不画假的用量/花费柱；显示对应无用量提示。整期没有行时使用统一无用量提示。
 
 ## 独立 Usage settings
 
@@ -297,7 +305,7 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   取消写入 `modelGroups[完整值] = ""`，覆盖旧通配匹配；不是移除记录，也不会删除任何用量。
 - `Merge same model names` 开关从总览移到此处，只改变未分组模型按裸名合并/按完整值拆开，已分组模型始终在一起。
 
-`UsageTab`、hover/索引、展开行、搜索和分组表单草稿只在内存里；切换 groups/assignments 保留 `UsageGroupRates` 草稿，
+`UsageTab`、hover/索引、图表货币 `UsageChartCurrency`、展开行、搜索和分组表单草稿只在内存里；切换 groups/assignments 保留 `UsageGroupRates` 草稿，
 打开设置时清搜索、重载分组草稿并保留有效标签，无效旧标签（如 prices）回退到 groups。独立价格列表、表单及 `UsagePrice*` 状态已删除。
 重新打开总览会重新初始化 hover。只有设置文档（含 Merge/period）落盘，没有新的 token 数据副本。
 
@@ -314,7 +322,8 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
   复用 `Aggregate` 的分组和运行计数规则。
 - `internal/ui/usagepanel.go`：`loadUsage` / `saveUsage`、只读 `usageEntries()`、`usageSeries()` 与 `usageRecordedModels()` 缓存、
   总览、默认/最后 hover 选择、top-10 模型表与只读详情、同范围 Agent 表；两张表共用列样式与数值格式。
-- `internal/ui/usagechart.go`：整期统一系列顺序与堆叠几何缓存（`buildUsageChartData`）、主题 key 配色、坐标轴、柱列命中和 hover。
+- `internal/ui/usagechart.go`：整期统一系列顺序与 token / 各货币花费的堆叠几何缓存（`buildUsageChartData(file, series)`）、
+  主题 key 配色、左右独立坐标轴、双柱命中与值、货币选择器及防 popup 穿透的 hover。
 - `internal/ui/usagesettings.go`：独立设置 modal、groups/assignments 标签、空组/改名/删除与全历史模型下拉分配。
 - `internal/ui/usagerates.go`：分组费率草稿、finite nonnegative 校验与组价表单；不包含独立价格分页。
 - `internal/ui/archive.go`：用户回合/子代理/一次性任务的既有写入点和幂等规则不变；`loadArchive` / `saveArchive` 显式使缓存失效。
@@ -327,7 +336,8 @@ cost = (input*rate_in + cachedRead*rate_cacheRead + cachedWrite*rate_cacheWrite 
 `invalidateUsage()` 清空 series key 和全历史模型缓存；`saveArchive()` / `saveUsage()` 都在 nil store 检查和磁盘 Save **之前**调用，
 因此修改既有回合（entry 数量不变）、分组/分配/价格变更、内存模式以及保存失败后，图和模型列表都能读取最新内存值。
 打开总览也失效缓存。设置的模型缓存用空 `usage.File{}`、`Aggregate(entries, false, "")`，刻意绕开现有组和时间过滤。
-堆叠几何随 Series 重建，颜色每帧从主题取；单纯 hover 或切换设置标签不需要重算账本。
+Token 和各货币的花费堆叠几何、日/月花费合计与峰值随 Series 重建，价格修正也触发失效；颜色每帧从主题取。
+单纯 hover、切换图中货币或设置标签不需要重算账本；换货币只选择已缓存的花费系列和右轴刻度，不写设置或账本。
 
 设置操作只写 `usage.json`，不修改 archive 的日期/token/记录；缓存失效也不写账本。
 加载设置失败显示 `SettingsWarning`，保存用量设置失败显示 `UsageNotice`，存档保存失败显示 `SavedError`；均不阻塞使用，
@@ -376,8 +386,11 @@ Agent 总量、完整值/组价/裸名优先级与多货币合计、日/月日�
 
 UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交互测试：
 
-- `usagechart_test.go`：`TestUsageHoverShowsTopTenModels`、`TestUsageChartStacksIncludeEveryModel`、
+- `usagechart_test.go`：`TestUsageHoverShowsTopTenModels`、`TestUsageChartStacksIncludeEveryModel`（两柱都不裁掉第 11 个以后的模型）、
   `TestUsageSeriesCacheFollowsCorrectionsSettingsAndCalendar`、`TestUsageChartsFitTheWindow`。
+- `usagechart_cost_test.go`：完整值/组价/裸名、多货币分离与合并/拆分、日/月两柱和独立刻度的实际像素高度、
+  小于 1 分的刻度、空/缺价柱、左右 hover 同桶与值、中英文货币下拉/键盘、保留日期/详情及账本不变、下拉关闭后纵向移动恢复 hover，
+  以及价格/货币/回合修正、nil store 和保存失败时的成本缓存失效。
 - `usageagents_test.go`：`TestUsageAgentUsageIncludesModelsOutsideTopTen` 验证下方表格位置、全部模型的 Agent 合计/花费与滚动可达；
   `TestUsageAgentUsageTracksDayAndMonth` 验证日/月 hover、离开图表保留选择、隐藏会话/子代理/一次性任务归属、组价与完整值覆盖、
   空桶清除旧 Agent；`TestUsageAgentUsageLocalizedNamesAndEmptyStates` 覆盖内置/自定义/未知名称和中英文空日/月提示。
@@ -388,7 +401,8 @@ UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交�
 
 手动检查与预览重点：
 
-1. 首开本月/今天、切本年/当前月；旧四按钮消失，完整空槽位保留；移动 hover 后离开图去点行，选择不丢。
+1. 首开本月/今天、切本年/当前月；旧四按钮消失，完整空槽位保留；每个日/月左柱 Token、右柱花费，左右说明与独立刻度
+   在中英文、浅深色和窄窗口下可见。移动到任一柱后离开图去点行，选择不丢；日期合计显示两种指标。
 2. 至少 11 个模型/组：只截下方模型前 10 行，柱高、桶/整期总量和多货币花费不变；组详情仍列全原始模型且无价格输入。
    向下滚动查看 Agent 表，前 10 之外模型的 Agent 也出现；日/月 hover 切换同步更新 Agent 用量，空桶不保留上一桶的行。
 3. 设置替换总览且每帧只构建一张 modal；仅模型分组/模型分配两页，没有独立价格页；Back 回图、Close 关全部、Esc 仅关设置；鼠标离开图时保留最后选择。
@@ -397,6 +411,8 @@ UI 回归已迁移，并新增以下覆盖；i18n AST 测试不代替这些交�
 6. 历史上其它月/年及无日期的模型可搜索并通过下拉分配/取消，不受图表或组过滤；Merge 只拆未分组模型。
 7. 已有完整值/裸名价格保留，完整值 → 分组 → 裸名取价不变；组全零费率移除组价但保留组；负数/NaN/Inf 拒绝且不污染已保存设置，两页切换保留组草稿。
 8. 同行 token 修正、设置保存、nil store 与保存错误均失效缓存；跨所选本地 period 边界重建；坏 usage.json 和旧 days 不改变 archive 账本。
+9. 无价/零花费时右柱空；小于 1 分的花费仍有合理高度和不同小数刻度。多币种右柱可切换，切换不混加/换算、不重算账本，
+   顶部与日期/模型/Agent 表仍列全币种；下拉覆盖图时和关闭后的静止鼠标不切走所选日期，改价/货币后右柱及刻度刷新。
 
 ```bash
 go test ./internal/ui -run 'TestUsage|TestSubagent|TestOneOff|TestThoughtSummary|TestFinishedTurnIsRecorded|TestAuthoritative' -count=5

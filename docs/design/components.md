@@ -147,11 +147,14 @@
 - 总览最大 880 × 650 DIP，设置最大 880 × 530 DIP，都随窗口收缩。总览只有本月/本年切换、汇总、图、hover 表格和只读行详情；
   Merge 与组价编辑都放在独立设置。period 按钮用 `RoleRadio` / `AccessSelected`，设置仅 groups/assignments 两标签，用 `RoleTab`；独立 Prices 标签已移除。
 - 日历图使用 MyGo `ui/chart` 的 Band/Linear 坐标轴、`StackStandard`、`Plot`、`Rect` 和 `Select`，不是第三方图表库。
-  本月实际 28/29/30/31 天、本年 12 月；所有模型/组进入统一系列顺序及堆叠几何缓存，不能为下方 top-10 表裁掉图表数据。
+  本月实际 28/29/30/31 天、本年 12 月；每个日/月左柱 Token、右柱估算花费，左右独立 Linear 刻度。所有模型/组进入统一
+  系列顺序及 token / 各货币花费堆叠缓存，不能为下方 top-10 表裁掉图表数据。右柱只显示一个货币，多个货币用 SelectBase
+  切换，不换算/混加，也不改变汇总和模型/Agent 表的币种；下拉覆盖图时及关闭后静止的鼠标不触发底层日期选择。
 - `usageModelInk` 按系列 key 的 FNV 哈希，从主题 Accent/Success/Warning/Danger 及混色组成的 12 色调色板取色；
   同 key 在排序/月年切换后保持颜色，主题改变时按新主题取色。有限调色板可以复用颜色，系列身份以 key 为准，不承诺颜色唯一。
-- 每个日/月柱列都是完整高度的命中区域，空桶也可 hover，但只绘制真实 token；纵轴按峰值取 nice ticks，空/小数据不画假柱。
-  窄窗口可减少日轴文字，不能减少日槽位和命中目标。图/柱列保留 Usage chart、Usage day/month 和 token 汇总的无障碍 label/value。
+- 每个日/月双柱都是完整高度的命中区域，空桶也可 hover，但只绘制真实 token/正花费；两纵轴各按峰值取 nice ticks，
+  花费保留小数刻度，空/小数据不画假柱。窄窗口可减少日轴文字，不能减少日槽位和命中目标。图/柱列保留 Usage chart、
+  Usage day/month 和 token + 各币种花费的无障碍汇总，左右柱各有独立的 token / 当前币种花费 label/value。
 - `UsageHover` 初始今天/当前月，保留最后 hover key，方便鼠标移到下方点行；`UsageRow` 只展开当前桶前 10 行之一。
   行用 `ButtonBase.Expanded`，下面列计数和全部原始完整模型值，不使用价格表单；换桶/period 收起旧详情。只有列表截前 10，桶/整期总量不截。
 - groups 标签是左侧分组列表 + 分隔线 + 右侧滚动表单；空组可先保存，组名、四费率和货币一起编辑。
