@@ -30,16 +30,15 @@ export function normalizePiMessageText(content: unknown): string {
 }
 
 /**
- * A visible stand-in for an assistant message pi persisted after a failed or
- * aborted request: `content: []`, `stopReason: "error" | "aborted"` and an
- * optional `errorMessage`. Live streaming and history replay both surface it
- * as a `turn_error` notice so the turn never disappears silently.
+ * Explain a failed/aborted assistant attempt, even if it produced partial
+ * thinking or text. Replay keeps the partial content as well as this notice;
+ * live streaming emits the final failure only after Pi has settled, so a
+ * successful automatic retry does not look like a failed whole turn.
  */
 export function failedTurnNotice(message: unknown): { text: string; level: 'error' | 'warning' } | null {
   const m = message as any
   const stopReason = String(m?.stopReason ?? '')
   if (stopReason !== 'error' && stopReason !== 'aborted') return null
-  if (normalizePiAssistantBlocks(m?.content).length > 0) return null
 
   const errorMessage = typeof m?.errorMessage === 'string' ? m.errorMessage.trim() : ''
   if (stopReason === 'aborted') return { text: 'Turn aborted.', level: 'warning' }

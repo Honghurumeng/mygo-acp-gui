@@ -13,7 +13,7 @@
 - `docs/design/acp-conformance.md`：ACP v1 稳定/草稿边界、私有扩展、能力协商缺口与合规待办。
 - `docs/design/discovery.md`：内置 agent 表（pi、command-code、codex、opencode、agy）、launch spec、交互式登录 shell 优先的路径解析、initialize 探测、状态机、npm/manifest 新版本提示、手动测试。
 - `docs/design/pi.md`：pi-acp vendor、SDK/zod 依赖、Node/pi 版本、PATH、认证、更新。
-- `docs/design/pi-fork.md`：fork pi-acp 的最小改动、vendor 接入与验证。
+- `docs/design/pi-fork.md`：fork pi-acp 的最小改动、原始分支回放与模型上下文区别、失败部分输出、vendor 接入与验证。
 - `docs/design/pi-chat.md`：不用 ACP 的简单对话（print / json / rpc），参数、取结果、退出与 Go 接入。
 - `docs/design/pi-subagent.md`：内置 pi 子代理扩展（写入扩展目录、PI_ACP 门禁、composer 子代理模型/推理强度选择器与状态文件、Agents 面板 custom entry、子进程约束）。
 - `docs/design/one-off.md`：一次性任务的 URL / Key / 模型设置、模型列表获取/下拉与手填、简短问答测试、OpenAI / Anthropic / Gemini 原生 API 直连（无协议转换）、超时与安全、思考块总结、用量记账。
@@ -21,7 +21,7 @@
 - `docs/design/codex.md`：codex-acp 本地源码构建的 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
 - `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
 - `docs/design/agy.md`：Antigravity CLI（`agy acp`）的 ACP 实测、登录、供应商（Gemini / OpenAI / Anthropic 本地桥、`.env`）设置、JSON/SSE 流式兼容、静默失败、手动推理档位、模型/模式、每会话进程、路径与更新策略。
-- `docs/design/features.md`：多会话、会话 ID 复制、发现探测、配置/模式、历史、图片、空回复告警、用户消息复制、快捷消息（助理模式/空行分隔/内置标记/只读/保留自定义恢复）、MCP、命令面板、消息跳转、计划/用量。
+- `docs/design/features.md`：多会话、会话 ID 复制、发现探测、配置/模式、原始历史与空白非边界的片段折叠、图片、空回复告警、用户消息复制、快捷消息（助理模式/空行分隔/内置标记/只读/保留自定义恢复）、MCP、命令面板、消息跳转、计划/用量。
 - `docs/design/webhook.md`：飞书 Webhook 通知（自定义机器人地址、事件选择、发送/失败处理、持久化与安全）。
 - `docs/design/toolcards.md`：对话流工具卡片：`parseToolCall` 解析管道、按 ACP kind 的形态（edit 内联 diff、execute 输出/exit、read/search 代码块、think/fetch/MCP）、截断与 i18n。
 - `docs/design/viewer.md`：Git / Files 共用的浮动查看卡片：Diff/View/Edit、Markdown、保存、可调宽度。

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  failedTurnNotice,
   normalizePiAssistantBlocks,
   normalizePiAssistantText,
   normalizePiMessageText,
@@ -68,6 +69,22 @@ test('normalizePiUserBlocks: keeps text and images in order', () => {
       { kind: 'text', text: ' please' }
     ]
   )
+})
+
+test('failedTurnNotice: partial or whitespace content cannot hide an error or abort', () => {
+  for (const content of [
+    [],
+    [{ type: 'text', text: ' ' }],
+    [{ type: 'thinking', thinking: 'partial' }],
+    [{ type: 'text', text: 'unfinished reply' }]
+  ]) {
+    assert.deepEqual(failedTurnNotice({ stopReason: 'error', errorMessage: ' UND_ERR_SOCKET ', content }), {
+      text: 'Turn failed: UND_ERR_SOCKET',
+      level: 'error'
+    })
+    assert.deepEqual(failedTurnNotice({ stopReason: 'aborted', content }), { text: 'Turn aborted.', level: 'warning' })
+    assert.equal(failedTurnNotice({ stopReason: 'stop', content }), null)
+  }
 })
 
 test('normalizePiUserBlocks: defaults an image MIME type', () => {

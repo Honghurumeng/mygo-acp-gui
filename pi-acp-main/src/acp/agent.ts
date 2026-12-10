@@ -36,6 +36,7 @@ import { SessionStore } from './session-store.js'
 import { PiRpcCommandError, PiRpcProcess } from '../pi-rpc/process.js'
 import { listPiSessions, findPiSession } from './pi-sessions.js'
 import { failedTurnNotice, normalizePiAssistantBlocks, normalizePiUserBlocks } from './translate/pi-messages.js'
+import { loadReplayHistory } from './replay-history.js'
 import { toToolCallTitle, toolResultToText } from './translate/pi-tools.js'
 import {
   bashCommand,
@@ -1248,23 +1249,23 @@ export class PiAcpAgent implements ACPAgent {
       sessionFile: stored.sessionFile
     })
 
-    // Replay full conversation history.
-    const data = (await proc.getMessages()) as any
-    const messages = Array.isArray(data?.messages) ? data.messages : []
+    // Replay the raw active branch, not Pi's edited/compacted model context.
+    // Failed retry attempts remain visible in history even after context_edit.
+    const history = await loadReplayHistory(proc)
+    const messages = history.map(record => record.message) as any[]
     // pi stores tool arguments on the assistant `toolCall` block, not on the
     // `toolResult`. Index them by toolCallId so replayed cards carry the same
     // target (path/pattern/command) as live ones.
     const toolCallArgs = new Map<string, unknown>()
-    // Replay chunks carry the persisted message's index and timestamp. ACP
-    // has no message boundary event, and an empty assistant message (a failed
-    // turn) produces no chunk at all, so clients that group by role would
-    // merge two adjacent user prompts into one row. The key lets them start a
-    // new row per persisted message and restore send times.
+    // Private replay keys preserve persisted message boundaries and send times.
+    // Prefer stable entry IDs; older Pi's get_messages fallback uses indices.
     const replayMeta = (m: any, index: number, extra?: Record<string, unknown>) => {
+      const timestamp =
+        typeof m?.timestamp === 'number' && Number.isFinite(m.timestamp) ? m.timestamp : history[index].timestamp
       const piAcp: Record<string, unknown> = {
         replay: {
-          key: `replay-${index}`,
-          ...(typeof m?.timestamp === 'number' && Number.isFinite(m.timestamp) ? { timestamp: m.timestamp } : {})
+          key: history[index].key,
+          ...(timestamp !== undefined ? { timestamp } : {})
         }
       }
       if (extra) Object.assign(piAcp, extra)
@@ -1336,9 +1337,9 @@ export class PiAcpAgent implements ACPAgent {
           })
         }
 
-        // pi persists a failed request as an assistant message with empty
-        // content and stopReason=error/aborted. Without a visible update the
-        // turn disappears from restored history, so surface it as a notice.
+        // Partial content does not explain why an attempt ended. Keep its
+        // thought/text above a failure notice, including retries Pi later
+        // omitted from model context. These notices are display-only.
         const failure = failedTurnNotice(m)
         if (failure) {
           await this.conn.sessionUpdate({

@@ -229,10 +229,14 @@ type ToolImage struct {
 工具卡片本身默认折叠成一行 header，但一回合几十个调用仍会把正文和最终总结冲散。`foldTurnDetails`
 （`app.go`）在 `conversationRows` 末尾把**连续的**思考、工具和状态通知收进一行 `RoleDetails` 计数条：
 
-- 分段：遇到 assistant 正文（`Text != ""` 的助手行）、未折叠的系统行、回合结尾行或新 prompt 就断开，
-  下一段重新计数。同一回合可以有多段，如 `2 thoughts · 1 tool call` → 正文 → `1 tool call`，计数条贴
-  着它隐藏的那段工作。
-- 计数：`agent_thought_chunk` 累积的 `Thought` 和 codex `kind: "think"` 的工具各算 1 段思考，其他
+- 分段：遇到 assistant 的可见正文（`strings.TrimSpace(Text) != ""` 或有图片附件）、未折叠的系统行、
+  回合结尾行或新 prompt 就断开，下一段重新计数。同一回合可以有多段，如
+  `2 thoughts · 1 tool call` → 正文 → `1 tool call`，计数条贴着它隐藏的那段工作。
+- 空白：只含空格、换行、制表符或 Unicode 空白的正文不切段；已完成且正文、思考、附件都不可见的
+  助手行不进入显示列表，不留下空白列表项。有思考但只有空白正文时仍参与同一段折叠。判定不改写
+  `Text` / `Thought`，不丢弃流式空白 delta；未完成的空正文占位继续显示等待提示。图片附件（含等待
+  异步解码的附件）不当作空行，assistant 图片使用与用户图片相同的缩略图/预览。
+- 计数：`agent_thought_chunk` 累积的非空白 `Thought` 和 codex `kind: "think"` 的工具各算 1 段思考，其他
   `RoleTool` 算 1 个工具调用，可折叠的状态通知算 1 条状态通知；单数走 `1 thought` / `1 tool call` /
   `1 status notice`。
 - 状态通知（`statusNotice()`）：`queue` / `auto_retry` / `auto_compaction` / `unsupported` 这四类适配层
@@ -249,7 +253,10 @@ type ToolImage struct {
   是每帧重建的绘制状态），并且它就是该段的边界。
 - 测试：`TestTurnDetailsFoldsThinkingAndTools` / `TestTurnDetailsSplitsAtReplyText` /
   `TestTurnDetailsFoldPerTurn` / `TestTurnDetailsKeepFlatWithoutPrompt` /
-  `TestTurnDetailsCountsThinkAsThought` / `TestDetailsLabel`。
+  `TestTurnDetailsCountsThinkAsThought` / `TestDetailsLabel`；`details_whitespace_test.go` 另覆盖空白矩阵、
+  实时/重放 13 段思考 + 46 次调用及同 ID 结果不重复计数、原始空白拼接、真实失败边界、图片保留/渲染、
+  中英文计数条和等待提示。完整原始历史若含失败尝试的部分思考也会计入，不能为凑正常响应的计数而隐藏
+  它或跨越错误行（pi 的上下文与 transcript 区别见 [pi-fork.md](pi-fork.md)）。
 
 ## 兼容与回放
 

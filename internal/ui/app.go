@@ -1783,18 +1783,24 @@ func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 			if open {
 				out = append(out, message)
 			}
-		case message.Role == RoleAssistant && message.Thought != "":
+		case message.Role == RoleAssistant && strings.TrimSpace(message.Thought) != "":
 			start(message)
 			thoughts++
 			message.hideThought = !open
-			if open || message.Text != "" {
+			hasBody := assistantHasBody(message)
+			if open || hasBody {
 				out = append(out, message)
 			}
-			// A reply with body text is a visible row, so the run ends above
-			// it and later work starts a new counts row.
-			if message.Text != "" {
+			// Only a visible answer (text or images) ends the run. A
+			// whitespace-only text block is not a reply boundary.
+			if hasBody {
 				flush()
 			}
+		case message.Role == RoleAssistant && message.Done && !assistantHasBody(message):
+			// Finished empty/whitespace rows have no visible content. Skip
+			// them without flushing or leaving a blank list item. Keep the
+			// original message for late chunks and replay identity.
+			continue
 		case statusNotice(message):
 			start(message)
 			notices++
@@ -1808,6 +1814,13 @@ func foldTurnDetails(chat *Chat, rows []*Message) []*Message {
 	}
 	flush()
 	return out
+}
+
+// assistantHasBody checks visibility without trimming the stored chunk stream:
+// spaces can still be meaningful when later text arrives. Images are a visible
+// answer even before their asynchronous decode has completed.
+func assistantHasBody(message *Message) bool {
+	return strings.TrimSpace(message.Text) != "" || len(message.Attachments) > 0
 }
 
 // statusNotice reports whether a system row is a transient adapter status
@@ -1882,7 +1895,7 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 		a.userMessage(c, m)
 	case RoleAssistant:
 		mui.Column(c).MaxWidth(chatMaxWidth).Children(func() {
-			if m.Thought != "" && !m.hideThought {
+			if strings.TrimSpace(m.Thought) != "" && !m.hideThought {
 				mui.Collapsible(c, T("Thinking"), &m.ShowThought, func() {
 					mui.Column(c).Gap(6).Children(func() {
 						mutedText(c, m.Thought, a.chatFont(12)).Selectable()
@@ -1890,18 +1903,21 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 					})
 				})
 			}
-			if m.Text == "" && !m.Done {
+			if !assistantHasBody(m) && !m.Done {
 				mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
 					mui.Spinner(c)
 					mutedText(c, T("Waiting for the agent…"), a.chatFont(12))
 				})
 				return
 			}
-			if m.Done {
-				markdown.View(c, m.Text, &a.MD)
-			} else {
-				markdown.Stream(c, m.Text, &a.MD)
+			if strings.TrimSpace(m.Text) != "" {
+				if m.Done {
+					markdown.View(c, m.Text, &a.MD)
+				} else {
+					markdown.Stream(c, m.Text, &a.MD)
+				}
 			}
+			a.messageAttachments(c, m.Attachments)
 		})
 	case RoleTool:
 		a.toolMessage(c, m)

@@ -31,6 +31,7 @@ import {
 } from './translate/bash.js'
 import { toolResultToText, toToolCallTitle } from './translate/pi-tools.js'
 import { failedTurnNotice } from './translate/pi-messages.js'
+import { activeBranchEntries } from './replay-history.js'
 import { getPiAcpDebug } from './pi-acp-settings.js'
 import {
   SUBAGENT_PLAN_CUSTOM_TYPE,
@@ -251,34 +252,6 @@ function getEditOldTexts(args: unknown): string[] {
   }
 
   return oldTexts
-}
-
-/**
- * Entries on the persisted session's active branch, in append order. pi stores one flat JSONL
- * file with `parentId` links and no leaf marker separate from the last written entry, so
- * `get_entries` returns every entry plus the current leaf id; walking parent links from the leaf
- * skips abandoned branches (a fork or an edited turn) exactly like pi's own `getBranch()`.
- * Falls back to file order when the leaf is unknown (an older pi or an empty session).
- */
-function activeBranchEntries(entries: unknown[], leafId: string | null): Record<string, unknown>[] {
-  const records = entries.filter((e): e is Record<string, unknown> => e != null && typeof e === 'object')
-  const byId = new Map<string, Record<string, unknown>>()
-  for (const entry of records) {
-    if (typeof entry.id === 'string' && entry.id !== '') byId.set(entry.id, entry)
-  }
-
-  const branch: Record<string, unknown>[] = []
-  const seen = new Set<string>()
-  let current = leafId ? byId.get(leafId) : undefined
-  while (current) {
-    branch.push(current)
-    const id = typeof current.id === 'string' ? current.id : ''
-    if (id === '' || seen.has(id)) break
-    seen.add(id)
-    const parentId = typeof current.parentId === 'string' ? current.parentId : ''
-    current = parentId === '' ? undefined : byId.get(parentId)
-  }
-  return branch.length > 0 ? branch.reverse() : records
 }
 
 function toToolCallLocations(args: unknown, cwd: string, line?: number): ToolCallLocation[] | undefined {
@@ -1336,8 +1309,8 @@ export class PiAcpSession {
 
       case 'message_end': {
         // The authoritative final message. Keep the last assistant outcome of
-        // this turn: a failed/aborted one with no content becomes a visible
-        // notice at `agent_settled`, a successful one clears an earlier retry
+        // this turn: a failed/aborted one becomes a visible notice at
+        // `agent_settled` even with partial content; success clears an earlier retry
         // failure.
         const message = (ev as any)?.message
         if (message?.role === 'assistant') {

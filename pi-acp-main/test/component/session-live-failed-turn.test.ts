@@ -88,7 +88,7 @@ test('PiAcpSession: aborted turn without content becomes a warning notice', asyn
   assert.deepEqual(notices[0]._meta, { piAcp: { notice: { kind: 'turn_error', level: 'warning' } } })
 })
 
-test('PiAcpSession: aborted turn with streamed content does not add a notice', async () => {
+test('PiAcpSession: aborted turn keeps streamed content and explains the interruption', async () => {
   const { conn, proc, session } = newSession()
 
   const p = session.prompt('hello')
@@ -100,7 +100,27 @@ test('PiAcpSession: aborted turn with streamed content does not add a notice', a
   proc.emit({ type: 'agent_settled' })
   await p
 
-  assert.equal(failureNotices(conn).length, 0)
+  assert.equal(failureNotices(conn)[0].content.text, 'Turn aborted.')
+  assert.ok(conn.updates.some(u => (u.update as any).content?.text === 'partial'))
+})
+
+test('PiAcpSession: partial thinking does not hide a terminal provider failure', async () => {
+  const { conn, proc, session } = newSession()
+  const p = session.prompt('hello')
+  proc.emit({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta: 'partial thought' } })
+  proc.emit({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'thinking', thinking: 'partial thought' }],
+      stopReason: 'error',
+      errorMessage: 'UND_ERR_SOCKET'
+    }
+  })
+  proc.emit({ type: 'agent_settled' })
+  await p
+  assert.equal(failureNotices(conn)[0].content.text, 'Turn failed: UND_ERR_SOCKET')
+  assert.ok(conn.updates.some(u => (u.update as any).content?.text === 'partial thought'))
 })
 
 test('PiAcpSession: a failure does not leak into the next turn', async () => {

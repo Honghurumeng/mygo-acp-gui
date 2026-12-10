@@ -1600,7 +1600,7 @@ func (a *App) closeAssistantForNotice(chat *Chat) {
 	}
 	message := chat.turn.assistant
 	chat.turn.assistant = nil
-	if message.Text != "" || message.Thought != "" {
+	if message.Text != "" || message.Thought != "" || len(message.Attachments) > 0 {
 		message.Done = true
 		return
 	}

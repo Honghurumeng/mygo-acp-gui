@@ -4,8 +4,8 @@
 
 状态：已实施。源码在仓库根目录的 `pi-acp-main/`（随主仓库提交；`node_modules/`、`dist/` 不提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`e73b80535fff104c089a9118cd16383ea4461839ebd87cbae204770bf707049e`
-- 体积：475 KiB（486,399 B）
+- bundle sha256：`1ee27871470653f1147a1b57bdb406840111d1b6916fe9a162faebb2dec6577e`
+- 体积：475 KiB（487,241 B）
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -145,6 +145,26 @@ fork 改动：
 
 GUI 侧 `internal/session/events.go` 保留消息块的完整 `Content`，`internal/ui/attachments.go` 在 replay 时按 ACP image 块异步解码成缩略图，因此图片与文本顺序一致，且和 Command Code 的回放行为一致。
 
+### 原始 transcript 与模型上下文
+
+pi RPC `get_messages` 返回的是当前模型上下文投影，不是完整 transcript。pi 1.9 的自动恢复会追加
+`context_edit {targetId, replacement: null}` 把失败尝试移出未来模型上下文；压缩也会让早期用户消息不再
+出现在该投影中。原始消息、部分思考与错误仍保存在 JSONL，pi 的语义明确是「不改变 UI、导出和记账」。
+过去直接重放 `get_messages` 会漏掉这些内容，甚至改变用户轮次和运行时间的匹配。
+
+- 新增 `src/acp/replay-history.ts`：`loadReplayHistory()` 优先读已有 RPC `get_entries`，按 `leafId` 沿
+  `parentId` 取当前分支的原始 `message` entry（user / assistant / toolResult 走既有渲染），不混入废弃分支，
+  不应用 `context_edit` 的省略/替换，也不把压缩摘要冒充原始回答；计划恢复共用 `activeBranchEntries()`。
+- 回放只影响展示，不修改 pi 会话文件、未来模型上下文或用量账本。仍用既有 ACP chunk/tool/notice 类型，
+  不引入新的协议能力。
+- 旧 pi 缺少 `get_entries`、查询失败或 leaf 未知时退回 `get_messages`；这个兼容路径仍可能缺少失败尝试和
+  压缩前历史。没有可信 leaf 不把所有分支串成一段；空 session 的空 entries + null leaf 保持空。
+- 测试：`test/unit/replay-history.test.ts`、`test/component/session-load-raw-history.test.ts`，覆盖原始失败
+  思考/错误、上下文省略与替换、压缩前消息、分支过滤、旧 RPC 回退、稳定 key、时间及工具结果。
+- 本地问题会话 `01a26020-afbb-70a0-841e-d94498a7b27b` 的第二轮只读核对：模型投影为 13 段思考、46 次
+  调用；完整原始分支为 14 段思考（额外 1 段来自 socket 失败请求的部分输出）、46 次调用和 46 份结果，
+  另有 socket / HTTP 502 错误与最终 aborted。正常响应的 13/46 不等于完整历史；错误不能静默消失。
+
 ### 历史回放的消息边界、时间与失败轮次
 
 `_meta.piAcp.replay` 是 pi-acp fork 的私有扩展，不是 ACP 标准。稳定 v1 的 `ContentChunk` 已有标准 `messageId`；当前客户端仍优先使用 `_meta` 做 replay 键，`messageId` 的消费缺口见 [acp-conformance.md](acp-conformance.md)。
@@ -153,10 +173,10 @@ pi 把请求失败持久化成 assistant 消息：`content: []`、`stopReason: "
 
 fork 改动（`src/acp/agent.ts` 的 `loadSession`）：
 
-- 每条回放的 user / assistant chunk 带 `_meta.piAcp.replay = { key: "replay-<index>", timestamp: <pi message.timestamp, ms> }`。`key` 是本次回放内持久化消息的稳定标识，客户端据此换行，不再依赖角色变化。
+- 每条回放的 user / assistant chunk 带 `_meta.piAcp.replay = { key: "entry-<id>", timestamp: <pi message.timestamp, ms> }`；旧 `get_messages` 回退路径保留 `replay-<index>`。优先使用 pi 消息的数值时间，缺失时用原始 entry 的 ISO 时间。`key` 保留持久化消息边界，客户端据此换行，不再依赖角色变化。
 - 空内容的 user 消息也发一个空 text chunk，保留轮次计数。
-- `content` 为空且 `stopReason` 为 `error` / `aborted` 时，发一条 `agent_message_chunk`：正文为 `Turn failed: <errorMessage>` 或 `Turn aborted.`，带 `_meta.piAcp.notice = { kind: "turn_error", level: "error" | "warning" }`，让失败轮次在恢复后可见。
-- 测试：`test/component/session-load-failed-turn.test.ts`。
+- `stopReason` 为 `error` / `aborted` 时，保留已有的部分思考/正文，再发一条 `agent_message_chunk`：正文为 `Turn failed: <errorMessage>` 或 `Turn aborted.`，带 `_meta.piAcp.notice = { kind: "turn_error", level: "error" | "warning" }`。失败原因不因已输出内容或后续 `context_edit` 而隐藏。
+- 测试：`test/component/session-load-failed-turn.test.ts`、`session-load-raw-history.test.ts`。
 
 ### 实时失败轮次
 
@@ -164,11 +184,11 @@ fork 改动（`src/acp/agent.ts` 的 `loadSession`）：
 
 fork 改动（`src/acp/translate/pi-messages.ts`、`src/acp/session.ts`）：
 
-- 新增 `failedTurnNotice(message)`：`content` 无 text/thinking 且 `stopReason` 为 `error` / `aborted` 时返回 `{ text, level }`；回放和实时共用同一段文案与 level 映射。
+- 新增 `failedTurnNotice(message)`：`stopReason` 为 `error` / `aborted` 时返回 `{ text, level }`，即便已有部分 text/thinking 也保留失败原因；回放和实时共用同一段文案与 level 映射。
 - `handlePiEvent` 新增 `message_end`：记录本轮最后一条 assistant 消息的失败状态；后续成功的 `message_end`（自动重试）会清掉它。
 - `startTurn()` 清空失败状态，避免上一轮的错误串到下一个 prompt。
 - `agent_settled` 在 `flushEmits()` 之前发出 `turn_error` notice，保证它排在 `session/prompt` 结果前面到达客户端；GUI 的 `addNotice` 把它画成居中系统行并关闭空 assistant 行。
-- 测试：`test/component/session-live-failed-turn.test.ts`（失败、重试成功、aborted、已有正文的 aborted、不跨轮泄漏）。
+- 测试：`test/component/session-live-failed-turn.test.ts`（失败、重试成功、aborted、部分思考/正文不隐藏终态失败、不跨轮泄漏）。
 
 GUI 侧无需新增解析：`internal/ui/session.go` 已按 `_meta.piAcp.notice` 处理 `turn_error`（不折进计数条，始终可见，见 [toolcards.md](toolcards.md)）。
 

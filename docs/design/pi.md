@@ -27,9 +27,9 @@ resources/agents/pi-acp/
 | esbuild（仅构建期） | `0.28.2` | — |
 
 `pi-acp.bundle.mjs` 的 sha256：
-`e73b80535fff104c089a9118cd16383ea4461839ebd87cbae204770bf707049e`
+`1ee27871470653f1147a1b57bdb406840111d1b6916fe9a162faebb2dec6577e`
 
-当前 bundle 来自本地 fork（`pi-acp-main`，上游 0.4.0 + usage/推理强度/thinking/图片/实时与回放失败轮次/消息时间/会话标题/工具标题/子代理详情/模型/回合与 token 用量/会话恢复时的计划与子代理回放/私有会话控制补丁），不是 npm 上的原版 0.4.0；差异和重打步骤见 [pi-fork.md](pi-fork.md)。
+当前 bundle 来自本地 fork（`pi-acp-main`，上游 0.4.0 + usage/推理强度/thinking/图片/原始分支历史与失败部分输出/实时与回放失败轮次/消息时间/会话标题/工具标题/子代理详情/模型/回合与 token 用量/会话恢复时的计划与子代理回放/私有会话控制补丁），不是 npm 上的原版 0.4.0；差异和重打步骤见 [pi-fork.md](pi-fork.md)。
 
 应用启动时直接执行这个文件：
 
@@ -134,9 +134,15 @@ GUI 以 `thought_level` config option 为唯一 thinking 来源：`session/set_c
 
 pi-acp 给 `thought_level` 的每个选项起名 `Thinking: <level>`（上游 0.4.0 就是如此，不是和使用 pi 的 ACP 客户端约定）。GUI 只对 thinking 类配置项剥掉这个前缀，面板行显示 `high`、chip 显示 `model · high`，与 Codex（`High`）、agy（`low/medium/high`）等其它 agent 对齐；发给 agent 的 value 仍是原始档位 id，其它配置项（包括模型名里恰好带 `Thinking:` 的）不受影响（`internal/ui/composer.go` 的 `configChoiceName` / `thinkingChoiceLabel`）。
 
-## 思考内容
+## 思考与历史内容
 
-推理文本走 `agent_thought_chunk`：实时流由 `message_update.assistantMessageEvent.type === 'thinking_delta'` 映射，历史恢复（`session/load`）由 fork 的 `normalizePiAssistantBlocks()` 从持久化的 `{ type: 'thinking', thinking }` 块回放（上游只回放 text 块，会丢掉推理）。GUI 把它画成回答上方的「Thinking」折叠块，默认收起；两条路径用的是同一个 update 类型，所以恢复会话后的显示和刚跑完时一致。
+推理文本走 `agent_thought_chunk`：实时流由 `message_update.assistantMessageEvent.type === 'thinking_delta'` 映射，历史恢复（`session/load`）由 fork 的 `normalizePiAssistantBlocks()` 从持久化的 `{ type: 'thinking', thinking }` 块回放（上游只回放 text 块，会丢掉推理）。GUI 把它画成「Thinking」折叠块，再将连续的思考/工具收进片段计数条；空白正文不切段，不删改原始流式空格。
+
+历史优先读 `get_entries` 的当前分支原始消息，而不是 `get_messages` 的模型上下文投影。pi 的
+`context_edit` 只改变未来模型上下文，不应抹掉 UI 里的原始消息；失败请求的部分思考/正文、错误及压缩前
+用户消息都要保留，废弃分支不混入。失败/aborted 即便有部分输出也发 `turn_error`；实时仅在
+`agent_settled` 发最终失败，重试成功不误报整轮失败。旧 pi 不支持 `get_entries` 时兼容退回
+`get_messages`，此时仍可能缺少上述历史。来源、回放 key 与测试见 [pi-fork.md](pi-fork.md)。
 
 ## 用量
 
