@@ -946,6 +946,13 @@ func (a *App) Flush() {
 	}
 }
 
+// shutdownSessionGrace bounds the total time Shutdown waits for all session
+// closes together. Sessions are closed concurrently, and each Close already
+// sends SIGTERM, SIGKILLs after the grace period and reaps the group, so five
+// seconds covers the kill phase; past that we stop blocking application exit
+// and leave any surviving process groups to the OS.
+const shutdownSessionGrace = 5 * time.Second
+
 // Shutdown stops a pending connect and closes every agent process group.
 // It is safe to call from OnWillQuit; closing a window does not call it.
 func (a *App) Shutdown() {
@@ -967,8 +974,25 @@ func (a *App) Shutdown() {
 		}
 		a.lifeCancel()
 		a.cancelDiscovery()
+		// Close the sessions concurrently so exit time does not grow with the
+		// number of agents, and wait for a bounded total instead of N times
+		// the per-session close budget.
+		var wg sync.WaitGroup
 		for _, s := range sessions {
-			_ = s.Close()
+			wg.Add(1)
+			go func(s *session.Session) {
+				defer wg.Done()
+				_ = s.Close()
+			}(s)
+		}
+		closed := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(shutdownSessionGrace):
 		}
 		a.closeSharedProcesses()
 		a.closeAgyBridge()

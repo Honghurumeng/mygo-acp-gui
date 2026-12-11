@@ -188,7 +188,7 @@ scripts/vendor-codex-acp.sh          # 可选：vendor 官方 npm bundle
 - 不重写 pi（pi 仍然是 Node 程序）
 - 不做 Mac App Store 沙箱版本
 - MVP 不自动安装任意 agent
-- 不做 registry 全量发现/在线目录；只支持内置表（当前 pi、command-code、codex）
+- 不做 registry 全量发现/在线目录；只支持内置表（当前 pi、command-code、codex、opencode、agy）
 - 不声明 `fs` / `terminal` 能力
 - 不捆绑、不安装、不升级 Node；默认用户电脑上已有 Node 22+
 - 不实现登录流程、不内嵌终端；模型凭据/可用性由用户自理
