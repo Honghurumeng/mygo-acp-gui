@@ -73,6 +73,9 @@
   `host` 传实际不透明宿主，Selection 等半透明色先与真实底色合成。显式尺寸不变，自适应按钮须预扣边框的 padding。
 - `quietButton(c, label)`：普通独立动作的轻填充胶囊，常态就有可辨细轮廓，hover/pressed 从宿主色派生；
   `Cancel`、`Refresh`、菜单/弹窗里的普通动作都用它。`quietButtonBase` 留下面给调用方，图标继承同一 ink。
+- `squareIconButton(c, label, glyph)`：面只有一个图标的安静按钮，按「图标 + 四周同一内边距」取正方面积，
+  替换掉文字按钮更宽的横向 padding；零 padding、`Shrink(0)`、`Center()`，字号缩放时仍保持方正。
+  用户消息复制和回合分叉用它；图标 `Shrink(0)`，需要时 `AccessHidden(true)` 让 label 承担朗读。
 - `primaryButton(c, label)`：`Send`、`Save`、`Apply`、`Commit` 的强调色三态填充，分别保障文字对比；
   窗口非激活时按 MyGo 的 inactive accent 判定退回有轮廓的中性按钮，不再变成裸 Surface。
 - `choiceButton(c, label, selected)`：分段选择按钮，未选中为 quiet，选中为修正后的强调色三态；

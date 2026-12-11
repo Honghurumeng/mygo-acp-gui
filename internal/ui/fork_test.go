@@ -168,6 +168,11 @@ func TestForkAfterTurnWithFakeAgent(t *testing.T) {
 	if !tt.HasText("Fork after this turn") {
 		t.Fatalf("the turn caption carries no fork action; texts: %q", tt.Texts())
 	}
+	// The face is the icon alone, so the box is a square and not the text
+	// button's wider footprint.
+	if forkRect := buttonTestRect(t, tt, T("Fork after this turn")); forkRect.W != forkRect.H {
+		t.Errorf("the fork action is %v, want a square", forkRect)
+	}
 	first := firstTurnSummary(chat)
 	if first == nil {
 		t.Fatal("the first turn has no caption")

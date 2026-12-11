@@ -123,6 +123,19 @@ func quietButtonBase(c *mui.Context, label string) mui.Element {
 	return styleQuietButton(c, b, c.Theme().Background)
 }
 
+// iconButtonInset is the room a square icon button keeps on each side of its
+// glyph: quietButtonBase's 3 DIP vertical padding plus the 1 DIP outline.
+const iconButtonInset float32 = 4
+
+// squareIconButton is quietButtonBase for a face that is one icon. The text
+// padding gives way to one inset on every side, so the box keeps the height
+// it had and stops being four DIP wider than tall. The box follows the glyph,
+// which keeps it square at every chat font scale.
+func squareIconButton(c *mui.Context, label string, glyph float32) mui.Element {
+	box := glyph + 2*iconButtonInset
+	return quietButtonBase(c, label).Size(box, box).Padding(0).Shrink(0).Center()
+}
+
 // signButton is a quiet button whose face is a drawn + or −, for the font
 // size steppers, the preview's zoom controls and the add/remove actions.
 // plus picks the shape; size follows the area's scaled font size, as

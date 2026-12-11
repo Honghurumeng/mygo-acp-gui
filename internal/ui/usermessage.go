@@ -61,8 +61,9 @@ func (a *App) messageCopyAction(c *mui.Context, m *Message, visible bool) {
 	if len(m.Attachments) > 0 {
 		tip = T("Copy the text of this message; the images are left out")
 	}
+	size := a.chatFont(13)
 	mui.Row(c).AlignSelf(mui.End).Children(func() {
-		b := quietButtonBase(c, T("Copy message")).Gap(5).Tooltip(tip)
+		b := squareIconButton(c, T("Copy message"), size).Tooltip(tip)
 		copied := mui.Local(b, "copied", func() bool { return false })
 		until := mui.Local(b, "until", func() time.Time { return time.Time{} })
 		if *copied {
@@ -83,8 +84,7 @@ func (a *App) messageCopyAction(c *mui.Context, m *Message, visible bool) {
 			if *copied {
 				glyph = checkIcon
 			}
-			size := a.chatFont(13)
-			mui.Icon(c, glyph).Size(size, size).Shrink(0)
+			mui.Icon(c, glyph).Size(size, size).Shrink(0).AccessHidden(true)
 		})
 		if !visible {
 			b.Opacity(0).IgnoreInput(true).AccessHidden(true)

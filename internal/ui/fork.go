@@ -101,14 +101,14 @@ func turnForkTarget(chat *Chat, m *Message) (entryID string, clone bool, keep in
 // looks like the copy action under a prompt: the face is the icon alone, and
 // the label and tooltip carry the words.
 func (a *App) turnForkAction(c *mui.Context, chat *Chat, m *Message, visible bool) {
-	b := quietButtonBase(c, T("Fork after this turn")).Gap(5).
+	size := a.chatFont(11)
+	b := squareIconButton(c, T("Fork after this turn"), size).
 		Tooltip(T("Fork after this turn: copy the conversation up to here into a new session and continue there"))
 	if b.Clicked() {
 		a.forkAfterTurn(chat, m)
 	}
 	b.Children(func() {
-		size := a.chatFont(11)
-		mui.Icon(c, gitBranchIcon).Size(size, size).Shrink(0)
+		mui.Icon(c, gitBranchIcon).Size(size, size).Shrink(0).AccessHidden(true)
 	})
 	if !visible {
 		b.Opacity(0).IgnoreInput(true).AccessHidden(true)

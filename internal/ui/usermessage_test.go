@@ -61,6 +61,13 @@ func TestUserMessageCopyFollowsThePointer(t *testing.T) {
 		t.Fatalf("the copy action shows text beside its icon; texts: %q", tt.Texts())
 	}
 
+	// The face is the icon alone, so the box is a square: the text padding
+	// would otherwise make it wider than tall.
+	copyRect := buttonTestRect(t, tt, T("Copy message"))
+	if copyRect.W != copyRect.H {
+		t.Errorf("the copy action is %v, want a square", copyRect)
+	}
+
 	if err := tt.Click("Copy message"); err != nil {
 		t.Fatal(err)
 	}
