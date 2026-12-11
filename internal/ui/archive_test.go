@@ -407,7 +407,10 @@ func TestTurnRuntimePersistsAndDisplays(t *testing.T) {
 	if summary == nil || summary.Elapsed <= 0 {
 		t.Fatalf("turn summary = %+v, want a positive runtime", summary)
 	}
-	if want := "Took " + formatElapsed(summary.Elapsed); !tt.HasText(want) {
+	if summary.DoneAt.IsZero() {
+		t.Fatalf("turn summary has no clock time: %+v", summary)
+	}
+	if want := "Took " + formatElapsed(summary.Elapsed) + " · " + formatJumpTime(summary.DoneAt, time.Now()); !tt.HasText(want) {
 		t.Errorf("runtime %q not rendered; texts: %q", want, tt.Texts())
 	}
 
@@ -488,7 +491,12 @@ func TestReplayUsesPersistedUserTurnTimeAndRuntime(t *testing.T) {
 	if summary == nil || summary.Elapsed != 83*time.Second {
 		t.Fatalf("replayed runtime = %+v, want 1m 23s", summary)
 	}
-	if want := "Took 1m 23s"; !tt.HasText(want) {
+	// The closing row keeps the clock time the replayed turn ended, so a
+	// loaded session reads like the live one it came from.
+	if want := parsed.Add(83 * time.Second); !summary.DoneAt.Equal(want) {
+		t.Errorf("replayed end time = %v, want %v", summary.DoneAt, want)
+	}
+	if want := "Took 1m 23s · " + formatJumpTime(parsed.Add(83*time.Second), time.Now()); !tt.HasText(want) {
 		t.Errorf("runtime %q missing after replay; texts: %q", want, tt.Texts())
 	}
 

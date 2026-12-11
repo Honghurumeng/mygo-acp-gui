@@ -171,6 +171,10 @@ type Message struct {
 	// Elapsed is the runtime shown in a RoleTurn summary row. It is kept as
 	// a duration rather than text so the label can be formatted at draw time.
 	Elapsed time.Duration
+	// DoneAt is the local clock time that row's turn closed, so the caption
+	// can show when it ended next to how long it ran. It stays zero for
+	// replayed turns whose archive has no send time.
+	DoneAt time.Time
 	// GroupKey, GroupThoughts, GroupTools and GroupNotices describe a
 	// RoleDetails row: the turn it folds (the key into Chat.DetailsOpen) and
 	// the counts its label shows.
@@ -1976,9 +1980,10 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 		})
 	case RoleTurn:
 		if m.Elapsed > 0 {
+			label, tooltip := turnSummaryText(m, c.Now())
 			mui.Row(c).MaxWidth(chatMaxWidth).Children(func() {
 				mui.Spacer(c)
-				mutedText(c, "Took "+formatElapsed(m.Elapsed), a.chatFont(9)).Shrink(0).Tooltip(T("Runtime of this turn"))
+				mutedText(c, label, a.chatFont(9)).Shrink(0).Tooltip(tooltip)
 			})
 		}
 	}
@@ -2165,21 +2170,42 @@ func (a *App) addMessage(chat *Chat, m *Message) *Message {
 	return m
 }
 
-// newTurnSummary builds the muted runtime row that closes one turn. It is a
+// newTurnSummary builds the muted runtime row that closes one turn. doneAt is
+// the clock time the turn closed, zero when only the runtime is known. It is a
 // real message so replay can place it at the same boundary as a live turn.
-func (a *App) newTurnSummary(elapsed time.Duration) *Message {
+func (a *App) newTurnSummary(elapsed time.Duration, doneAt time.Time) *Message {
 	if elapsed <= 0 {
 		return nil
 	}
-	return &Message{ID: a.nextID(), Role: RoleTurn, Elapsed: elapsed, Done: true}
+	return &Message{ID: a.nextID(), Role: RoleTurn, Elapsed: elapsed, DoneAt: doneAt, Done: true}
 }
 
+// addTurnSummary appends the row closing a turn that just ended. The row keeps
+// the local clock time it closed, so the caption shows both the runtime and
+// when that happened.
 func (a *App) addTurnSummary(chat *Chat, elapsed time.Duration) *Message {
-	message := a.newTurnSummary(elapsed)
+	message := a.newTurnSummary(elapsed, time.Now())
 	if message == nil {
 		return nil
 	}
 	return a.addMessage(chat, message)
+}
+
+// turnSummaryText is a RoleTurn row's caption and tooltip: the runtime, the
+// clock time the turn ended (the same compact time the jump list uses) and,
+// on hover, the full start and end stamps. now comes from the frame so a
+// replayed session crossing midnight labels itself the same way each frame.
+func turnSummaryText(m *Message, now time.Time) (label, tooltip string) {
+	label = "Took " + formatElapsed(m.Elapsed)
+	tooltip = T("Runtime of this turn")
+	if m.DoneAt.IsZero() {
+		return label, tooltip
+	}
+	const stamp = "2006-01-02 15:04:05"
+	done := m.DoneAt.Local()
+	start := done.Add(-m.Elapsed)
+	label += " · " + formatJumpTime(done, now)
+	return label, Tf("Runtime of this turn · %s – %s", start.Format(stamp), done.Format(stamp))
 }
 
 func (a *App) addError(chat *Chat, err error) {

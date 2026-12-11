@@ -1254,8 +1254,8 @@ func (a *App) finishReplay(chat *Chat) {
 	if chat == nil || !chat.replaying {
 		return
 	}
-	durations := a.applyReplayTimes(chat)
-	a.applyReplayDurations(chat, durations)
+	runtimes := a.applyReplayTimes(chat)
+	a.applyReplayDurations(chat, runtimes)
 	for _, message := range chat.Messages {
 		message.Done = true
 	}

@@ -97,6 +97,14 @@ func TestReplayKeepsFailedTurnBoundariesAndTimes(t *testing.T) {
 	if turns[0].Elapsed != 10*time.Second || turns[1].Elapsed != 20*time.Second {
 		t.Errorf("runtimes = %v, %v; want 10s, 20s", turns[0].Elapsed, turns[1].Elapsed)
 	}
+	// Each closing row keeps the clock time its own turn ended, so the two
+	// captions cannot borrow each other's stamp.
+	if want := firstAt.Add(10 * time.Second); !turns[0].DoneAt.Equal(want) {
+		t.Errorf("first end time = %v, want %v", turns[0].DoneAt, want)
+	}
+	if want := secondAt.Add(20 * time.Second); !turns[1].DoneAt.Equal(want) {
+		t.Errorf("second end time = %v, want %v", turns[1].DoneAt, want)
+	}
 	// The first runtime belongs before the second prompt, not at the end.
 	secondIndex, firstTurnIndex := -1, -1
 	for i, message := range chat.Messages {

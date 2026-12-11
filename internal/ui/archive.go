@@ -359,9 +359,10 @@ type replayTurn struct {
 // applyReplayTimes attaches locally recorded send times and runtimes to
 // replayed history. Timestamps are matched by user-turn number, so prompts
 // sent outside this app stay unknown instead of borrowing a neighbour's
-// metadata. The returned map is keyed by user-turn number for the runtime
-// rows applyReplayDurations inserts at the same boundaries as live turns.
-func (a *App) applyReplayTimes(chat *Chat) map[int]time.Duration {
+// metadata. The returned map is keyed by user-turn number and carries each
+// prompt's start time and runtime, so applyReplayDurations can close the turn
+// with the same caption a live turn gets.
+func (a *App) applyReplayTimes(chat *Chat) map[int]replayTurn {
 	if chat == nil {
 		return nil
 	}
@@ -395,7 +396,7 @@ func (a *App) applyReplayTimes(chat *Chat) map[int]time.Duration {
 	if len(turns) == 0 {
 		return nil
 	}
-	durations := make(map[int]time.Duration, len(turns))
+	runtimes := make(map[int]replayTurn, len(turns))
 	number := 0
 	for _, message := range chat.Messages {
 		if message.Role != RoleUser {
@@ -410,35 +411,57 @@ func (a *App) applyReplayTimes(chat *Chat) map[int]time.Duration {
 			message.SentAt = turn.sentAt
 		}
 		if turn.elapsed > 0 {
-			durations[number] = turn.elapsed
+			// The agent's own replay timestamp (pi) is more specific than the
+			// archive's, so the closing row counts from whichever time the user
+			// prompt ended up showing.
+			if !message.SentAt.IsZero() {
+				turn.sentAt = message.SentAt
+			}
+			runtimes[number] = turn
 		}
 	}
-	if len(durations) == 0 {
+	if len(runtimes) == 0 {
 		return nil
 	}
-	return durations
+	return runtimes
+}
+
+// replayDoneAt is when a replayed turn closed: the prompt's start plus the
+// archived runtime. An unknown start leaves the row without a clock time.
+func replayDoneAt(turn replayTurn) time.Time {
+	if turn.sentAt.IsZero() || turn.elapsed <= 0 {
+		return time.Time{}
+	}
+	return turn.sentAt.Add(turn.elapsed)
 }
 
 // applyReplayDurations inserts the runtime caption after each replayed turn,
 // just before the next user row and at the end of the history. Live turns add
 // the same row from applyPromptResult.
-func (a *App) applyReplayDurations(chat *Chat, durations map[int]time.Duration) {
-	if chat == nil || len(durations) == 0 {
+func (a *App) applyReplayDurations(chat *Chat, runtimes map[int]replayTurn) {
+	if chat == nil || len(runtimes) == 0 {
 		return
 	}
-	out := make([]*Message, 0, len(chat.Messages)+len(durations))
+	summary := func(number int) *Message {
+		turn, ok := runtimes[number]
+		if !ok {
+			return nil
+		}
+		return a.newTurnSummary(turn.elapsed, replayDoneAt(turn))
+	}
+	out := make([]*Message, 0, len(chat.Messages)+len(runtimes))
 	number := 0
 	for _, message := range chat.Messages {
 		if message.Role == RoleUser {
-			if summary := a.newTurnSummary(durations[number]); summary != nil {
-				out = append(out, summary)
+			if row := summary(number); row != nil {
+				out = append(out, row)
 			}
 			number++
 		}
 		out = append(out, message)
 	}
-	if summary := a.newTurnSummary(durations[number]); summary != nil {
-		out = append(out, summary)
+	if row := summary(number); row != nil {
+		out = append(out, row)
 	}
 	chat.Messages = out
 }

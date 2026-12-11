@@ -152,7 +152,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 启动时先读存档并立即按 `cwd` 分组展示，不等 agent 发现，也不自动调 `session/list`。已打开会话不重复显示。
 - session/new / load 成功、标题更新和一轮结束后，自动把 session ID、agent、cwd、agent title 和 `updatedAt` 写进存档；不覆盖 `show/showName`。
 - App 不在本地保存消息正文，只保存用户消息的发送时间、每轮运行时间、最近一次上下文用量和累计 token；右侧历史正文仍只能由 agent 重放。点击存档行按记录中的 `agentId` 启动/复用对应 agent，并执行 `session/load` 重放历史；当前会话已有消息、流式、目标 agent 与当前进程不同，或 `cwd` 与当前进程工作区不同时，在新标签页用该会话的 `cwd` 新建进程（Command Code 的 ACP 进程只服务启动时的工作区）。pi 回放时优先用 agent 给出的每条消息时间；其他 agent 或没有 replay 元数据时，按用户轮次把 `userTurns` 里的时间贴回对应消息。两者都没有的历史消息显示 `—`，不借用相邻消息的时间。
-- 一轮结束后，从 prompt 发送到结果返回的耗时写入该轮 `durationMs`，并在会话流末尾追加一行右对齐的 muted `Took 1m 23s`；取消和错误也计算到结束为止。`session/load` 重放时按轮次把同样的行插到下一轮用户消息之前（最后一轮放在历史末尾）；没有本地记录的历史轮次不显示，也不猜测耗时。失败轮次也占一个用户轮次，不能被下一条用户消息吞并，否则后续时间和 `Took` 行会整体错位。
+- 一轮结束后，从 prompt 发送到结果返回的耗时写入该轮 `durationMs`，并在会话流末尾追加一行右对齐的 muted `Took 1m 23s · 14:32`：前段是耗时，后段是该回合结束的钟点（`Message.DoneAt`），今天的回合只给 `15:04`，其他日期沿用 Jump 列表的 `formatJumpTime` 规则补上日期；hover 的 tooltip 给出开始和结束的完整时间戳（`2006-01-02 15:04:05`）。`DoneAt` 不写盘：实时回合取结算那一刻，重放时按 `sentAt + durationMs` 推算（pi 回放自带的消息时间优先）；没有发送时间的旧记录只显示耗时，不猜钟点。取消和错误也计算到结束为止。`session/load` 重放时按轮次把同样的行插到下一轮用户消息之前（最后一轮放在历史末尾）；没有本地记录的历史轮次不显示，也不猜测耗时。失败轮次也占一个用户轮次，不能被下一条用户消息吞并，否则后续时间和 `Took` 行会整体错位。
 - 行尾 `⋯` 只提供 Rename、Delete；打开存档一律走 load。Rename 写 `showName`；Delete 只写 `show=false`，不关 agent 的外部历史。
 - 默认不显示 `show=false` 的行；侧栏 “Show deleted (N)” 展开，`⋯` → Restore 恢复。
 - discovery 完成后，每个 ready agent 会在后台自动拉一次 `session/list` 合并进存档；即使从未连接过该 agent，新增工作区也能看到它的历史。之后该 agent 首次连接成功时再同步一次，用来重试启动时失败的导入。请求显式发送 `cwd: null`（不是省略字段）表示全部工作区，并跟随 `nextCursor` 取完所有分页；否则 pi-acp 会回退到当前进程工作区，只导入一个工作区的历史。有该 agent 的已连接进程（后台标签页也算）时直接复用，否则临时 spawn 一次。同步失败（超时、进程退出）会清除该 agent 的已同步标记，下次连接重试。

@@ -86,7 +86,8 @@ func jumpEntryTime(m *Message) string {
 }
 
 // formatJumpTime takes now as an argument so the date rules stay testable
-// across midnight and year boundaries.
+// across midnight and year boundaries. The jump list and the Took caption
+// share it, so a turn's end time reads like the prompt that started it.
 func formatJumpTime(sentAt, now time.Time) string {
 	local := sentAt.Local()
 	now = now.Local()
