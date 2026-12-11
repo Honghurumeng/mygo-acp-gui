@@ -291,33 +291,35 @@ func TestGitHistoryDividerStaysWhenTopContentChanges(t *testing.T) {
 	}
 }
 
-func TestGitPanelDiscardsAllChangesAfterConfirm(t *testing.T) {
+func TestGitPanelDiscardsUnstagedChangesAfterConfirm(t *testing.T) {
 	workspace := initGitPanelRepo(t)
 	writeGitPanelFile(t, workspace, "hello.txt", "one\n")
 	runGitPanelCommand(t, workspace, "add", ".")
 	runGitPanelCommand(t, workspace, "commit", "-q", "-m", "first")
 	writeGitPanelFile(t, workspace, "hello.txt", "two\n")
+	runGitPanelCommand(t, workspace, "add", "hello.txt")
+	writeGitPanelFile(t, workspace, "hello.txt", "three\n")
 	writeGitPanelFile(t, workspace, "new.txt", "new\n")
 
 	app, tt := newGitPanelApp(t, workspace)
 	waitFor(t, app, tt, func() bool {
-		return app.Git.Checked && !app.Git.Loading && len(app.Git.Changes) == 2
+		return app.Git.Checked && !app.Git.Loading && len(app.Git.Staged) == 1 && len(app.Git.Changes) == 2
 	})
-	discard, ok := tt.Find("Discard all")
+	discard, ok := tt.Find("Discard unstaged")
 	stage, staged := tt.Find("Stage all")
 	if !ok || !staged {
 		t.Fatalf("section actions missing; texts: %q", tt.Texts())
 	}
 	if discard.X >= stage.X {
-		t.Fatalf("Discard all at %v is not left of Stage all at %v", discard, stage)
+		t.Fatalf("Discard unstaged at %v is not left of Stage all at %v", discard, stage)
 	}
 
 	// The button asks first, and cancelling keeps every change.
-	if err := tt.Click("Discard all"); err != nil {
+	if err := tt.Click("Discard unstaged"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !app.Git.DiscardOpen || !tt.HasText("Discard all changes?") {
+	if !app.Git.DiscardOpen || !tt.HasText("Discard unstaged changes?") {
 		t.Fatalf("confirmation missing; open = %v, texts = %q", app.Git.DiscardOpen, tt.Texts())
 	}
 	if err := tt.Click("Cancel"); err != nil {
@@ -328,7 +330,7 @@ func TestGitPanelDiscardsAllChangesAfterConfirm(t *testing.T) {
 		t.Fatalf("cancel kept the dialog or discarded changes: open = %v, changes = %d", app.Git.DiscardOpen, len(app.Git.Changes))
 	}
 
-	if err := tt.Click("Discard all"); err != nil {
+	if err := tt.Click("Discard unstaged"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -337,14 +339,14 @@ func TestGitPanelDiscardsAllChangesAfterConfirm(t *testing.T) {
 	}
 	waitFor(t, app, tt, func() bool {
 		return !app.Git.DiscardOpen && app.Git.Busy == "" && !app.Git.Loading &&
-			len(app.Git.Staged) == 0 && len(app.Git.Changes) == 0
+			len(app.Git.Staged) == 1 && len(app.Git.Changes) == 0
 	})
 	data, err := os.ReadFile(filepath.Join(workspace, "hello.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "one\n" {
-		t.Errorf("tracked file = %q, want the committed contents", data)
+	if string(data) != "two\n" {
+		t.Errorf("tracked file = %q, want the staged contents", data)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "new.txt")); !os.IsNotExist(err) {
 		t.Errorf("untracked file survived the discard (err = %v)", err)
@@ -358,7 +360,7 @@ func TestGitPanelDiscardsAllChangesAfterConfirm(t *testing.T) {
 func TestGitPanelDiscardConfirmSurvivesBackgroundRefresh(t *testing.T) {
 	workspace, app, tt := discardableGitPanel(t)
 
-	if err := tt.Click("Discard all"); err != nil {
+	if err := tt.Click("Discard unstaged"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -398,7 +400,7 @@ func TestGitPanelDiscardConfirmSurvivesBackgroundRefresh(t *testing.T) {
 func TestGitPanelDiscardConfirmWhileRefreshRuns(t *testing.T) {
 	workspace, app, tt := discardableGitPanel(t)
 
-	if err := tt.Click("Discard all"); err != nil {
+	if err := tt.Click("Discard unstaged"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

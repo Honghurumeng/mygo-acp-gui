@@ -100,7 +100,7 @@ func TestLoadStatusGraphAndActions(t *testing.T) {
 	}
 }
 
-func TestDiscardAllClearsWorkTree(t *testing.T) {
+func TestDiscardUnstagedKeepsTheIndex(t *testing.T) {
 	if !Available() {
 		t.Skip("git not installed")
 	}
@@ -138,22 +138,25 @@ func TestDiscardAllClearsWorkTree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := DiscardAll(context.Background(), dir); err != nil {
+	if err := DiscardUnstaged(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
 	state, err := Load(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Staged()) != 0 || len(state.Changes()) != 0 {
-		t.Fatalf("after discard staged = %+v, changes = %+v", state.Staged(), state.Changes())
+	if staged := state.Staged(); len(staged) != 1 || staged[0].Path != "tracked.txt" {
+		t.Fatalf("staged changes after discard = %+v, want tracked.txt", staged)
+	}
+	if changes := state.Changes(); len(changes) != 0 {
+		t.Fatalf("unstaged changes survived the discard: %+v", changes)
 	}
 	data, err := os.ReadFile(tracked)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "one\n" {
-		t.Errorf("tracked file = %q, want the committed contents", data)
+	if string(data) != "two\n" {
+		t.Errorf("tracked file = %q, want the staged contents", data)
 	}
 	for _, gone := range []string{"new.txt", "scratch"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
@@ -165,7 +168,7 @@ func TestDiscardAllClearsWorkTree(t *testing.T) {
 	}
 }
 
-func TestDiscardAllBeforeFirstCommit(t *testing.T) {
+func TestDiscardUnstagedBeforeFirstCommit(t *testing.T) {
 	if !Available() {
 		t.Skip("git not installed")
 	}
@@ -176,18 +179,50 @@ func TestDiscardAllBeforeFirstCommit(t *testing.T) {
 	if err := StageAll(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := DiscardAll(context.Background(), dir); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "first.txt"), []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "loose.txt"), []byte("loose\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := DiscardUnstaged(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
 	state, err := Load(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Staged()) != 0 || len(state.Changes()) != 0 {
-		t.Fatalf("after discard staged = %+v, changes = %+v", state.Staged(), state.Changes())
+	if staged := state.Staged(); len(staged) != 1 || staged[0].Path != "first.txt" {
+		t.Fatalf("staged changes after discard = %+v, want first.txt", staged)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "first.txt")); !os.IsNotExist(err) {
-		t.Errorf("staged file survived the discard (err = %v)", err)
+	if changes := state.Changes(); len(changes) != 0 {
+		t.Fatalf("unstaged changes survived the discard: %+v", changes)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "first.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "first\n" {
+		t.Errorf("staged file = %q, want the staged contents", data)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "loose.txt")); !os.IsNotExist(err) {
+		t.Errorf("untracked file survived the discard (err = %v)", err)
+	}
+}
+
+func TestDiscardUnstagedInEmptyRepository(t *testing.T) {
+	if !Available() {
+		t.Skip("git not installed")
+	}
+	dir := initRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "loose.txt"), []byte("loose\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := DiscardUnstaged(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "loose.txt")); !os.IsNotExist(err) {
+		t.Errorf("untracked file survived the discard (err = %v)", err)
 	}
 }
 

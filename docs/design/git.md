@@ -46,8 +46,8 @@
 - “Staged” 和 “Changes” 都显示状态字母、文件名和目录；目录在文件名同一行后面（灰色小字），
   不再另起一行。整行按实际宽度截断：文件名先占够，目录跟在后面由布局在行尾裁掉并加省略号，
   不用固定字符数（固定字符数会在还有空位的行里提前出现省略号）。
-  `＋` 暂存、`－` 取消暂存，标题旁提供 Discard all / Unstage all / Stage all；
-  Discard all 用危险色放在 Stage all 左侧，点击先弹确认框。
+  `＋` 暂存、`－` 取消暂存，标题旁提供 Discard unstaged / Unstage all / Stage all；
+  Discard unstaged 用危险色放在 Stage all 左侧，只在有未暂存改动时出现，点击先弹确认框。
 - 点文件名打开 diff 卡片后，对应文件行保持主题 `Selection` 选中底色（同路径的 staged / unstaged
   两侧分别判断），指针移开也不消失；关闭卡片、打开另一个文件或切换 workspace 时清除。
   hover 不会覆盖选中底色，pressed 仍保留按下反馈。
@@ -161,8 +161,10 @@
   与窗口获得焦点时的规则一致。
 - 窗口获得焦点时自动重读状态和图表；面板关闭、正在读取或操作进行中时跳过，避免打断进行中的 Git 命令。
 - Undo：`reset --soft`，提交内容保留在暂存区，不丢文件改动。
-- Discard all：`git reset -q` 清空暂存 → 有 HEAD 时 `git checkout -- .` 恢复工作区 → `git clean -fd` 删除未跟踪文件和目录。
-  已暂存、未暂存和未跟踪的更改都会被丢掉；忽略文件保留（不用 `clean -x`）。必须先在确认框里点 `Discard`，
+- Discard unstaged：`git checkout-index -a -f` 用 index 覆盖工作区 → `git clean -fd` 删除未跟踪文件和目录。
+  只丢未暂存的改动：index 和已暂存的内容原样保留（首提交前也能用），丢掉已暂存的内容需要先 Unstage all；
+  忽略文件保留（不用 `clean -x`）。不用 `checkout -- .`：index 为空时它会因 pathspec 不匹配而报错。
+  必须先在确认框里点 `Discard`，
   Cancel、Esc 或点遮罩外都不执行；确认框显示 staged/unstaged 数量，面板关闭或切换 workspace 时自动关闭。
   确认按钮只在真正的 git 操作（`Git.Busy`）进行中禁用；后台状态刷新（窗口获得焦点、一轮对话结束）
   不会吞掉确认点击：确认时让进行中的读取作废，直接开始 discard，避免“要点两次确认”。
@@ -176,7 +178,7 @@
   操作自增 generation 让读取结果作废（并清掉 `Loading`），完成后重新读取。确认框按钮同理，不因读取而禁用。
 - 反过来，切 tab 回来、窗口获得焦点、一轮对话结束等刷新都跳过正在进行的操作；操作完成自己重读，
   避免新 generation 丢掉操作的完成回调、让 `Busy` 永久卡住。
-- 状态/图表超时 10 秒，普通操作（含分支读取/创建/切换）15 秒，Commit 与 Discard all 30 秒，Fetch/Pull/Push 60 秒；应用退出时由 `lifeCtx` 取消。
+- 状态/图表超时 10 秒，普通操作（含分支读取/创建/切换）15 秒，Commit 与 Discard unstaged 30 秒，Fetch/Pull/Push 60 秒；应用退出时由 `lifeCtx` 取消。
 - 环境固定 `GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat`、`LC_ALL=C`；不弹出隐藏的凭据输入，不内嵌终端。
 - 不改写用户仓库之外的内容；面板只操作当前 workspace 所在仓库。
 
@@ -222,5 +224,5 @@ go test ./internal/ui -run 'TestGitPanel' -v -count=1
 其他 refs 存在时的 unborn 分支、计数失败仍保留图表、切换分支/提交/撤销后更新、workspace 切换后清空，
 以及中英文、220/300 DIP 面板与 100%/150% 字号下右上角对齐且不与按钮重叠。
 
-`internal/git` 测试覆盖状态/重命名解析、分支头解析、init、stage/unstage（含 `UnstageAll` 和首提交前）、commit、首提交撤销、discard all（已暂存/未暂存/未跟踪/首提交前、忽略文件保留）、嵌套工作区，以及 diff 两侧（未暂存/已暂存/未跟踪/新增/删除/重命名、二进制与超大文件、越界路径）、提交日志解析（含 committer time、HEAD 标记）、refs 解析、fetch 未 pull 的 `Incoming` 标记与 pull 后清除、未 push 的 `Unpushed` 标记与 push 后清除（含无 upstream 回退与无 remote 不标记）、commit 文件列表与提交 diff 两侧（首提交/单文件/重命名/删除）、提交文件数与增删行数统计、merge 的 lane 分配与 8 lane 上限、父提交必须在子提交之后、本地分支读取/新建/切换（含 unborn 分支与非法名字）、`SwitchBranchCarryingChanges` 的干净/冲突恢复、新分支首次 `PushBranch` 自动设置 upstream、无 upstream 时 `PullBranch` 匹配同名远端分支；`TestFetchPullPushAndUnstageAll` 用临时 bare remote 跑通 Fetch/Pull/Push/UnstageAll；UI 测试覆盖无仓库提示与 init、无 git 提示、窗口获得焦点后刷新、一轮对话结束后刷新、Stage all + Commit 全链路、Fetch/Pull/Push/Undo/Unstage all 按钮与 notice、Discard all 确认/取消与位置（含确认时后台刷新进行中也不吞点击）、切 tab 不打断进行中的操作、分割线不随更长的 commit 输入框和出现/消失的提示行上下移动（列表让位）、共享卡片打开（位于 Git 面板左侧、面板仍可见、点外部关闭）、响应式布局（窄卡片
+`internal/git` 测试覆盖状态/重命名解析、分支头解析、init、stage/unstage（含 `UnstageAll` 和首提交前）、commit、首提交撤销、discard unstaged（已暂存保留、未暂存回到 index、未跟踪删除、首提交前、空 index、忽略文件保留）、嵌套工作区，以及 diff 两侧（未暂存/已暂存/未跟踪/新增/删除/重命名、二进制与超大文件、越界路径）、提交日志解析（含 committer time、HEAD 标记）、refs 解析、fetch 未 pull 的 `Incoming` 标记与 pull 后清除、未 push 的 `Unpushed` 标记与 push 后清除（含无 upstream 回退与无 remote 不标记）、commit 文件列表与提交 diff 两侧（首提交/单文件/重命名/删除）、提交文件数与增删行数统计、merge 的 lane 分配与 8 lane 上限、父提交必须在子提交之后、本地分支读取/新建/切换（含 unborn 分支与非法名字）、`SwitchBranchCarryingChanges` 的干净/冲突恢复、新分支首次 `PushBranch` 自动设置 upstream、无 upstream 时 `PullBranch` 匹配同名远端分支；`TestFetchPullPushAndUnstageAll` 用临时 bare remote 跑通 Fetch/Pull/Push/UnstageAll；UI 测试覆盖无仓库提示与 init、无 git 提示、窗口获得焦点后刷新、一轮对话结束后刷新、Stage all + Commit 全链路、Fetch/Pull/Push/Undo/Unstage all 按钮与 notice、Discard unstaged 确认/取消、位置与“已暂存内容保留”（含确认时后台刷新进行中也不吞点击）、切 tab 不打断进行中的操作、分割线不随更长的 commit 输入框和出现/消失的提示行上下移动（列表让位）、共享卡片打开（位于 Git 面板左侧、面板仍可见、点外部关闭）、响应式布局（窄卡片
 Unified/宽卡片 Split、点阈值宽度）、未暂存文件编辑保存、暂存与历史只读、fetch 后 `↓N` 芯片与描边远端芯片、pull 后芯片和徽标消失、未推送提交的紫色圆点与 push 后恢复 lane 色，以及二进制报错、提交图渲染与窄面板裁剪、点击提交展开/收起文件列表、从展开列表打开提交 diff、hover 详情卡（位于图表左侧、无短 hash/父提交、含文件与行数统计）与复制 hash、提交右键创建分支（不切换、非法名留在对话框）、Git 标题行和 composer 草稿的分支选择器、切换失败时完整显示错误（含 `Aborting`）与 `Stash & switch` 三步说明、切换失败后列表仍可见、`Stash & switch` 携带本地修改切换（含冲突留 stash 的完整警告与 `git stash drop` 提示）、切换后面板/芯片刷新、新分支首次 Push 设置 upstream。

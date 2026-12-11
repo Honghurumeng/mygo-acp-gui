@@ -116,7 +116,8 @@ type gitPanelState struct {
 	BranchCreateName string
 	BranchCreateErr  string
 
-	// DiscardOpen asks before throwing away every change in the repository.
+	// DiscardOpen asks before throwing away every unstaged change in the
+	// repository.
 	DiscardOpen bool
 
 	// Preview is the file card floating left of one changed file;
@@ -430,7 +431,7 @@ func gitTimeoutFor(label string) time.Duration {
 	switch label {
 	case "Fetch", "Pull", "Push":
 		return gitNetworkTimeout
-	case "Commit", "Discard all":
+	case "Commit", "Discard unstaged":
 		return gitCommitTimeout
 	default:
 		return gitActionTimeout
@@ -451,8 +452,8 @@ func gitNoticeFor(label string) string {
 		return T("Pushed.")
 	case "Undo last commit":
 		return T("Last commit undone; changes stay staged.")
-	case "Discard all":
-		return T("Discarded all changes.")
+	case "Discard unstaged":
+		return T("Discarded unstaged changes.")
 	default:
 		return ""
 	}
@@ -847,10 +848,10 @@ func (a *App) gitChanges(c *mui.Context) {
 				mui.Box(c).Height(6)
 				a.gitSectionHeader(c, T("Changes"), len(changes),
 					gitSectionAction{
-						label:  T("Discard all"),
-						tip:    T("Discard every staged and unstaged change; asks first"),
+						label:  T("Discard unstaged"),
+						tip:    T("Discard every unstaged and untracked change; staged changes stay"),
 						danger: true,
-						show:   len(staged) > 0 || len(changes) > 0,
+						show:   len(changes) > 0,
 						fn:     func() { a.Git.DiscardOpen = true },
 					},
 					gitSectionAction{
@@ -1295,8 +1296,8 @@ func (a *App) autoLoadMoreCommits() {
 	}
 }
 
-// gitDiscardDialog confirms discarding every change in the repository before
-// the destructive git command runs.
+// gitDiscardDialog confirms discarding every unstaged change in the repository
+// before the destructive git command runs. Staged changes survive it.
 func (a *App) gitDiscardDialog(c *mui.Context) {
 	if !a.Git.DiscardOpen {
 		return
@@ -1313,8 +1314,8 @@ func (a *App) gitDiscardDialog(c *mui.Context) {
 	confirm := false
 	mui.Modal(c, &a.Git.DiscardOpen, func() {
 		mui.Column(c).Gap(10).Width(380).Children(func() {
-			mui.Text(c, T("Discard all changes?")).FontSize(a.gitFont(16)).Bold()
-			mui.Text(c, T("Tracked files go back to the last commit, and untracked files and folders are deleted. Ignored files stay. This cannot be undone.")).
+			mui.Text(c, T("Discard unstaged changes?")).FontSize(a.gitFont(16)).Bold()
+			mui.Text(c, T("Unstaged edits go back to what is staged, and untracked files and folders are deleted. Staged changes stay staged, and ignored files stay. This cannot be undone.")).
 				FontSize(a.gitFont(11)).TextColor(t.TextMuted)
 			mutedText(c, Tf("%d staged · %d unstaged", len(a.Git.Staged), len(a.Git.Changes)), a.gitFont(10))
 			mui.Row(c).Gap(8).Justify(mui.End).Children(func() {
@@ -1329,7 +1330,7 @@ func (a *App) gitDiscardDialog(c *mui.Context) {
 		})
 	})
 	if confirm {
-		a.runGitAction("Discard all", true, git.DiscardAll)
+		a.runGitAction("Discard unstaged", true, git.DiscardUnstaged)
 	}
 }
 
