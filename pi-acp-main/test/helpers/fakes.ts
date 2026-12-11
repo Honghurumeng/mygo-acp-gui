@@ -82,9 +82,18 @@ export class FakePiRpcProcess {
 
   entries: unknown[] = []
   leafId: string | null = null
+  // entrySince records the cursor each getEntries call used, so a test can
+  // assert the adapter asked only for what pi appended since the last turn.
+  readonly entrySince: Array<string | undefined> = []
+  failGetEntries = false
 
-  async getEntries(): Promise<any> {
-    return { entries: this.entries, leafId: this.leafId }
+  async getEntries(since?: string): Promise<any> {
+    this.entrySince.push(since)
+    if (this.failGetEntries) throw new Error('pi get_entries failed')
+    if (!since) return { entries: this.entries, leafId: this.leafId }
+    const index = this.entries.findIndex(entry => (entry as any)?.id === since)
+    if (index < 0) throw new Error(`pi get_entries failed: Entry not found: ${since}`)
+    return { entries: this.entries.slice(index + 1), leafId: this.leafId }
   }
 
   async getSessionStats(): Promise<any> {

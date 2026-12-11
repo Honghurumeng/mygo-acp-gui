@@ -461,6 +461,9 @@ export class PiAcpAgent implements ACPAgent {
 
       this.sessions.rekey(previousSessionId, session, nextSessionId)
       session.adoptSessionId(nextSessionId, kind === 'new' ? { resetTitle: true } : {})
+      // A fork or clone copies a branch into the new file, so name the newest
+      // entry before the next prompt asks where its own user message is.
+      if (kind !== 'new') await session.seedEntryCursor()
       this.lastSessionCwd = session.cwd
       this.sessionListCache = null
       if (sessionFile) this.store.upsert({ sessionId: nextSessionId, cwd: session.cwd, sessionFile })
@@ -1152,6 +1155,10 @@ export class PiAcpAgent implements ACPAgent {
 
     const result = await session.prompt(message, images)
     const usage = session.consumeTurnUsage()
+    // pi entry id of the user message this prompt appended. The GUI uses it as
+    // the fork point of the turn that follows, so it rides with the response
+    // instead of a separate lookup the client could race.
+    const userEntryId = session.consumeTurnUserEntry()
     await session.emitContextUsage()
 
     // ACP StopReason does not include "error"; if pi fails we map to end_turn for now,
@@ -1159,7 +1166,11 @@ export class PiAcpAgent implements ACPAgent {
     const stopReason: StopReason =
       result === 'error' ? (session.wasCancelRequested() ? 'cancelled' : 'end_turn') : result
 
-    return { stopReason, ...(usage ? { usage } : {}) }
+    return {
+      stopReason,
+      ...(usage ? { usage } : {}),
+      ...(userEntryId ? { _meta: { piAcp: { entryId: userEntryId } } } : {})
+    }
   }
 
   async cancel(params: CancelNotification): Promise<void> {
@@ -1259,14 +1270,19 @@ export class PiAcpAgent implements ACPAgent {
     const toolCallArgs = new Map<string, unknown>()
     // Private replay keys preserve persisted message boundaries and send times.
     // Prefer stable entry IDs; older Pi's get_messages fallback uses indices.
+    // A user message's entry id is also the branch point a client forks at, so
+    // it is announced separately instead of making clients parse the key.
     const replayMeta = (m: any, index: number, extra?: Record<string, unknown>) => {
       const timestamp =
         typeof m?.timestamp === 'number' && Number.isFinite(m.timestamp) ? m.timestamp : history[index].timestamp
+      const key = history[index].key
+      const entryId = key.startsWith('entry-') ? key.slice('entry-'.length) : ''
       const piAcp: Record<string, unknown> = {
         replay: {
-          key: history[index].key,
+          key,
           ...(timestamp !== undefined ? { timestamp } : {})
-        }
+        },
+        ...(entryId ? { entryId } : {})
       }
       if (extra) Object.assign(piAcp, extra)
       return { piAcp }

@@ -44,6 +44,9 @@ test('PiAcpAgent: prompt auto-restores a missing session from SessionStore', asy
     consumeTurnUsage() {
       return undefined
     },
+    consumeTurnUserEntry() {
+      return undefined
+    },
     async emitContextUsage() {},
     wasCancelRequested() {
       return false

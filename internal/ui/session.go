@@ -1416,6 +1416,9 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		chat.ConfigBusy = ""
 		return
 	case session.UpdateSessionInfo:
+		if ev.Rekey != nil {
+			a.applySessionRekey(chat, *ev.Rekey)
+		}
 		if title := cleanSessionTitle(ev.Title); title != "" {
 			chat.Info.Title = title
 			a.setArchivedTitle(chat, title)
@@ -1490,6 +1493,11 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 			msg := a.replayMessage(chat, role, newRow)
 			if role == RoleUser && msg.SentAt.IsZero() && ev.Replay != nil && !ev.Replay.Timestamp.IsZero() {
 				msg.SentAt = ev.Replay.Timestamp
+			}
+			if role == RoleUser && ev.EntryID != "" {
+				// pi's own id for this prompt: the fork action names a turn by it
+				// instead of counting rows.
+				msg.EntryID = ev.EntryID
 			}
 			if ev.Kind == session.UpdateThoughtChunk {
 				msg.Thought += ev.Text
@@ -2359,6 +2367,14 @@ func turnHasOutput(chat *Chat, turn *turnState) bool {
 func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResult, err error) {
 	if chat == nil || chat.Session == nil || chat.turn != turn {
 		return
+	}
+	// pi-acp reports the agent-side id of the user message this prompt added.
+	// The row keeps it so a later fork can name this turn without guessing
+	// which displayed rows the agent actually recorded.
+	if entryID := res.UserEntryID(); entryID != "" && turn.startMessage >= 0 && turn.startMessage < len(chat.Messages) {
+		if message := chat.Messages[turn.startMessage]; message != nil && message.Role == RoleUser {
+			message.EntryID = entryID
+		}
 	}
 	// Some agents (agy 1.5.24 included) swallow provider failures and return
 	// end_turn with no output. Treat that as a local failure for the chat and

@@ -168,6 +168,11 @@ type Message struct {
 	// SentAt is when a user prompt was sent. Replayed history has no
 	// timestamps, so it stays zero unless the local archive recorded one.
 	SentAt time.Time
+	// EntryID is the agent session file's own id for a user prompt (pi-acp
+	// reports it on the prompt result and on replayed user chunks). It stays
+	// empty for prompts the agent handled without adding a user message, and
+	// for agents that do not report entries.
+	EntryID string
 	// Elapsed is the runtime shown in a RoleTurn summary row. It is kept as
 	// a duration rather than text so the label can be formatted at draw time.
 	Elapsed time.Duration
@@ -1981,8 +1986,15 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 	case RoleTurn:
 		if m.Elapsed > 0 {
 			label, tooltip := turnSummaryText(m, c.Now())
-			mui.Row(c).MaxWidth(chatMaxWidth).Children(func() {
+			row := mui.Row(c).MaxWidth(chatMaxWidth).Gap(6).AlignItems(mui.Center)
+			hovered := row.Hovered()
+			row.Children(func() {
 				mui.Spacer(c)
+				// The branch action sits with the runtime caption because that
+				// is where a turn ends. Only pi can fork a turn (see fork.go).
+				if a.canForkTurn(chat, m) {
+					a.turnForkAction(c, chat, m, hovered)
+				}
 				mutedText(c, label, a.chatFont(9)).Shrink(0).Tooltip(tooltip)
 			})
 		}

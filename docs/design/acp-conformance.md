@@ -64,6 +64,8 @@
 - `_meta.piAcp.startupInfo`：pi 启动信息，属于 fork 生成的伪消息。
 - `_meta.piAcp.notice` / `_meta.piAcp.notify`：重试、压缩、排队、实时失败轮次（`turn_error`）、扩展通知。
 - `_meta.piAcp.replay`：`session/load` 时每条持久化消息的 key 和时间戳。
+- `_meta.piAcp.entryId`：pi 会话文件里这条 user 消息的 entry id（回放时挂在 `user_message_chunk` 上；实时 `session/prompt` 的 `_meta.piAcp.entryId` 是本次 prompt 新写入的 user 消息 id）。GUI 用它把显示出来的 prompt 行对应到 pi 的条目，fork 点就落在这个 entry 之前。
+- `_meta.piAcp.rekey`：私有会话切换（`piAcp/session/{new,fork,clone}`）后，在**旧** session id 上发出的 `session_info_update`，携带新 id、旧 id、kind 和 session file。
 - `_meta.piAcp.sessionTokens`：`usage_update` 上附带 pi `get_session_stats().tokens` 的权威 session 总量；GUI 优先用它覆盖本地累计，缺失时退回相加 `PromptResponse.usage`。
 
 `_meta` 本身是 ACP 允许的扩展点，但这些字段的语义是 pi-acp fork 私有的，其他 agent 不保证。稳定 v1 的 `ContentChunk` 已经有标准 `messageId`；客户端现在用它把同一消息的流式文本/思考固定到一行（OpenCode 的思考 id 带 `:reasoning:<n>` 后缀，解析时归一化），replay 行身份仍优先用 `_meta.piAcp.replay`。

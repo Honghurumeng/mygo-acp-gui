@@ -1,6 +1,9 @@
 package acp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ProtocolVersion is the ACP protocol version this client speaks.
 const ProtocolVersion = 1
@@ -105,10 +108,45 @@ type SessionCapabilities struct {
 	Subagents json.RawMessage `json:"subagents,omitempty"`
 }
 
-// AgentCapabilities is the initialize capability block.
+// AgentCapabilities is the initialize capability block. Meta keeps the
+// adapter-specific announcements ACP has no field for: pi-acp lists its
+// private session control methods there, which is how the client knows a
+// fork at a turn is available without guessing from the agent id.
 type AgentCapabilities struct {
 	LoadSession         bool                `json:"loadSession"`
 	PromptCapabilities  PromptCapabilities  `json:"promptCapabilities"`
 	MCPCapabilities     MCPCapabilities     `json:"mcpCapabilities"`
 	SessionCapabilities SessionCapabilities `json:"sessionCapabilities"`
+	Meta                json.RawMessage     `json:"_meta,omitempty"`
 }
+
+// PiSessionControl reports whether the agent announced one of pi-acp's
+// private session control methods, named by its short form (`fork`, `clone`,
+// `new`, `fork-messages`). Those methods are pi-acp's own extension, not ACP:
+// an agent that does not announce them answers -32601.
+func (c AgentCapabilities) PiSessionControl(method string) bool {
+	method = strings.TrimSpace(method)
+	if method == "" || len(c.Meta) == 0 {
+		return false
+	}
+	var meta struct {
+		PiAcp *struct {
+			Methods []string `json:"sessionControl"`
+		} `json:"piAcp"`
+	}
+	if json.Unmarshal(c.Meta, &meta) != nil || meta.PiAcp == nil {
+		return false
+	}
+	for _, name := range meta.PiAcp.Methods {
+		// The announcement carries the method as the client calls it, so
+		// `piAcp/session/fork` is the same control as `fork`.
+		if short := strings.TrimPrefix(strings.TrimSpace(name), piSessionControlNamespace); short == method {
+			return true
+		}
+	}
+	return false
+}
+
+// piSessionControlNamespace is the private namespace pi-acp's session control
+// methods live in.
+const piSessionControlNamespace = "piAcp/session/"

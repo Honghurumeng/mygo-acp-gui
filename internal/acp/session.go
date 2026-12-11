@@ -1,6 +1,9 @@
 package acp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ContentBlock is one piece of a prompt or a session update. ACP accepts
 // text, image, audio, resource_link and embedded resource blocks here; the
@@ -115,6 +118,25 @@ func (r PromptResult) Tokens() (PromptUsage, bool) {
 		return PromptUsage{}, false
 	}
 	return usage, true
+}
+
+// UserEntryID decodes the private pi-acp entry id of the user message this
+// prompt appended to the agent's session file. It is the durable fork point a
+// turn ends at: forking at the next prompt's user message copies the branch up
+// to this turn. Agents without that extension return "".
+func (r PromptResult) UserEntryID() string {
+	if len(r.Meta) == 0 || string(r.Meta) == "null" {
+		return ""
+	}
+	var meta struct {
+		PiAcp *struct {
+			EntryID string `json:"entryId"`
+		} `json:"piAcp"`
+	}
+	if json.Unmarshal(r.Meta, &meta) != nil || meta.PiAcp == nil {
+		return ""
+	}
+	return strings.TrimSpace(meta.PiAcp.EntryID)
 }
 
 // CancelParams is the session/cancel notification.

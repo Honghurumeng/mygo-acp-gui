@@ -485,6 +485,16 @@ export class PiAcpSession {
   // entry after each prompt resolves; a queue keeps usage correct even when the
   // next queued prompt starts before the previous caller resumes.
   private readonly settledTurnUsage: Array<Usage | undefined> = []
+  // Newest pi session entry this adapter has already seen. `get_entries` takes
+  // it as a cursor, which is how a settled turn finds the user message pi
+  // appended for it: pi reports the prompt as accepted before the message
+  // exists, carries no entry id on the response, and sends no user-message
+  // event. Undefined means "unknown", so the lookup reads the whole list once.
+  private lastEntryId: string | undefined
+  // pi entry id of the user message each settled prompt created, in resolution
+  // order. Undefined entries are prompts that created no user message: an
+  // extension command or an input hook handled the prompt without a run.
+  private readonly settledUserEntries: Array<string | undefined> = []
 
   constructor(opts: {
     sessionId: string
@@ -659,12 +669,80 @@ export class PiAcpSession {
       this.startTurn(queued)
     })
 
-    return turnPromise
+    const stopReason = await turnPromise
+    // Resolve the id after the turn settles: pi appends the user message when
+    // the run starts, and a queued prompt only gets its message then.
+    this.settledUserEntries.push(await this.resolveTurnUserEntry())
+    return stopReason
   }
 
   /** Usage for the most recently settled prompt (undefined when pi did not report it). */
   consumeTurnUsage(): Usage | undefined {
     return this.settledTurnUsage.shift()
+  }
+
+  /**
+   * pi entry id of the user message the most recently settled prompt created,
+   * or undefined when that prompt created none. The value rides back to the
+   * client on `session/prompt._meta`, where it names a durable fork point:
+   * forking at the next prompt's user message copies the branch up to here.
+   */
+  consumeTurnUserEntry(): string | undefined {
+    return this.settledUserEntries.shift()
+  }
+
+  /**
+   * Look up the pi entry id of the user message this turn appended.
+   *
+   * The entry cursor keeps the query to the entries pi wrote since the last
+   * prompt. Prompts settle in order, so the first user message among them is
+   * this turn's: an earlier one was already resolved by the turn that created
+   * it. Failures (an older pi without `get_entries`, or a cursor from a session
+   * file this process no longer has) drop the cursor and resolve to undefined;
+   * the fork action then simply stays unavailable for that turn.
+   */
+  private async resolveTurnUserEntry(): Promise<string | undefined> {
+    try {
+      const data = await this.proc.getEntries(this.lastEntryId)
+      const entries: unknown[] = Array.isArray(data?.entries) ? data.entries : []
+      let found: string | undefined
+      let newest: string | undefined
+      for (const raw of entries) {
+        const entry = raw as { id?: unknown; type?: unknown; message?: { role?: unknown } } | null
+        const id = typeof entry?.id === 'string' ? entry.id : ''
+        if (!id) continue
+        newest = id
+        if (!found && entry?.type === 'message' && entry.message?.role === 'user') found = id
+      }
+      // Stop the cursor at the user message this turn created. A prompt pi
+      // started while this one settled is then still ahead of the cursor and
+      // belongs to its own turn's lookup instead of being skipped here.
+      this.lastEntryId = found ?? newest ?? this.lastEntryId
+      return found
+    } catch {
+      this.lastEntryId = undefined
+      return undefined
+    }
+  }
+
+  /**
+   * Re-seed the entry cursor after pi switched sessions behind this ACP
+   * session (`piAcp/session/{fork,clone}`). The new session file already holds
+   * the copied branch, so an unknown cursor would make the next settled turn
+   * report the first copied user message instead of the one it appended.
+   */
+  async seedEntryCursor(): Promise<void> {
+    this.lastEntryId = undefined
+    try {
+      const data = await this.proc.getEntries()
+      const entries: unknown[] = Array.isArray(data?.entries) ? data.entries : []
+      const newest = entries.length > 0 ? (entries[entries.length - 1] as { id?: unknown } | null)?.id : undefined
+      if (typeof newest === 'string' && newest) this.lastEntryId = newest
+    } catch {
+      // Without entries every lookup starts over and resolves to undefined,
+      // which only costs the fork action on that turn.
+      this.lastEntryId = undefined
+    }
   }
 
   private settleTurn(turn: PendingTurn, reason: StopReason, usage: Usage | undefined): void {
@@ -817,6 +895,10 @@ export class PiAcpSession {
     this.turnUsage = undefined
     this.promptUsage = undefined
     this.settledTurnUsage.length = 0
+    this.settledUserEntries.length = 0
+    // Entry ids belong to the session file we left, so the cursor cannot be
+    // reused: the next turn reads the new file's entries once.
+    this.lastEntryId = undefined
     this.lastContextUsageKey = ''
     this.contextUsageRefreshPending = false
     if (opts.resetTitle) {
@@ -1421,6 +1503,11 @@ export class PiAcpSession {
       // Older pi builds have no get_entries; restoring plan state is optional.
       return
     }
+    // Seed the per-turn entry cursor. `get_entries` appends in order, so the
+    // last entry here is the newest one this adapter has seen; the next
+    // settled prompt asks only for what pi wrote after it.
+    const newest = entries.length > 0 ? (entries[entries.length - 1] as { id?: unknown } | null)?.id : undefined
+    this.lastEntryId = typeof newest === 'string' && newest ? newest : (leafId ?? undefined)
     if (entries.length === 0) return
 
     let changed = false

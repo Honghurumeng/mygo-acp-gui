@@ -62,7 +62,7 @@ type PiRpcCommand =
   // Messages
   | { type: 'get_messages'; id?: string }
   // Session entries (messages + custom entries) and the active branch leaf
-  | { type: 'get_entries'; id?: string }
+  | { type: 'get_entries'; id?: string; since?: string }
   // Commands
   | { type: 'get_commands'; id?: string }
 
@@ -520,8 +520,11 @@ export class PiRpcProcess {
    * (`acp:subagents`, `subagents:record`, `acp:plan`) are only discoverable here: pi does not
    * re-emit them as `entry_appended` when a session is restored.
    */
-  async getEntries(): Promise<{ entries: unknown[]; leafId: string | null }> {
-    const res = await this.request({ type: 'get_entries' })
+  async getEntries(since?: string): Promise<{ entries: unknown[]; leafId: string | null }> {
+    // `since` is a durable cursor: pi returns only the entries appended after
+    // that id, so a per-turn lookup costs one small response instead of the
+    // whole session file.
+    const res = await this.request({ type: 'get_entries', ...(since ? { since } : {}) })
     if (!res.success) throw new Error(`pi get_entries failed: ${res.error ?? JSON.stringify(res.data)}`)
     const data = res.data as { entries?: unknown; leafId?: unknown } | null | undefined
     return {

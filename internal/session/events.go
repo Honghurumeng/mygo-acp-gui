@@ -73,6 +73,14 @@ type Event struct {
 	// the previous persisted message produced no visible chunk (for example a
 	// failed turn with empty content). Timestamp is the agent's send time.
 	Replay *Replay
+	// EntryID is the agent session file's stable id of the user message this
+	// update belongs to (pi-acp only). Live prompts get it from the prompt
+	// result; replayed history carries it on the user chunks. It lets the UI
+	// name a turn by the agent's own entry instead of by counting rows.
+	EntryID string
+	// Rekey marks a private session switch: the ACP session id in SessionID is
+	// stale and Rekey holds the one that replaced it.
+	Rekey *Rekey
 	// Content holds the message chunk's blocks. Text is their concatenated
 	// text; images and resource blocks are kept so replay can render them
 	// instead of dropping everything but text.
@@ -135,6 +143,17 @@ type Notice struct {
 type Replay struct {
 	Key       string
 	Timestamp time.Time
+}
+
+// Rekey is pi-acp's private session switch. The agent process and the ACP
+// connection stay; the pi session file behind the ACP session id changes, so
+// the same tab continues as the new session (pi's own `/fork` and `/clone`
+// behave the same way in the terminal). Kind is `new`, `fork` or `clone`.
+type Rekey struct {
+	Kind              string
+	SessionID         string
+	PreviousSessionID string
+	SessionFile       string
 }
 
 // ToolCall is the common shape of tool_call and tool_call_update.
@@ -332,7 +351,8 @@ func parseUpdate(s *Session, sessionID string, update json.RawMessage) *Event {
 	var meta struct {
 		Meta *struct {
 			PiAcp *struct {
-				StartupInfo bool `json:"startupInfo"`
+				StartupInfo bool   `json:"startupInfo"`
+				EntryID     string `json:"entryId"`
 				Notice      *struct {
 					Kind  string `json:"kind"`
 					Level string `json:"level"`
@@ -344,16 +364,31 @@ func parseUpdate(s *Session, sessionID string, update json.RawMessage) *Event {
 					Key       string          `json:"key"`
 					Timestamp json.RawMessage `json:"timestamp"`
 				} `json:"replay"`
+				Rekey *struct {
+					Kind              string `json:"kind"`
+					SessionID         string `json:"sessionId"`
+					PreviousSessionID string `json:"previousSessionId"`
+					SessionFile       string `json:"sessionFile"`
+				} `json:"rekey"`
 			} `json:"piAcp"`
 		} `json:"_meta"`
 	}
 	if json.Unmarshal(update, &meta) == nil && meta.Meta != nil && meta.Meta.PiAcp != nil {
 		pi := meta.Meta.PiAcp
 		ev.StartupInfo = pi.StartupInfo
+		ev.EntryID = strings.TrimSpace(pi.EntryID)
 		if pi.Notice != nil {
 			ev.Notice = &Notice{Kind: pi.Notice.Kind, Level: pi.Notice.Level}
 		} else if pi.Notify != nil {
 			ev.Notice = &Notice{Kind: "extension", Level: pi.Notify.Level}
+		}
+		if pi.Rekey != nil && strings.TrimSpace(pi.Rekey.SessionID) != "" {
+			ev.Rekey = &Rekey{
+				Kind:              strings.TrimSpace(pi.Rekey.Kind),
+				SessionID:         strings.TrimSpace(pi.Rekey.SessionID),
+				PreviousSessionID: strings.TrimSpace(pi.Rekey.PreviousSessionID),
+				SessionFile:       strings.TrimSpace(pi.Rekey.SessionFile),
+			}
 		}
 		if pi.Replay != nil {
 			ev.Replay = &Replay{Key: strings.TrimSpace(pi.Replay.Key)}

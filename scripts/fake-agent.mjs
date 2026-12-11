@@ -115,6 +115,24 @@ let active = null;
 let nextPermissionId = 100_000;
 const pendingPermissions = new Map();
 
+// pi records one user message entry per prompt and pi-acp reports its id, so
+// the fake agent does the same: entryIds[sessionId] is the ordered list of
+// prompts that session recorded. A fork copies the entries before the fork
+// point into the new session, which is what makes `piAcp/session/fork` here
+// behave like pi's.
+const sessionEntries = new Map();
+let entryCounter = 0;
+
+function entriesOf(sessionId) {
+  if (!sessionEntries.has(sessionId)) sessionEntries.set(sessionId, []);
+  return sessionEntries.get(sessionId);
+}
+
+function newFakeSessionId() {
+  sessionCounter += 1;
+  return `fake-session-${sessionCounter}`;
+}
+
 function sendUpdate(params) {
   send({ jsonrpc: '2.0', method: 'session/update', params });
 }
@@ -152,6 +170,9 @@ function finishTurn(turn, reason = 'end_turn', usage = null) {
   if (active === turn) active = null;
   const result = { stopReason: reason };
   if (usage) result.usage = usage;
+  // The user message this prompt appended, named the way pi-acp names it on
+  // the prompt result. The client keeps it as the turn's fork point.
+  if (turn.userEntryId) result._meta = { piAcp: { entryId: turn.userEntryId } };
   send({ jsonrpc: '2.0', id: turn.id, result });
 }
 
@@ -753,6 +774,9 @@ rl.on('line', (line) => {
             promptCapabilities: { audio: false, image: true, embeddedContext: true },
             mcpCapabilities: { http: true, sse: false },
             sessionCapabilities: { list: {}, close: {} },
+            // Same private announcement pi-acp sends: the client shows the
+            // fork button on finished turns only when it is present.
+            _meta: { piAcp: { sessionControl: ['piAcp/session/fork', 'piAcp/session/clone'] } },
           },
         },
       });
@@ -814,9 +838,16 @@ rl.on('line', (line) => {
 
     case 'session/load': {
       lastSessionId = params.sessionId;
+      // Replayed history carries entry ids the way pi-acp's session/load does,
+      // so a reloaded conversation can still name its turns for a fork.
+      sessionEntries.set(lastSessionId, [{ id: 'history-entry-1', text: 'Question from history' }]);
       sendUpdate({
         sessionId: lastSessionId,
-        update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Question from history' } },
+        update: {
+          sessionUpdate: 'user_message_chunk',
+          content: { type: 'text', text: 'Question from history' },
+          _meta: { piAcp: { replay: { key: 'fake-history-1' }, entryId: 'history-entry-1' } },
+        },
       });
       sendUpdate({
         sessionId: lastSessionId,
@@ -886,12 +917,16 @@ rl.on('line', (line) => {
       const images = blocks.filter((b) => b.type === 'image').length;
       const files = blocks.filter((b) => b.type === 'resource_link' || b.type === 'resource').length;
       const embedded = blocks.filter((b) => b.type === 'resource').length;
+      entryCounter += 1;
+      const userEntry = { id: `entry-${entryCounter}`, text };
+      entriesOf(params.sessionId).push(userEntry);
       const turn = {
         id,
         sessionId: params.sessionId,
         cancelled: false,
         finished: false,
         timer: null,
+        userEntryId: userEntry.id,
       };
       active = turn;
       startTurn(turn, text, images, lastMCPServers.length, files, embedded);
@@ -906,6 +941,55 @@ rl.on('line', (line) => {
       // may still answer the permission request; it is ignored.
       if (active.finished) return;
       finishTurn(active, 'cancelled');
+      return;
+    }
+
+    // pi-acp's private session control: the process stays, the session file
+    // behind the ACP session id changes, so the client re-keys onto the new id.
+    case 'piAcp/session/fork':
+    case 'piAcp/session/clone': {
+      const kind = method === 'piAcp/session/fork' ? 'fork' : 'clone';
+      const previousSessionId = params.sessionId ?? lastSessionId;
+      const entries = entriesOf(previousSessionId);
+      let kept = entries;
+      if (kind === 'fork') {
+        const at = entries.findIndex((entry) => entry.id === params.entryId);
+        if (at < 0) {
+          send({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32600, message: `Invalid entry ID for forking: ${params.entryId}` },
+          });
+          return;
+        }
+        kept = entries.slice(0, at);
+      }
+      const sessionId = newFakeSessionId();
+      sessionEntries.set(sessionId, [...kept]);
+      lastSessionId = sessionId;
+      sendUpdate({
+        sessionId: previousSessionId,
+        update: {
+          sessionUpdate: 'session_info_update',
+          _meta: {
+            piAcp: {
+              rekey: { kind, sessionId, previousSessionId, sessionFile: `/tmp/fake/${sessionId}.jsonl` },
+            },
+          },
+        },
+      });
+      sendUpdate({ sessionId, update: { sessionUpdate: 'plan', entries: [] } });
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          kind,
+          cancelled: false,
+          sessionId,
+          previousSessionId,
+          sessionFile: `/tmp/fake/${sessionId}.jsonl`,
+        },
+      });
       return;
     }
 

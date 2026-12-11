@@ -15,6 +15,7 @@ function makeAgent(opts: { busy?: boolean; cancelled?: boolean; kind?: SwitchKin
   const rekeyCalls: Array<{ previous: string; next: string; same: boolean }> = []
   const upserts: Array<{ sessionId: string; cwd: string; sessionFile: string }> = []
   const adoptCalls: Array<{ sessionId: string; resetTitle?: boolean }> = []
+  const seedCursorCalls: string[] = []
   const switches: Array<{ kind: SwitchKind; arg?: string }> = []
   let switching = false
 
@@ -38,6 +39,9 @@ function makeAgent(opts: { busy?: boolean; cancelled?: boolean; kind?: SwitchKin
     adoptSessionId: (sessionId: string, o: { resetTitle?: boolean } = {}) => {
       adoptCalls.push({ sessionId, ...o })
       session.sessionId = sessionId
+    },
+    async seedEntryCursor() {
+      seedCursorCalls.push(session.sessionId)
     },
     proc: {
       async newSession(parentSession?: string): Promise<PiRpcSessionSwitch> {
@@ -84,7 +88,7 @@ function makeAgent(opts: { busy?: boolean; cancelled?: boolean; kind?: SwitchKin
     delete: () => {}
   }
 
-  return { agent, conn, session, switches, rekeyCalls, upserts, adoptCalls }
+  return { agent, conn, session, switches, rekeyCalls, upserts, adoptCalls, seedCursorCalls }
 }
 
 function updates(conn: FakeAgentSideConnection) {
@@ -134,7 +138,7 @@ test('piAcp/session/new: forwards parentSession to pi', async () => {
 })
 
 test('piAcp/session/fork: passes entryId and returns the forked message text', async () => {
-  const { agent, session, switches, adoptCalls } = makeAgent()
+  const { agent, session, switches, adoptCalls, seedCursorCalls } = makeAgent()
 
   const res = await agent.extMethod('piAcp/session/fork', {
     sessionId: session.sessionId,
@@ -146,6 +150,9 @@ test('piAcp/session/fork: passes entryId and returns the forked message text', a
   assert.equal(res.message, 'original prompt')
   // fork/clone keep pi's copied session name; only new_session resets the title.
   assert.deepEqual(adoptCalls, [{ sessionId: 'new' }])
+  // The copy already holds a branch, so the per-turn entry cursor is re-seeded
+  // before the next prompt asks where its own user message is.
+  assert.deepEqual(seedCursorCalls, ['new'])
 })
 
 test('piAcp/session/fork-messages: lists the entry ids fork accepts', async () => {

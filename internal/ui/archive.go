@@ -790,6 +790,71 @@ func (a *App) archivedShowName(agentID, sessionID string) string {
 	return limitSessionTitle(a.Archived[index].ShowName)
 }
 
+// adoptForkedArchiveRecord gives the session a fork created its own sidebar
+// row. The record it forked from keeps its own history: the copy is a new
+// session file, and booking the copied turns against both rows would count the
+// same tokens twice in the usage panel. Only identity follows the fork, plus
+// the local send times and runtimes of the kept prompts, so Jump and the Took
+// captions still work after a restart. Prompt, context and token totals start
+// empty and are refilled by the agent's next report.
+func (a *App) adoptForkedArchiveRecord(chat *Chat, fromSessionID string) {
+	if chat == nil {
+		return
+	}
+	agentID := strings.TrimSpace(chat.Agent.ID)
+	sessionID := strings.TrimSpace(chat.Info.SessionID)
+	if agentID == "" || sessionID == "" {
+		return
+	}
+	now := archiveNow()
+	record := archive.Session{
+		AgentID:   agentID,
+		SessionID: sessionID,
+		Cwd:       cleanArchivePath(chat.Workspace),
+		Title:     cleanSessionTitle(chat.Info.Title),
+		CreatedAt: now,
+		UpdatedAt: now,
+		Show:      true,
+	}
+	keptTurns := chat.userMessageCount()
+	var kept []archive.UserTurn
+	if index := a.archiveIndex(agentID, fromSessionID); index >= 0 {
+		from := a.Archived[index]
+		if record.Cwd == "" {
+			record.Cwd = from.Cwd
+		}
+		// The copy has the same first message, so the two rows read alike; the
+		// local display name and hidden state belong to the conversation, not
+		// to the file the agent wrote.
+		record.ShowName = from.ShowName
+		record.Show = from.Show
+		for _, turn := range from.UserTurns {
+			if turn.Number <= 0 || turn.Number > keptTurns {
+				continue
+			}
+			turn.Tokens = nil
+			turn.Model = ""
+			kept = append(kept, turn)
+		}
+	}
+	if index := a.archiveIndex(agentID, sessionID); index >= 0 {
+		record := &a.Archived[index]
+		if record.Cwd == "" {
+			record.Cwd = cleanArchivePath(chat.Workspace)
+		}
+		record.UpdatedAt = now
+		record.Show = true
+		if len(record.UserTurns) == 0 {
+			record.UserTurns = kept
+		}
+	} else {
+		record.UserTurns = kept
+		a.Archived = append(a.Archived, record)
+	}
+	a.saveArchive()
+	a.syncArchiveRows()
+}
+
 func (a *App) setArchivedShowName(agentID, sessionID, name string) {
 	index := a.archiveIndex(strings.TrimSpace(agentID), strings.TrimSpace(sessionID))
 	if index < 0 {

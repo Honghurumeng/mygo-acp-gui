@@ -573,6 +573,73 @@ func (s *Session) CloseSessionID(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// SessionSwitch is the result of a pi-side session switch. The agent process
+// and the ACP connection stay; SessionID names the session that replaced the
+// one the client was talking to, and PreviousSessionID the one it left.
+// Cancelled means the agent's own extension vetoed the switch, so nothing
+// moved. SessionFile is the agent's session file behind the new id.
+type SessionSwitch struct {
+	Kind              string `json:"kind"`
+	Cancelled         bool   `json:"cancelled"`
+	SessionID         string `json:"sessionId"`
+	PreviousSessionID string `json:"previousSessionId,omitempty"`
+	SessionFile       string `json:"sessionFile,omitempty"`
+}
+
+// ForkSession forks this session at entryID and moves the same agent process
+// onto the copy, like pi's own `/fork`. entryID is the stable id of a user
+// message in the agent's session file, and the fork keeps everything saved
+// before that message: forking at the prompt that follows turn N continues
+// after turn N. The original session file is left untouched.
+//
+// This is pi-acp's private session control, not ACP: agents that do not
+// announce it answer with a method-not-found error.
+func (s *Session) ForkSession(ctx context.Context, entryID string) (SessionSwitch, error) {
+	entryID = strings.TrimSpace(entryID)
+	if entryID == "" {
+		return SessionSwitch{}, errors.New("piAcp/session/fork: empty entry id")
+	}
+	return s.sessionSwitch(ctx, "piAcp/session/fork", map[string]any{
+		"sessionId": s.currentSessionID(),
+		"entryId":   entryID,
+	})
+}
+
+// CloneSession duplicates the active branch into a new session at the current
+// position, so the copy keeps every finished turn as well. It is the fork
+// point for the newest turn, which has no following user message to fork at.
+func (s *Session) CloneSession(ctx context.Context) (SessionSwitch, error) {
+	return s.sessionSwitch(ctx, "piAcp/session/clone", map[string]any{
+		"sessionId": s.currentSessionID(),
+	})
+}
+
+// sessionSwitch runs one private session control method and adopts the id it
+// reports. The agent also announces the switch as an update; adopting the
+// result as well keeps this view correct if the announcement was missed.
+func (s *Session) sessionSwitch(ctx context.Context, method string, params map[string]any) (SessionSwitch, error) {
+	sessionID, _ := params["sessionId"].(string)
+	if strings.TrimSpace(sessionID) == "" {
+		return SessionSwitch{}, fmt.Errorf("%s: no active session", method)
+	}
+	raw, err := s.client.Call(ctx, method, params)
+	if err != nil {
+		return SessionSwitch{}, fmt.Errorf("%s: %w", method, err)
+	}
+	var res SessionSwitch
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return SessionSwitch{}, fmt.Errorf("%s: decode result: %w", method, err)
+	}
+	if res.Cancelled {
+		return res, nil
+	}
+	if strings.TrimSpace(res.SessionID) == "" {
+		return res, fmt.Errorf("%s: empty sessionId", method)
+	}
+	s.adoptSessionID(res.SessionID)
+	return res, nil
+}
+
 func applySessionState(info *Info, state acp.SessionState) {
 	info.Title = ""
 	info.ConfigOptions = cloneConfigOptions(state.ConfigOptions)
@@ -868,6 +935,27 @@ func (s *Session) applyInfoEvent(ev Event) {
 		if ev.Title != "" {
 			s.info.Title = ev.Title
 		}
+	}
+}
+
+// adoptSessionID moves this view onto another ACP session id after the agent
+// switched sessions inside its own process (pi-acp's new/fork/clone). The
+// process and its pipes are untouched; only the id and the shared-process
+// registration move.
+func (s *Session) adoptSessionID(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	oldID := s.currentSessionID()
+	if oldID == sessionID {
+		return
+	}
+	s.infoMu.Lock()
+	s.info.SessionID = sessionID
+	s.infoMu.Unlock()
+	if s.shared != nil {
+		s.shared.rekey(s, oldID)
 	}
 }
 

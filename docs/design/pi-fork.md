@@ -4,8 +4,8 @@
 
 状态：已实施。源码在仓库根目录的 `pi-acp-main/`（随主仓库提交；`node_modules/`、`dist/` 不提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`1ee27871470653f1147a1b57bdb406840111d1b6916fe9a162faebb2dec6577e`
-- 体积：475 KiB（487,241 B）
+- bundle sha256：`47d84b7c1c8c1e5329be9faf49272292e0972d9045ff803549a2ee74b5e3aeda`
+- 体积：476 KiB（488,688 B）
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -218,7 +218,9 @@ GUI 侧：
 - 取消：pi 扩展的 `session_before_switch` / `session_before_fork` 取消切换时返回 `{cancelled: true, sessionId: <原 id>}`，不 rekey、不发公告。
 - 能力公告：`initialize.agentCapabilities._meta.piAcp.sessionControl` 列出四个方法名；不认识的客户端忽略 `_meta`，其它未知方法仍回 `-32601`。
 - 实现点：`PiRpcProcess.newSession/fork/clone/getForkMessages`、`SessionManager.rekey`、`PiAcpSession.adoptSessionId` / `beginSessionSwitch`（切换期间拒绝 prompt，避免更新落在旧 id）；测试在 `test/component/session-control.test.ts`。
-- 当前 GUI 尚未调用这些方法（只做了 fork 侧）；接入端要在 rekey 公告后把视图切到新 id。
+- GUI 已接入 turn 级 fork（见 [features.md](features.md#回合分叉)）：只做 fork/clone，不调 `piAcp/session/new`。
+- **每个 prompt 的 user entry id**：pi 的 `prompt` 响应不带 entry id，pi 也没有 user message 事件，所以适配器自己查：`PiAcpSession` 记一个 `lastEntryId` 游标（`hydrateFromHistory` 用最后一条 entry 播种），每次 turn 结算后调一次 `get_entries(since: cursor)`，取新增条目里第一条 `message.role === "user"` 的 id，游标推进到新增条目的最后一条。结果按结算顺序进入 `settledUserEntries` 队列，由 `agent.ts` 的 `prompt()` 以 `_meta.piAcp.entryId` 返回；`session/load` 回放的 `user_message_chunk` 也带同一个字段（值来自 replay key 的 `entry-<id>`）。扩展命令/input hook 吞掉的 prompt 不写 user 消息，因此返回空。开销是每轮一次只含新增条目的 RPC，会话再长也不重读整个文件；`get_entries` 不可用或游标失效时游标清空、下一轮重试全量并返回空。测试在 `test/component/session-turn-entry.test.ts`。
+- **fork 点的语义**：`fork(entryId)` 是 `position: "before"`（pi RPC 固定），只接受 user message，新会话只保留该消息之前的分支；`clone` 是 `position: "at"` + 当前 leaf。所以“turn N 之后 fork” = 用 turn N+1 的 user entry id 调 fork（保留 1..N），“最后一个 turn 之后 fork” = clone。turn 内部的任意 entry 需要 pi 给 RPC `fork` 加可选 `position`（SDK 已支持，RPC 没有），当前不做。
 - **会话文件落在哪个目录（pi CLI 1.8.0 起的语义）**：`SessionManager.open(path)` 不传 `sessionDir` 时，`/new`、`/fork`、`/clone` 写进「该会话 cwd 的默认目录」，不再写进「打开文件所在目录」；`usesDefaultSessionDir()` 的语义也改成「是否传了自定义目录」。对当前项目无影响，原因有三：
   - pi-acp 只执行 `pi --mode rpc --no-themes --session <abs path>`，从不传 `--session-dir`，`usesDefaultSessionDir()` 在 bundle 里 0 引用；
   - `session/load` 传的 cwd 就是 workspace，而会话文件本身来自 `settings.sessionDir ?? $PI_CODING_AGENT_DIR/sessions` 下按 cwd 编码的子目录，新旧语义指向同一个目录；
@@ -280,7 +282,7 @@ ACP_REAL_PI=1 go test ./internal/session -run TestRealPi -v -count=1
 go test ./... -race
 ```
 
-`TestRealPi` 会断言三件事：收到可用的 `usage_update`（`used > 0`、`size > 0`）、`_meta.piAcp.sessionTokens.totalTokens > 0`，且 `PromptResponse.usage.totalTokens > 0`。本机 pi 1.7.0 实测：
+`TestRealPi` 会断言三件事：收到可用的 `usage_update`（`used > 0`、`size > 0`）、`_meta.piAcp.sessionTokens.totalTokens > 0`，且 `PromptResponse.usage.totalTokens > 0`。`ACP_REAL_PI=1 go test ./internal/session -run TestRealPiFork -v` 额外验证 fork：两次 prompt 都返回 entry id，用第二个 prompt 的 id fork 后 ACP session id rekey 到新 id、新会话文件里只有 1 条 user 消息、同一进程继续回答问题并照常上报 usage。pi 1.9.1 实测通过（fork 后 3 秒内响应，usage `1770/1000000`）。本机 pi 1.7.0 实测用量：
 
 ```text
 session tokens=&{TotalTokens:1609 InputTokens:1350 OutputTokens:3 ThoughtTokens:0 CachedReadTokens:256 CachedWriteTokens:0}

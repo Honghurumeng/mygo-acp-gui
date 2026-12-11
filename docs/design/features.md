@@ -202,6 +202,18 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 反馈复用 code block 复制按钮的做法：点击后图标换成 check，2 秒后恢复；`copied/until` 用 `mui.Local` 存在按钮元素上，不写设置或存档。
 - 测试：`internal/ui/usermessage_test.go` 覆盖悬停后才能点击、只画图标不画文字、复制正文、带附件时按钮位于图片之下且只复制文字、纯图片消息没有复制行。
 
+## 回合分叉
+
+已经结束的回合末尾（`RoleTurn` 的 “Took …” 行）在悬停时出现一个小的分支图标按钮，把对话**在此回合之后**分叉成新会话（`internal/ui/fork.go`）。只有 pi 有这个能力：条件读 `initialize.agentCapabilities._meta.piAcp.sessionControl` 是否公告 `piAcp/session/fork`，其它 agent 不公告，因此完全不画按钮；旧 bundle 没公告也同样不画。
+
+- **fork 点**：pi 的 `fork(entryId)` 只接受 user message 且保留它**之前**的分支，所以「turn N 之后」用 turn N+1 那条 prompt 的 entry id fork；最后一个回合没有后继 prompt，改用 `clone`（复制到当前 leaf）。GUI 的 prompt 行携带 agent 侧 entry id（实时来自 `PromptResponse._meta.piAcp.entryId`，回放来自 `user_message_chunk` 的同名字段），因此 fork 点按 id 找，不靠数行数。
+- **不参与计数的行**：`/compact`、被扩展命令或 input hook 吞掉的 prompt、发送失败的行没有 entry id，既不是 fork 点也不会让 fork 点错位。若某个回合之后存在不带 id 的 prompt、因而无法证明 fork 点，按钮在该行不出现（不猜、不退化成 clone）。
+- **何时不显示**：草稿、休眠（进程已关）、replaying、`Busy`、运行中/取消中都不画；点击时再校验一次。按钮同时受布局约束：隐藏时 `Opacity(0)` + `IgnoreInput` + `AccessHidden`，不改变行高。
+- **切换语义**：与 pi 终端里的 `/fork` 一致——同一个 pi 子进程换到新会话文件，ACP `sessionId` rekey；当前 tab 变成新会话，原会话文件不动、仍留在侧栏。fork 后把对话流截到被点的回合、清空 plan/agents/usage/token/折叠状态和 deferred 状态，并加一条系统提示说明去向。
+- **存档**：原会话记录不修改；新会话新建一条记录，继承标题/显示名/隐藏状态/工作区与会话的首条 prompt 时间、耗时（`UserTurns` 只保留前 N 条且清掉 `Tokens`/`Model`），token 与上下文留空，等 pi 下一轮 `usage_update` 报权威值——避免同一批 token 在用量面板里记两次。
+- **失败与取消**：pi 扩展的 `session_before_fork` 取消时提示「A pi extension cancelled the fork.」；RPC 错误以 `Fork failed.` 前缀显示。pi 未落盘或会话切换忙时适配器回 `-32600`。
+- **测试**：`internal/ui/fork_test.go` 覆盖 fork 点解析（后继 prompt、跳过无 id 的行、最后一个回合用 clone、无法证明时不提供）、能力门禁（未公告/运行中/休眠等都隐藏）、以及假 agent 的端到端流程（截断、新 id、存档两条记录、用量不重复）；`internal/session/real_pi_test.go` 的 `TestRealPiFork` 对真实 pi 验证 entry id、新会话文件只有 1 条 user 消息、rekey 后继续可用。
+
 ## MCP servers（未实现）
 
 - 当前没有配置 UI，也不持久化服务器列表；`session/new` / `session/load` 只按 ACP 要求发送空 `mcpServers` 数组。
