@@ -193,6 +193,9 @@ export class PiAcpAgent implements ACPAgent {
     }
 
     this.store.delete(sessionId)
+    // A failed newSession may already have written a session file; a cached
+    // session/list page must not keep it.
+    this.sessionListCache = null
   }
 
   private findStoredSession(sessionId: string): { cwd: string; sessionFile: string } | null {
@@ -651,6 +654,9 @@ export class PiAcpAgent implements ACPAgent {
     // Try to send it immediately after session/new returns; if the client ignores it,
     // it will still be emitted as the first chunk of the first prompt.
     if (preludeText) setTimeout(() => session.sendStartupInfoIfPending(), 0)
+
+    // A new session file changes what session/list would report.
+    this.sessionListCache = null
 
     // Advertise slash commands (ACP: available_commands_update)
     // Important: some clients (e.g. Zed) will ignore notifications for an unknown sessionId.
@@ -1531,6 +1537,9 @@ export class PiAcpAgent implements ACPAgent {
 
     this.store.delete(params.sessionId)
 
+    // The deleted file must not appear in a cached session/list page.
+    this.sessionListCache = null
+
     return {}
   }
 
@@ -1605,6 +1614,8 @@ export class PiAcpAgent implements ACPAgent {
    */
   async closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse> {
     this.sessions.close(params.sessionId)
+    // Closing flushes pi's session file, so the cached listing may be stale.
+    this.sessionListCache = null
     return {}
   }
 

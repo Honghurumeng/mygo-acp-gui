@@ -6,7 +6,7 @@ pi-acp 已按「单文件 bundle」方式 vendor 到仓库，构建一次后固�
 
 ```
 resources/agents/pi-acp/
-  pi-acp.bundle.mjs      唯一运行时入口（~476 KiB）
+  pi-acp.bundle.mjs      唯一运行时入口（~478 KiB）
   package.json           生成的元数据，仅供 agentInfo 读取（不要删）
   VERSION                0.4.0
   LICENSE                pi-acp 的 MIT 协议
@@ -27,7 +27,7 @@ resources/agents/pi-acp/
 | esbuild（仅构建期） | `0.28.2` | — |
 
 `pi-acp.bundle.mjs` 的 sha256：
-`47d84b7c1c8c1e5329be9faf49272292e0972d9045ff803549a2ee74b5e3aeda`
+`af7726e40ee419cba7a4b14db02156d3bed8d3532710c4f904e52dd07154eb53`（489,755 B）
 
 当前 bundle 来自本地 fork（`pi-acp-main`，上游 0.4.0 + usage/推理强度/thinking/图片/原始分支历史与失败部分输出/实时与回放失败轮次/消息时间/会话标题/工具标题/子代理详情/模型/回合与 token 用量/会话恢复时的计划与子代理回放/私有会话控制/每轮 user entry id 补丁），不是 npm 上的原版 0.4.0；差异和重打步骤见 [pi-fork.md](pi-fork.md)。
 

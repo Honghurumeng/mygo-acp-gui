@@ -29,6 +29,22 @@ export class FakePiRpcProcess {
   readonly prompts: Array<{ message: string; attachments: unknown[] }> = []
   readonly extensionUiResponses: unknown[] = []
   abortCount = 0
+  // What pi reports for a prompt: `started` (a run follows, `agent_settled`
+  // will arrive), `queued`, or `handled` (an extension command consumed it, so
+  // no run and no `agent_settled`).
+  promptDisposition: 'started' | 'queued' | 'handled' | undefined = 'started'
+  // Per-call dispositions, consumed in prompt order; when empty the constant
+  // `promptDisposition` above applies. Needed to script a queue whose turns
+  // report different dispositions.
+  readonly promptDispositions: Array<'started' | 'queued' | 'handled' | undefined> = []
+  // Reject the next prompt the way pi does when it refuses the command.
+  promptError: Error | null = null
+  // When set, the next prompt() call waits for this before reporting its
+  // response, so a test can deliver it after the turn already settled.
+  promptGate: Promise<void> | null = null
+  // Called synchronously once a prompt reaches pi, so a test can simulate pi
+  // appending the user entry as the run starts.
+  onPrompt: ((message: string) => void) | null = null
   sessionStats: unknown = { contextUsage: { tokens: 0, contextWindow: 200000 } }
   getSessionStatsCount = 0
 
@@ -56,8 +72,18 @@ export class FakePiRpcProcess {
     for (const h of this.exitHandlers) h(info)
   }
 
-  async prompt(message: string, attachments: unknown[] = []): Promise<void> {
+  async prompt(message: string, attachments: unknown[] = []): Promise<'started' | 'queued' | 'handled' | undefined> {
+    const error = this.promptError
+    // One-shot: the next prompt call gets the failure, later ones do not.
+    this.promptError = null
+    const gate = this.promptGate
+    this.promptGate = null
+    const disposition = this.promptDispositions.length ? this.promptDispositions.shift() : this.promptDisposition
     this.prompts.push({ message, attachments })
+    this.onPrompt?.(message)
+    if (gate) await gate
+    if (error) throw error
+    return disposition
   }
 
   async abort(): Promise<void> {

@@ -229,12 +229,14 @@ function pickUpdatedAtFromTail(tail: string): string | null {
 }
 
 function pickFallbackTitleFromHead(path: string): string | null {
-  // Fallback to first user message.
-  // NOTE: we keep this simple: read a small head chunk and parse line-by-line.
+  // Fallback to first user message. This reads the whole file (readFileSync)
+  // but only parses the first 2000 lines; scanning is bounded, reading is not.
   try {
     const raw = readFileSync(path, { encoding: 'utf8' })
     const lines = raw.split(/\r?\n/)
-    for (const line0 of lines) {
+    // Avoid scanning extremely large files fully: if no user message shows up in
+    // the first ~2000 lines, give up. (Most sessions have it early.)
+    for (const line0 of lines.slice(0, 2000)) {
       const line = line0.trim()
       if (!line) continue
       try {
@@ -246,11 +248,6 @@ function pickFallbackTitleFromHead(path: string): string | null {
       } catch {
         // ignore
       }
-
-      // Avoid scanning extremely large files fully.
-      // If we didn't find a user message in the first ~2000 lines, give up.
-      // (Most sessions have it early.)
-      if (lines.length > 2000) break
     }
   } catch {
     // ignore

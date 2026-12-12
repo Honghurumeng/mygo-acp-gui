@@ -77,17 +77,32 @@ type SessionCreateParams = {
 
 export type StopReason = 'end_turn' | 'cancelled' | 'error'
 
-type PendingTurn = {
+type QueuedTurn = {
+  message: string
+  images: unknown[]
+  /**
+   * Whether this prompt ever became the running turn. A prompt cancelled while
+   * still queued never appended a user message, so it must not claim one.
+   */
+  started: boolean
+  /**
+   * Whether pi consumed this prompt without starting a run (an extension
+   * command or an input hook). Such a prompt wrote no user message, even
+   * though it was the running turn, so it must not claim one either.
+   */
+  handled: boolean
+  /** Usage pi reported for this turn, set when it settles. */
+  usage?: Usage
   resolve: (reason: StopReason) => void
   reject: (err: unknown) => void
 }
 
-type QueuedTurn = {
-  message: string
-  images: unknown[]
-  resolve: (reason: StopReason) => void
-  reject: (err: unknown) => void
-}
+/**
+ * The running turn. A queued prompt becomes the pending turn itself (not a
+ * copy), so the usage it settles with lands on the object its `prompt()`
+ * continuation reads.
+ */
+type PendingTurn = QueuedTurn
 
 type PermissionResponse = Awaited<ReturnType<AgentSideConnection['requestPermission']>>
 
@@ -491,6 +506,11 @@ export class PiAcpSession {
   // exists, carries no entry id on the response, and sends no user-message
   // event. Undefined means "unknown", so the lookup reads the whole list once.
   private lastEntryId: string | undefined
+  // Set when the cursor above cannot be trusted any more (a failed
+  // `get_entries`, or a session file we no longer hold a cursor for). One full
+  // listing re-seeds it; the turn that re-seeds reports no entry instead of
+  // mislabelling an older user message as its own.
+  private cursorLost = false
   // pi entry id of the user message each settled prompt created, in resolution
   // order. Undefined entries are prompts that created no user message: an
   // extension command or an input hook handled the prompt without a run.
@@ -642,10 +662,16 @@ export class PiAcpSession {
     // Fire-and-forget: awaiting the title lookup would make prompt() yield before
     // startTurn(), so a cancel or process exit arriving right after the prompt
     // would race a turn that has not started yet.
-    void this.announceFallbackTitle(expandedMessage, images.length).catch(() => {})
+    // The title comes from what the user typed: a file-based slash command can
+    // expand to a whole template, which is not a title.
+    void this.announceFallbackTitle(message, images.length).catch(() => {})
 
+    let queuedTurn!: QueuedTurn
     const turnPromise = new Promise<StopReason>((resolve, reject) => {
-      const queued: QueuedTurn = { message: expandedMessage, images, resolve, reject }
+      const queued: QueuedTurn = { message: expandedMessage, images, started: false, handled: false, resolve, reject }
+      // The executor runs synchronously, so the turn exists by the time the
+      // promise is awaited below.
+      queuedTurn = queued
 
       // If a turn is already running, enqueue.
       if (this.pendingTurn) {
@@ -671,8 +697,23 @@ export class PiAcpSession {
 
     const stopReason = await turnPromise
     // Resolve the id after the turn settles: pi appends the user message when
-    // the run starts, and a queued prompt only gets its message then.
-    this.settledUserEntries.push(await this.resolveTurnUserEntry())
+    // the run starts, and a queued prompt only gets its message then. A prompt
+    // cancelled while still queued never ran, so it appended nothing and must
+    // not advance (or reset) the cursor: the running turn's entry may still be
+    // ahead of it.
+    //
+    // A handled prompt is `started` (it was the running turn) but wrote no user
+    // message, and the next queued prompt has already started by now: querying
+    // entries here would claim that turn's message and leave it with none.
+    const entry = queuedTurn.started && !queuedTurn.handled ? await this.resolveTurnUserEntry() : undefined
+    // Enqueue in this same continuation, immediately before the response is
+    // returned, so both queues follow the order in which `session/prompt`
+    // responses reach the client. A crash settles the running and the queued
+    // turns together, and their responses are not consumed in settlement order,
+    // so a shared usage queue would hand the running turn's usage to a prompt
+    // that never ran.
+    this.settledTurnUsage.push(queuedTurn.usage)
+    this.settledUserEntries.push(entry)
     return stopReason
   }
 
@@ -698,10 +739,18 @@ export class PiAcpSession {
    * prompt. Prompts settle in order, so the first user message among them is
    * this turn's: an earlier one was already resolved by the turn that created
    * it. Failures (an older pi without `get_entries`, or a cursor from a session
-   * file this process no longer has) drop the cursor and resolve to undefined;
-   * the fork action then simply stays unavailable for that turn.
+   * file this process no longer has) invalidate the cursor and resolve to
+   * undefined; the fork action then simply stays unavailable for that turn.
    */
   private async resolveTurnUserEntry(): Promise<string | undefined> {
+    // An invalidated cursor makes a full listing ambiguous: the first user
+    // message in it may belong to any earlier turn. Re-seed from the newest
+    // entry so the *next* turn is exact, and report nothing for this one.
+    if (this.cursorLost) {
+      await this.seedEntryCursor()
+      return undefined
+    }
+
     try {
       const data = await this.proc.getEntries(this.lastEntryId)
       const entries: unknown[] = Array.isArray(data?.entries) ? data.entries : []
@@ -720,16 +769,22 @@ export class PiAcpSession {
       this.lastEntryId = found ?? newest ?? this.lastEntryId
       return found
     } catch {
+      // Forget the cursor instead of starting over from a stale one: the next
+      // lookup re-seeds before it reports an entry again.
       this.lastEntryId = undefined
+      this.cursorLost = true
       return undefined
     }
   }
 
   /**
-   * Re-seed the entry cursor after pi switched sessions behind this ACP
-   * session (`piAcp/session/{fork,clone}`). The new session file already holds
-   * the copied branch, so an unknown cursor would make the next settled turn
-   * report the first copied user message instead of the one it appended.
+   * Re-seed the entry cursor from a full listing.
+   *
+   * Used after pi switched sessions behind this ACP session
+   * (`piAcp/session/{fork,clone}`), where the new session file already holds
+   * the copied branch and an unknown cursor would make the next settled turn
+   * report the first copied user message instead of the one it appended, and
+   * to recover from an invalidated cursor.
    */
   async seedEntryCursor(): Promise<void> {
     this.lastEntryId = undefined
@@ -738,15 +793,20 @@ export class PiAcpSession {
       const entries: unknown[] = Array.isArray(data?.entries) ? data.entries : []
       const newest = entries.length > 0 ? (entries[entries.length - 1] as { id?: unknown } | null)?.id : undefined
       if (typeof newest === 'string' && newest) this.lastEntryId = newest
+      // The listing is the new reference point, even when it is empty.
+      this.cursorLost = false
     } catch {
       // Without entries every lookup starts over and resolves to undefined,
       // which only costs the fork action on that turn.
       this.lastEntryId = undefined
+      this.cursorLost = true
     }
   }
 
   private settleTurn(turn: PendingTurn, reason: StopReason, usage: Usage | undefined): void {
-    this.settledTurnUsage.push(usage)
+    // Usage rides with its own turn: the queues are filled by the `prompt()`
+    // continuations, in the order the ACP responses are returned.
+    turn.usage = usage
     turn.resolve(reason)
   }
 
@@ -897,8 +957,10 @@ export class PiAcpSession {
     this.settledTurnUsage.length = 0
     this.settledUserEntries.length = 0
     // Entry ids belong to the session file we left, so the cursor cannot be
-    // reused: the next turn reads the new file's entries once.
+    // reused: the next turn reads the new file's entries once. A `new_session`
+    // starts an empty file, so its first turn must resolve normally.
     this.lastEntryId = undefined
+    this.cursorLost = false
     this.lastContextUsageKey = ''
     this.contextUsageRefreshPending = false
     if (opts.resetTitle) {
@@ -911,11 +973,14 @@ export class PiAcpSession {
   }
 
   private emit(update: SessionUpdate): void {
+    // Capture the id now: a rekey between enqueue and delivery must not send an
+    // update about the previous conversation under the new session id.
+    const sessionId = this.sessionId
     // Serialize update delivery.
     this.lastEmit = this.lastEmit
       .then(() =>
         this.conn.sessionUpdate({
-          sessionId: this.sessionId,
+          sessionId,
           update
         })
       )
@@ -1026,7 +1091,11 @@ export class PiAcpSession {
     this.promptUsage = undefined
     this.turnFailure = null
 
-    this.pendingTurn = { resolve: t.resolve, reject: t.reject }
+    t.started = true
+    // Identity of the turn this prompt belongs to: a late response or rejection
+    // must never settle the turn that replaced it.
+    const pending: PendingTurn = t
+    this.pendingTurn = pending
 
     // Publish queue depth (0 because we're starting the turn now).
     this.emit({
@@ -1037,30 +1106,73 @@ export class PiAcpSession {
     // Kick off pi, but completion is determined by pi events, not the RPC response.
     // The prompt RPC only acknowledges acceptance; retry, compaction, or queued
     // continuations may emit multiple `agent_end` events before `agent_settled`.
-    this.proc.prompt(t.message, t.images).catch(err => {
-      // If the subprocess errors before we get `agent_settled`, treat as error unless cancelled.
-      // Also ensure we flush any already-enqueued updates first.
-      void this.flushEmits().finally(() => {
-        // If this looks like an auth/config issue, surface AUTH_REQUIRED so clients can offer terminal login.
-        const authErr = maybeAuthRequiredError(err)
-        const usage = this.takePromptUsage()
-        if (authErr) {
-          this.pendingTurn?.reject(authErr)
-        } else {
-          const reason: StopReason = this.cancelRequested ? 'cancelled' : 'error'
-          if (this.pendingTurn) this.settleTurn(this.pendingTurn, reason, usage)
-        }
-
-        this.pendingTurn = null
-
-        // If the prompt failed, do not automatically proceed—pi may be unhealthy.
-        // But we still clear the queueDepth metadata.
-        this.emit({
-          sessionUpdate: 'session_info_update',
-          _meta: { piAcp: { queueDepth: this.turnQueue.length, running: false } }
+    this.proc.prompt(t.message, t.images).then(
+      disposition => {
+        // `handled`: an extension command or input hook consumed the prompt. pi
+        // starts no run, so no `agent_settled` will ever arrive and waiting for
+        // it would leave `session/prompt` hanging forever. The turn is over as
+        // soon as pi's updates are flushed.
+        if (disposition !== 'handled') return
+        void this.flushEmits().finally(() => {
+          if (this.pendingTurn !== pending) return
+          const reason: StopReason = this.cancelRequested ? 'cancelled' : 'end_turn'
+          // Mark before settling: the `prompt()` continuation reads the flag to
+          // skip the entry lookup.
+          t.handled = true
+          this.settleTurn(pending, reason, this.takePromptUsage())
+          this.pendingTurn = null
+          this.startNextQueuedOrIdle()
         })
-      })
-      void err
+      },
+      err => {
+        // If the subprocess errors before we get `agent_settled`, treat as error unless cancelled.
+        // Also ensure we flush any already-enqueued updates first.
+        void this.flushEmits().finally(() => {
+          // A turn that already settled (cancel, `handled`, process exit) owns
+          // its outcome; a late rejection must not touch the next turn.
+          if (this.pendingTurn !== pending) return
+
+          // If this looks like an auth/config issue, surface AUTH_REQUIRED so clients can offer terminal login.
+          const authErr = maybeAuthRequiredError(err)
+          const usage = this.takePromptUsage()
+          // The queue cannot make progress behind a failed prompt: pi may be
+          // unhealthy (no credentials, provider down), so settle every queued
+          // prompt instead of leaving its `session/prompt` pending forever.
+          const queued = this.turnQueue.splice(0, this.turnQueue.length)
+          if (authErr) {
+            pending.reject(authErr)
+            for (const q of queued) q.reject(authErr)
+          } else {
+            const reason: StopReason = this.cancelRequested ? 'cancelled' : 'error'
+            this.settleTurn(pending, reason, usage)
+            for (const q of queued) this.settleTurn(q, reason, undefined)
+          }
+
+          this.pendingTurn = null
+
+          // If the prompt failed, do not automatically proceed—pi may be unhealthy.
+          // The drain above emptied the queue, so report it as idle.
+          this.emit({
+            sessionUpdate: 'session_info_update',
+            _meta: { piAcp: { queueDepth: 0, running: false } }
+          })
+        })
+      }
+    )
+  }
+
+  /** Start the next queued prompt, or report the session as idle. */
+  private startNextQueuedOrIdle(): void {
+    const next = this.turnQueue.shift()
+    if (next) {
+      this.emitNotice(`Starting queued message. (${this.turnQueue.length} remaining)`, 'queue')
+      this.startTurn(next)
+      return
+    }
+
+    this.emit({
+      sessionUpdate: 'session_info_update',
+      _meta: { piAcp: { queueDepth: 0, running: false } }
     })
   }
 
@@ -1425,16 +1537,7 @@ export class PiAcpSession {
           this.pendingTurn = null
 
           // Start next queued prompt, if any.
-          const next = this.turnQueue.shift()
-          if (next) {
-            this.emitNotice(`Starting queued message. (${this.turnQueue.length} remaining)`, 'queue')
-            this.startTurn(next)
-          } else {
-            this.emit({
-              sessionUpdate: 'session_info_update',
-              _meta: { piAcp: { queueDepth: 0, running: false } }
-            })
-          }
+          this.startNextQueuedOrIdle()
         })
         break
       }
@@ -1508,6 +1611,8 @@ export class PiAcpSession {
     // settled prompt asks only for what pi wrote after it.
     const newest = entries.length > 0 ? (entries[entries.length - 1] as { id?: unknown } | null)?.id : undefined
     this.lastEntryId = typeof newest === 'string' && newest ? newest : (leafId ?? undefined)
+    // The full listing is the new reference point, even when it is empty.
+    this.cursorLost = false
     if (entries.length === 0) return
 
     let changed = false

@@ -73,7 +73,7 @@ test('PiAcpSession: a prompt that created no user message reports no entry', asy
   assert.equal(session.consumeTurnUserEntry(), undefined)
 })
 
-test('PiAcpSession: an unreadable entry list drops the cursor instead of failing the turn', async () => {
+test('PiAcpSession: an unreadable entry list invalidates the cursor instead of mislabeling a turn', async () => {
   const { proc, session } = newSession()
   proc.failGetEntries = true
 
@@ -84,7 +84,9 @@ test('PiAcpSession: an unreadable entry list drops the cursor instead of failing
   assert.equal(await pending, 'end_turn')
   assert.equal(session.consumeTurnUserEntry(), undefined)
 
-  // The turn after a failure retries from the whole list, not a stale cursor.
+  // The next turn cannot tell its own user message from the history it never
+  // read, so it re-seeds the cursor and reports nothing rather than pointing at
+  // the first user message of the session.
   proc.failGetEntries = false
   proc.entries = [userEntry('u1'), assistantEntry('a1', 'u1')]
   const next = session.prompt('again')
@@ -92,8 +94,54 @@ test('PiAcpSession: an unreadable entry list drops the cursor instead of failing
   settle(proc)
 
   assert.equal(await next, 'end_turn')
-  assert.equal(session.consumeTurnUserEntry(), 'u1')
+  assert.equal(session.consumeTurnUserEntry(), undefined)
+  // One failed incremental query, then one full listing to re-seed.
   assert.deepEqual(proc.entrySince, [undefined, undefined])
+
+  // The cursor now sits at the newest entry, so the following turn is exact.
+  const third = session.prompt('and again')
+  await new Promise(r => setTimeout(r, 0))
+  proc.entries.push(userEntry('u2'), assistantEntry('a2', 'u2'))
+  settle(proc)
+
+  assert.equal(await third, 'end_turn')
+  assert.equal(session.consumeTurnUserEntry(), 'u2')
+  assert.deepEqual(proc.entrySince, [undefined, undefined, 'a1'])
+})
+
+test('PiAcpSession: a failed cursor re-seed keeps the cursor lost for the next turn', async () => {
+  const { proc, session } = newSession()
+  proc.entries = [userEntry('u1'), assistantEntry('a1', 'u1')]
+  proc.failGetEntries = true
+
+  const pending = session.prompt('hello')
+  await new Promise(r => setTimeout(r, 0))
+  settle(proc)
+  assert.equal(await pending, 'end_turn')
+  assert.equal(session.consumeTurnUserEntry(), undefined)
+
+  // The re-seed fails as well: the following turn must try again, not fall back
+  // to the first user message in the list.
+  const next = session.prompt('again')
+  await new Promise(r => setTimeout(r, 0))
+  settle(proc)
+  assert.equal(await next, 'end_turn')
+  assert.equal(session.consumeTurnUserEntry(), undefined)
+
+  proc.failGetEntries = false
+  const third = session.prompt('and again')
+  await new Promise(r => setTimeout(r, 0))
+  settle(proc)
+  assert.equal(await third, 'end_turn')
+  // This turn re-seeded successfully and therefore reports no entry either.
+  assert.equal(session.consumeTurnUserEntry(), undefined)
+
+  proc.entries.push(userEntry('u2'), assistantEntry('a2', 'u2'))
+  const fourth = session.prompt('once more')
+  await new Promise(r => setTimeout(r, 0))
+  settle(proc)
+  assert.equal(await fourth, 'end_turn')
+  assert.equal(session.consumeTurnUserEntry(), 'u2')
 })
 
 test('PiAcpSession: restoring a session seeds the cursor from the newest entry', async () => {
@@ -149,6 +197,37 @@ test('PiAcpSession: queued prompts report their own user entries in order', asyn
 
   assert.equal(session.consumeTurnUserEntry(), 'u1')
   assert.equal(session.consumeTurnUserEntry(), 'u2')
+})
+
+test("PiAcpSession: a cancelled queued prompt never claims the running turn's entry", async () => {
+  const { proc, session } = newSession()
+
+  const first = session.prompt('one')
+  const second = session.prompt('two')
+  assert.equal(proc.prompts.length, 1)
+
+  // pi appended the running turn's user message before the cancel arrived.
+  await new Promise(r => setTimeout(r, 0))
+  proc.entries = [userEntry('u1')]
+  await session.cancel()
+
+  // The queued prompt never started, so it created no entry and must not move
+  // the cursor onto the running turn's message.
+  assert.equal(await second, 'cancelled')
+  assert.equal(session.consumeTurnUserEntry(), undefined)
+
+  settle(proc)
+  assert.equal(await first, 'cancelled')
+  assert.equal(session.consumeTurnUserEntry(), 'u1')
+
+  // A later prompt still finds its own message.
+  const third = session.prompt('three')
+  await new Promise(r => setTimeout(r, 0))
+  proc.entries.push(assistantEntry('a1', 'u1'), userEntry('u2'))
+  settle(proc)
+  assert.equal(await third, 'end_turn')
+  assert.equal(session.consumeTurnUserEntry(), 'u2')
+  assert.deepEqual(proc.entrySince, [undefined, 'u1'])
 })
 
 test('PiAcpAgent: session/prompt returns the user entry id in _meta', async () => {

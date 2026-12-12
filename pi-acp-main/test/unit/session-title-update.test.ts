@@ -48,6 +48,33 @@ test('PiAcpSession: prompt wires the fallback title before running', async () =>
   assert.equal(proc.prompts[0]?.message, 'hello from prompt')
 })
 
+test('PiAcpSession: the fallback title comes from the typed command, not from its expansion', async () => {
+  const conn = new FakeAgentSideConnection()
+  const proc = new FakePiRpcProcess() as any
+  proc.getState = async () => ({})
+  const template = `Summarize the attached notes in full detail:\n${'body '.repeat(60)}$1`
+  const session = new PiAcpSession({
+    sessionId: 's1',
+    cwd: '/tmp',
+    mcpServers: [],
+    proc,
+    conn: asAgentConn(conn),
+    fileCommands: [{ name: 'cmd', description: '(user)', content: template, source: '(user)' }],
+    announceFallbackTitle: true
+  })
+
+  void session.prompt('/cmd args', [])
+  await new Promise(resolve => setTimeout(resolve, 10))
+  await flush(session)
+
+  // pi gets the expanded template, but the title is what the user typed.
+  assert.equal(proc.prompts[0]?.message, template.replace('$1', 'args'))
+  const info = conn.updates.find(
+    u => (u as any).update?.sessionUpdate === 'session_info_update' && (u as any).update?.title
+  )
+  assert.equal((info as any)?.update?.title, '/cmd args')
+})
+
 test('PiAcpSession: does not overwrite an explicit pi session name', async () => {
   const { conn, session } = makeSession({ sessionName: 'My Session' })
   await session.announceFallbackTitle('修复会话名称', 0)

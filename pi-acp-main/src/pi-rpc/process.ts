@@ -143,6 +143,15 @@ export function buildWorkspaceRootsPrompt(cwd: string, dirs: readonly string[]):
 
 export type PiRpcExitInfo = { code: number | null; signal: NodeJS.Signals | null }
 
+/**
+ * What pi did with a `prompt` command (see pi's `docs/rpc-commands.md`).
+ *
+ * `success: true` only means the prompt was accepted, queued, or handled; the
+ * disposition is what tells the adapter whether a run started and therefore
+ * whether an `agent_settled` event will follow.
+ */
+export type PiPromptDisposition = 'started' | 'queued' | 'handled'
+
 /** Default per-request timeout (ms). Generous so legitimately slow commands (e.g. compaction) finish. */
 const DEFAULT_RPC_TIMEOUT_MS = 120_000
 
@@ -377,9 +386,13 @@ export class PiRpcProcess {
     return lines
   }
 
-  async prompt(message: string, images: unknown[] = []): Promise<void> {
+  async prompt(message: string, images: unknown[] = []): Promise<PiPromptDisposition | undefined> {
     const res = await this.request({ type: 'prompt', message, images })
     if (!res.success) throw new Error(`pi prompt failed: ${res.error ?? JSON.stringify(res.data)}`)
+    const disposition = (res.data as { disposition?: unknown } | null | undefined)?.disposition
+    // Unknown or missing dispositions are treated as "no information": the
+    // caller keeps waiting for the events instead of guessing a settlement.
+    return disposition === 'started' || disposition === 'queued' || disposition === 'handled' ? disposition : undefined
   }
 
   async abort(): Promise<void> {

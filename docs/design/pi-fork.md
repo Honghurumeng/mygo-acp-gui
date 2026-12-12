@@ -1,11 +1,11 @@
 # pi-acp fork 修改清单
 
-目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在实时与历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
+目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在实时与历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法，同时修好扩展命令（`disposition: handled`）、prompt 失败和排队/cancel 的回合结算。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
 状态：已实施。源码在仓库根目录的 `pi-acp-main/`（随主仓库提交；`node_modules/`、`dist/` 不提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`47d84b7c1c8c1e5329be9faf49272292e0972d9045ff803549a2ee74b5e3aeda`
-- 体积：476 KiB（488,688 B）
+- bundle sha256：`af7726e40ee419cba7a4b14db02156d3bed8d3532710c4f904e52dd07154eb53`
+- 体积：478 KiB（489,755 B）
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -18,7 +18,7 @@
 - `cwd: null` → 明确表示“全部工作区”，不再回退。
 - `cwd: "<绝对路径>"` → 只过滤该工作区。
 
-分页仍按 50 条一页、数字 offset 游标。`listSessions()` 每页原本都会重新扫描全部会话文件（O(n²)），现在用 10 秒 TTL 的进程内缓存复用同一次扫描，GUI 拉 460 条历史从约 14 秒降到约 4 秒（含进程启动）。
+分页仍按 50 条一页、数字 offset 游标。`listSessions()` 每页原本都会重新扫描全部会话文件（O(n²)），现在用 10 秒 TTL 的进程内缓存复用同一次扫描，GUI 拉 460 条历史从约 14 秒降到约 4 秒（含进程启动）。缓存在 `newSession` / `closeSession` / `deleteSession`（以及失败新建的清理）后立即失效，刚建好或刚删掉的会话不会在 10 秒内继续出现在 `session/list` 里。
 
 ### 会话标题
 
@@ -27,7 +27,7 @@ pi 没有自动起名：JSONL 里的 `session_info` 只在用户显式命名（`
 fork 改动：
 
 - 新增 `src/acp/fallback-title.ts`：去掉开头的附件路径（要求 `/` 或 `~/` 开头、至少两个斜杠，避免误伤 `/name` 和 URL），保留后面的正文；只有路径时返回 `[Image]`；标题按 80 个 Unicode code point 截断。
-- `src/acp/pi-sessions.ts` 的 `pickFallbackTitleFromHead()` 改用 `fallbackTitleFromContent()`，同时识别 content 里的 `image` 块。
+- `src/acp/pi-sessions.ts` 的 `pickFallbackTitleFromHead()` 改用 `fallbackTitleFromContent()`，同时识别 content 里的 `image` 块。它是全文件 `readFileSync` + 只解析前 2000 行（读取不设上限、扫描设上限）：首条 user 消息落在 2000 行之后就放弃，返回 `null`。
 - `src/acp/session.ts` 新增 `announceFallbackTitle()`：仅新建会话（`newSession`）启用；首次 `session/prompt` 前用 `get_state.sessionName` 判断是否已有显式名字，没有就合成一条 `session_info_update`（标题来自 ACP prompt 文本，不含 pi 注入的图片路径）。恢复的会话不合成，避免用「继续」覆盖原有的首条消息标题。`get_state` 失败时下次 prompt 重试；已有显式名字时绝不覆盖。
 - `announceFallbackTitle()` 在 `prompt()` 里 fire-and-forget，不再 `await`：查 `get_state` 会让 `prompt()` 在 `startTurn()` 前让出事件循环，紧跟其后的 cancel / agent 退出会看到空的 `pendingTurn`，turn 永远不结算（组件测试里表现为 cancel、排队、proc-exit 一组用例失败）。标题是元数据，晚一个微任务发不影响 UI。
 - 测试：`test/unit/fallback-title.test.ts`、`test/unit/session-title-update.test.ts`。
@@ -199,6 +199,22 @@ GUI 侧：
 - `sessions.json` 的 `durationMs` 仍按用户轮次恢复；因为边界不再丢失，`Took …` 行会回到正确位置。
 - 测试：`internal/ui/replay_test.go`、`internal/session/events_test.go`。
 
+### prompt 结算与排队
+
+`prompt` 的 `success: true` 只表示 pi 接受/排队/消费了 prompt。扩展命令或 input hook 消费掉时 pi 返回 `data.disposition === "handled"`，既不启动 run，也**不发 `agent_settled`**：旧实现只等 `agent_settled`，`session/prompt` 永不返回（发送 `/ping` 这类扩展命令时 100% 复现）。
+
+fork 改动（`src/pi-rpc/process.ts`、`src/acp/session.ts`）：
+
+- `PiRpcProcess.prompt()` 返回 `disposition`（`started` / `queued` / `handled`，缺失或未知按 `undefined`）；`success: false` 仍然 throw。
+- `PiAcpSession.startTurn()` 对 `handled`：先 `flushEmits()`，再用捕获的 pending 对象做身份校验（`this.pendingTurn === pending`）后立即以 `end_turn`（取消中为 `cancelled`）结算、清空 pending，然后与 `agent_settled` 同一套逻辑启动下一个排队 prompt（没有则发 `queueDepth: 0, running: false`）。`queued` 不会出现（适配器自己串行且不传 `streamingBehavior`），保持等事件。
+- prompt RPC 失败时在收尾里 drain 队列：auth 错误对每个排队 turn `reject(authErr)`，其它错误按当前 turn 的同一 reason `settleTurn(t, 'error', undefined)`，并补发 `queueDepth: 0, running: false`；否则排队 prompt 的 promise 永不结算、`isBusy()` 永久为 true。同一路径也用身份校验，迟到的 rejection 不会误伤下一个 turn。
+- `QueuedTurn.started`：cancel 掉还没开始的排队 prompt 不查也不占用 user entry id（此前会拿到运行中 turn 的 id，运行中的 turn 反而返回空），也不推进/清空游标。
+- `QueuedTurn.handled`：`handled` 回合 `started === true` 但没有 user 消息，所以 `prompt()` 续体只在 `started && !handled` 时才查 entry，否则直接入队 `undefined` 且不动游标；否则 `startTurn()` 的 handled 分支先把下一个排队 turn B 启动，A 的续体随后会把 B 的 user entry 认成自己的，B 反而拿不到。
+- usage 随 turn 走：`settleTurn()` 只写 `turn.usage`，由 `prompt()` 续体在返回前把 `usage` 和 `entry` 一起入队（同一段续体、紧跟 `return stopReason`）。续体的入队顺序就是 `session/prompt` 响应的顺序，因此崩溃/失败 drain 同时结算运行中 turn 和未开始的排队 turn 时，排队 turn 不会拿走运行中 turn 的 usage。
+- 已知边界（未修）：pi 的 `agent_settled` 不带 turn id。扩展命令自己启动 run 时可能交叉结算下一个 turn（原有事件模型限制，本次不动）。
+- 回退标题用用户原始输入（`announceFallbackTitle(message, …)`），pi 仍收到展开后的模板正文。
+- 测试：`test/component/session-prompt-disposition.test.ts`、`test/component/session-turn-entry.test.ts`、`test/unit/session-title-update.test.ts`。
+
 ### pi 会话控制（私有 ACP 方法）
 
 把 pi RPC 的 `new_session` / `fork` / `clone` 暴露成 ACP 扩展方法（SDK 的 `Agent.extMethod`，协议外的私有命名空间 `piAcp/*`）：
@@ -219,7 +235,7 @@ GUI 侧：
 - 能力公告：`initialize.agentCapabilities._meta.piAcp.sessionControl` 列出四个方法名；不认识的客户端忽略 `_meta`，其它未知方法仍回 `-32601`。
 - 实现点：`PiRpcProcess.newSession/fork/clone/getForkMessages`、`SessionManager.rekey`、`PiAcpSession.adoptSessionId` / `beginSessionSwitch`（切换期间拒绝 prompt，避免更新落在旧 id）；测试在 `test/component/session-control.test.ts`。
 - GUI 已接入 turn 级 fork（见 [features.md](features.md#回合分叉)）：只做 fork/clone，不调 `piAcp/session/new`。
-- **每个 prompt 的 user entry id**：pi 的 `prompt` 响应不带 entry id，pi 也没有 user message 事件，所以适配器自己查：`PiAcpSession` 记一个 `lastEntryId` 游标（`hydrateFromHistory` 用最后一条 entry 播种），每次 turn 结算后调一次 `get_entries(since: cursor)`，取新增条目里第一条 `message.role === "user"` 的 id，游标推进到新增条目的最后一条。结果按结算顺序进入 `settledUserEntries` 队列，由 `agent.ts` 的 `prompt()` 以 `_meta.piAcp.entryId` 返回；`session/load` 回放的 `user_message_chunk` 也带同一个字段（值来自 replay key 的 `entry-<id>`）。扩展命令/input hook 吞掉的 prompt 不写 user 消息，因此返回空。开销是每轮一次只含新增条目的 RPC，会话再长也不重读整个文件；`get_entries` 不可用或游标失效时游标清空、下一轮重试全量并返回空。测试在 `test/component/session-turn-entry.test.ts`。
+- **每个 prompt 的 user entry id**：pi 的 `prompt` 响应不带 entry id，pi 也没有 user message 事件，所以适配器自己查：`PiAcpSession` 记一个 `lastEntryId` 游标（`hydrateFromHistory` 用最后一条 entry 播种），每次 turn 结算后调一次 `get_entries(since: cursor)`，取新增条目里第一条 `message.role === "user"` 的 id，游标停在 `found ?? newest`（找到 user 消息就停在它，否则停在新条目的最后一条）。结果按 `session/prompt` 响应顺序进入 `settledUserEntries` 队列（与 usage 队列同一段续体入队），由 `agent.ts` 的 `prompt()` 以 `_meta.piAcp.entryId` 返回；`session/load` 回放的 `user_message_chunk` 也带同一个字段（值来自 replay key 的 `entry-<id>`）。扩展命令/input hook 吞掉的 handled 回合和 cancel 掉、从未开始的排队回合都不写 user 消息，因此返回空且不移动游标；handled 回合抢下一轮 entry 的竞态已由 `QueuedTurn.handled` 标记消除。开销是每轮一次只含新增条目的 RPC，会话再长也不重读整个文件；`get_entries` 失败或 `seedEntryCursor` 失败会把游标标记为丢失（`cursorLost`），下一次结算先做一次全量 `get_entries` 补种并返回空（本轮 fork 不可用，但不会把会话首条 user 消息错当本轮），再下一轮恢复正常；`hydrateFromHistory` / `piAcp/session/{fork,clone}` 后的播种和 `piAcp/session/new` 切到新文件都会清掉该标记。测试在 `test/component/session-turn-entry.test.ts`、`test/component/session-prompt-disposition.test.ts`。
 - **fork 点的语义**：`fork(entryId)` 是 `position: "before"`（pi RPC 固定），只接受 user message，新会话只保留该消息之前的分支；`clone` 是 `position: "at"` + 当前 leaf。所以“turn N 之后 fork” = 用 turn N+1 的 user entry id 调 fork（保留 1..N），“最后一个 turn 之后 fork” = clone。turn 内部的任意 entry 需要 pi 给 RPC `fork` 加可选 `position`（SDK 已支持，RPC 没有），当前不做。
 - **会话文件落在哪个目录（pi CLI 1.8.0 起的语义）**：`SessionManager.open(path)` 不传 `sessionDir` 时，`/new`、`/fork`、`/clone` 写进「该会话 cwd 的默认目录」，不再写进「打开文件所在目录」；`usesDefaultSessionDir()` 的语义也改成「是否传了自定义目录」。对当前项目无影响，原因有三：
   - pi-acp 只执行 `pi --mode rpc --no-themes --session <abs path>`，从不传 `--session-dir`，`usesDefaultSessionDir()` 在 bundle 里 0 引用；

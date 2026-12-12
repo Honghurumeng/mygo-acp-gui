@@ -276,3 +276,44 @@ test('PiAcpSession.adoptSessionId: a pi new_session re-arms fallback titles', ()
   assert.equal((session as any).titleAnnounced, false)
   assert.equal((session as any).announceFallbackTitles, true)
 })
+
+test('PiAcpSession: updates enqueued before a rekey keep the old session id', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  // Hold the first delivery, so the second update is enqueued behind a rekey.
+  let delivered = 0
+  const seen: string[] = []
+  const conn = {
+    async sessionUpdate(msg: { sessionId: string }) {
+      delivered += 1
+      if (delivered === 1) await gate
+      seen.push(msg.sessionId)
+    }
+  } as any
+  const proc = new FakePiRpcProcess() as any
+  const session = new PiAcpSession({
+    sessionId: 'old',
+    cwd: '/tmp',
+    mcpServers: [],
+    proc,
+    conn,
+    fileCommands: []
+  })
+
+  const emit = (text: string) =>
+    (session as any).emit({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text }
+    })
+
+  emit('before the switch')
+  session.adoptSessionId('new')
+  emit('after the switch')
+  release()
+  await (session as any).flushEmits()
+
+  // The update was composed for `old`; a rekey must not rename it after the fact.
+  assert.deepEqual(seen, ['old', 'new'])
+})
