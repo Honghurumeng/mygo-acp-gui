@@ -755,6 +755,7 @@ func New(opts Options) *App {
 	}
 	a.loadSettings(opts.DataDir, strings.TrimSpace(opts.Workspace) == "")
 	a.loadSessionArchive(opts.DataDir)
+	a.pruneSubagentSessions()
 	a.loadModelConfigs(opts.DataDir)
 	a.loadUsage(opts.DataDir)
 	a.ensureWorkspace(a.Workspace)
@@ -1564,10 +1565,38 @@ func planAgentMeta(elapsed time.Duration, entry session.PlanEntry) string {
 // "[0]".
 func planAgentRowTitle(entry session.PlanEntry) string {
 	title := planAgentTitle(entry)
+	// A continued run keeps its original name; the run number is what tells it
+	// apart from the first attempt in a tray that holds both.
+	if attempt := planAgentAttempt(entry.Agent); attempt > 1 {
+		title += " " + Tf("· run %d", attempt)
+	}
 	if entry.Agent == nil || entry.Agent.ParentTurn <= 0 {
 		return title
 	}
 	return "[" + strconv.FormatInt(entry.Agent.ParentTurn, 10) + "] " + title
+}
+
+// planAgentAttempt reads the run number the delegate extension appends to a
+// continued child's id (`gui-<uuid>.r2`). Zero means a first run or another
+// producer: only the built-in extension continues children, so only its ids
+// carry the suffix.
+func planAgentAttempt(agent *session.PlanAgent) int64 {
+	if agent == nil {
+		return 0
+	}
+	id := strings.TrimSpace(agent.ID)
+	if !strings.HasPrefix(id, "gui-") {
+		return 0
+	}
+	at := strings.LastIndex(id, ".r")
+	if at < 0 {
+		return 0
+	}
+	n, err := strconv.ParseInt(id[at+2:], 10, 64)
+	if err != nil || n < 2 {
+		return 0
+	}
+	return n
 }
 
 // planAgentTokenTooltip breaks the row's token total down into the counters pi

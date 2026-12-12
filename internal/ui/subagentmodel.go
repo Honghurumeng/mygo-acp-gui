@@ -226,6 +226,32 @@ func (a *App) bindPiSubagentState(chat *Chat) (string, bool) {
 	return agent.PiSubagentStateEnv + "=" + path, true
 }
 
+// bindPiSubagentHome returns the environment entry that points the delegate
+// extension at the directory where it persists children's pi sessions. Without
+// it a child is ephemeral and an interrupted run can only be started over, so
+// Connect sets it whenever the app has a data directory.
+func (a *App) bindPiSubagentHome(chat *Chat) (string, bool) {
+	if chat == nil || chat.Agent.ID != agent.PiID {
+		return "", false
+	}
+	dir := a.piSubagentHomeDir()
+	if dir == "" {
+		return "", false
+	}
+	return agent.PiSubagentHomeEnv + "=" + dir, true
+}
+
+// piSubagentHomeDir is the per-app root of children's pi sessions. The
+// extension adds one directory per parent session under it, which keeps those
+// sessions out of pi's own session list.
+func (a *App) piSubagentHomeDir() string {
+	root := strings.TrimSpace(a.DataDir)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "subagents")
+}
+
 // syncPiSubagentState rewrites the state file the extension reads on every
 // delegate call, so a pick made after the process started still applies. A
 // failed write only costs the pick: the extension falls back to the parent's

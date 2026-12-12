@@ -116,7 +116,8 @@ func (a *App) subagentDetailDialog(c *mui.Context, chat *Chat) {
 					}
 				})
 			})
-			mui.Row(c).Justify(mui.End).Children(func() {
+			mui.Row(c).Justify(mui.End).Gap(6).Children(func() {
+				a.subagentContinueButton(c, chat, *entry)
 				if quietButton(c, T("Close")).Clicked() {
 					chat.AgentDetailOpen = false
 				}

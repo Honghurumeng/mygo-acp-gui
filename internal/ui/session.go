@@ -517,9 +517,13 @@ func (a *App) connectChat(chat *Chat) {
 	}
 	chat.Workspace = workspace
 	// The pi delegate extension reads the composer's child model from a file
-	// this process is started with, so one conversation's pick never reaches
-	// another's agent. The copy keeps the catalog's Env slice untouched.
+	// and keeps children's pi sessions in a directory this process is started
+	// with, so one conversation's picks and children never reach another's
+	// agent. The copy keeps the catalog's Env slice untouched.
 	if entry, ok := a.bindPiSubagentState(chat); ok {
+		spec.Env = append(append([]string(nil), spec.Env...), entry)
+	}
+	if entry, ok := a.bindPiSubagentHome(chat); ok {
 		spec.Env = append(append([]string(nil), spec.Env...), entry)
 	}
 	chat.WorkspaceError = ""
