@@ -41,10 +41,7 @@ import { Type } from "typebox";
 const TOOL_NAME = "acp_gui_delegate";
 const AGENT_ID_PREFIX = "gui-";
 const AGENT_TYPE = "subagent";
-const MAX_RESULT_CHARS = 40_000;
 const MAX_STREAMED_CHARS = 2_000;
-const MAX_TASK_CHARS = 8_000;
-const MAX_PANEL_RESULT_CHARS = 8_000;
 const KILL_GRACE_MS = 5_000;
 /** The GUI hands the pick over in a file, named by this variable. */
 const STATE_ENV = "PI_ACP_SUBAGENT_STATE";
@@ -182,14 +179,10 @@ function firstLine(text: string, max = 80): string {
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** Bounds live progress only: the final result reaches the caller whole. */
 function truncate(text: string, max: number): string {
 	if (text.length <= max) return text;
 	return `${text.slice(0, max)}\n\n[Output truncated: ${text.length - max} characters omitted.]`;
-}
-
-/** Bound the task copied into the panel entries; the tool call keeps the full text. */
-function taskForPanel(task: string): string {
-	return task.length <= MAX_TASK_CHARS ? task : `${task.slice(0, MAX_TASK_CHARS)}…`;
 }
 
 /**
@@ -637,7 +630,7 @@ export default function (pi: ExtensionAPI): void {
 			type: AGENT_TYPE,
 			description,
 			status,
-			task: taskForPanel(task),
+			task,
 			...modelFields(model),
 			...turnFields(parentTurn),
 			...(usage ? statsFields(usage) : {}),
@@ -658,7 +651,7 @@ export default function (pi: ExtensionAPI): void {
 			type: AGENT_TYPE,
 			description,
 			status,
-			task: taskForPanel(task),
+			task,
 			...details,
 			...modelFields(model),
 			...turnFields(parentTurn),
@@ -723,7 +716,7 @@ export default function (pi: ExtensionAPI): void {
 		const id = `${target.base}.r${attemptForRequest(ctx, target.base, requested)}`;
 		const task = typeof request.task === "string" ? request.task.trim() : "";
 		const title = (typeof request.title === "string" ? request.title.trim() : "") || `Resume ${target.base}`;
-		const panelTask = taskForPanel(task || CONTINUE_PROMPT);
+		const panelTask = task || CONTINUE_PROMPT;
 		const thinking = requestedThinking(ctx);
 		const requestedModel = requestedModelFor(ctx);
 		const childModelInfo = (label: string): ChildModel => ({ thinking, ...splitModel(label) });
@@ -776,7 +769,7 @@ export default function (pi: ExtensionAPI): void {
 			panelTask,
 			outcome.status,
 			{
-				...(body ? { result: truncate(body, MAX_PANEL_RESULT_CHARS) } : {}),
+				...(body ? { result: body } : {}),
 				...(outcome.failure ? { error: outcome.failure } : {}),
 				startedAt,
 				completedAt: Date.now(),
@@ -942,7 +935,7 @@ export default function (pi: ExtensionAPI): void {
 			const title =
 				input.title?.trim() || firstLine(task || (resume ? `Resume ${baseId}` : ""), 80) || TOOL_NAME;
 			const description = title;
-			const panelTask = taskForPanel(task || CONTINUE_PROMPT);
+			const panelTask = task || CONTINUE_PROMPT;
 			const startedAt = Date.now();
 
 			if (resume && !childSessionFile(dir, baseId)) {
@@ -1080,7 +1073,7 @@ export default function (pi: ExtensionAPI): void {
 				panelTask,
 				status,
 				{
-					...(body ? { result: truncate(body, MAX_PANEL_RESULT_CHARS) } : {}),
+					...(body ? { result: body } : {}),
 					...(failure ? { error: failure } : {}),
 					startedAt,
 					completedAt: Date.now(),
@@ -1108,7 +1101,11 @@ export default function (pi: ExtensionAPI): void {
 					? `Resume: ${TOOL_NAME}({"resume":${JSON.stringify(id)},"task":"continue the task","tools":${JSON.stringify(tools.join(","))}})`
 					: "";
 
-			const text = truncate([body, summary, resumeHint].filter(Boolean).join("\n\n"), MAX_RESULT_CHARS);
+			// The whole result goes to the parent: the parent asked for that answer,
+			// and cutting it would hide work the child already paid for. The panel
+			// record carries the same full text, so the dialog matches what the
+			// parent model saw.
+			const text = [body, summary, resumeHint].filter(Boolean).join("\n\n");
 			return {
 				content: [{ type: "text", text }],
 				details: {

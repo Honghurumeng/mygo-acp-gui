@@ -22,18 +22,6 @@ export const SUBAGENT_PLAN_CUSTOM_TYPE = 'acp:subagents'
  */
 export const SUBAGENT_RECORD_CUSTOM_TYPE = 'subagents:record'
 
-/**
- * Max characters of `result`/`error` carried in a plan entry's `_meta`. The GUI shows it in its
- * detail dialog, so it is a generous preview rather than the one-line row budget.
- */
-const RESULT_PREVIEW_MAX = 8000
-
-/**
- * Max characters of the delegated task carried in `_meta`. The task is the prompt the parent sent,
- * which can be much longer than a label; the GUI shows it in its detail dialog rather than the row.
- */
-const TASK_PREVIEW_MAX = 8000
-
 /** A single subagent, merged from the live bridge records and pi-subagents' final `subagents:record`. */
 export type BridgeSubagent = {
   id: string
@@ -254,10 +242,6 @@ export function mergeSubagent(prev: BridgeSubagent | undefined, incoming: Bridge
   return merged
 }
 
-function preview(text: string, max = RESULT_PREVIEW_MAX): string {
-  return text.length > max ? text.slice(0, max) + '…' : text
-}
-
 /**
  * Map a bridge subagent to an ACP {@link PlanEntry}. ACP's `PlanEntryStatus` has no `failed`
  * value, so a failed subagent maps to `completed` with a `(failed)` annotation in `content`.
@@ -293,9 +277,14 @@ function toPlanEntry(agent: BridgeSubagent): PlanEntry {
   // detail dialog instead of the one-line row.
   const subagent: Record<string, unknown> = { id: agent.id }
   if (agent.description) subagent.description = agent.description
-  if (agent.task) subagent.task = preview(agent.task, TASK_PREVIEW_MAX)
-  if (agent.result) subagent.result = preview(agent.result)
-  if (agent.error) subagent.error = preview(agent.error)
+  // `task`, `result` and `error` cross whole: the detail dialog is where a user
+  // reads the prompt and the answer, and a preview would hide the part they
+  // opened it for.
+  if (agent.task) subagent.task = agent.task
+  // `result` and `error` cross whole: the detail dialog is where a user reads
+  // what the child answered, and a preview would hide the part they opened it for.
+  if (agent.result) subagent.result = agent.result
+  if (agent.error) subagent.error = agent.error
   if (agent.durationMs != null) subagent.durationMs = agent.durationMs
   // The child's provider, model and reasoning effort: the GUI shows them beside
   // the worker's name, and only the producer knows which model it picked.

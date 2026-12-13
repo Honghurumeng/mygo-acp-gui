@@ -218,10 +218,8 @@ test('toPlanEntries: id/description/task/result/error/duration surface in entry 
   assert.equal(meta0.piAcp.subagent.cacheReadTokens, 400)
   assert.equal(meta0.piAcp.subagent.cacheWriteTokens, 100)
   assert.equal(meta0.piAcp.subagent.parentTurn, 3)
-  assert.equal(meta0.piAcp.subagent.task.length, 8001) // 8000 + '…'
-  assert.match(meta0.piAcp.subagent.task, /…$/)
-  assert.equal(meta0.piAcp.subagent.result.length, 8001) // 8000 + '…'
-  assert.match(meta0.piAcp.subagent.result, /…$/)
+  assert.equal(meta0.piAcp.subagent.task, bigTask) // task crosses whole, no preview
+  assert.equal(meta0.piAcp.subagent.result, big) // result crosses whole, no preview
 
   const meta1 = entries[1]._meta as { piAcp: { subagent: { error: string } } }
   assert.equal(meta1.piAcp.subagent.error, 'boom')

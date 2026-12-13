@@ -36,7 +36,7 @@ func TestInstallPiSubagentExtensionWritesManagedFile(t *testing.T) {
 	if !bytes.Contains(data, []byte(piSubagentMarker)) {
 		t.Error("installed file has no managed marker")
 	}
-	for _, needle := range []string{"PI_ACP", "acp_gui_delegate", "acp:subagents", "subagents:record", "MAX_TASK_CHARS", "taskForPanel(task)", "childModelInfo(requestedModel)", "PI_ACP_SUBAGENT_STATE", "PI_ACP_SUBAGENT_HOME", "pinnedState()", "parseResumeId", "MAX_RESUME_ATTEMPTS", "\"--session-dir\"", "\"--no-session\"", "resumeRequestPath", "attemptForRequest", "RESUME_POLL_MS", "\"session_start\""} {
+	for _, needle := range []string{"PI_ACP", "acp_gui_delegate", "acp:subagents", "subagents:record", "const panelTask = task || CONTINUE_PROMPT", "childModelInfo(requestedModel)", "PI_ACP_SUBAGENT_STATE", "PI_ACP_SUBAGENT_HOME", "pinnedState()", "parseResumeId", "MAX_RESUME_ATTEMPTS", "\"--session-dir\"", "\"--no-session\"", "resumeRequestPath", "attemptForRequest", "RESUME_POLL_MS", "\"session_start\""} {
 		if !bytes.Contains(data, []byte(needle)) {
 			t.Errorf("installed file is missing %q", needle)
 		}

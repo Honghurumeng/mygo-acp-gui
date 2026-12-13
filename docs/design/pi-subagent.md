@@ -70,8 +70,9 @@ pi --mode json -p -ne --tools <list> [--model provider/id] [--thinking <level>] 
 - `cwd` 用父会话的 `ctx.cwd`；
 - 进程归属：子进程**不** `detached`，留在 agent 自己的进程组里。GUI 退出、强制停止、以及 pi 自己异常退出（`waitLoop` 补发 `signalGroup`）都会整组清掉它，不会留下继续消耗 token 的孤儿子 pi；
 - 取消：整组信号会打到 ACP agent 自身，所以取消改为遍历子孙 pid（`ps -A -o pid=,ppid=`）逐个 SIGTERM，5 秒后 SIGKILL；遍历到的 pid 会记下来，因为子进程一退出它们就被 init 收养、再遍历就找不到了。Windows 没有进程组与信号，直接用 `taskkill /pid <pid> /T /F` 杀掉整棵树；
-- 结果：子进程最后一条助手文本 + 一行运行摘要（状态、耗时、轮次、工具调用数、涉及文件数、模型）。失败时附 stderr 尾部或 `errorMessage`。工具返回值超长按 40k 字符截断并注明；写入面板 `subagents:record` 的结果再按 8k 字符截断，只用于详情弹窗。
-- 面板里的任务：`task` 最多带 8k 字符，避免把超长 prompt 重复写进每条 custom entry；工具调用本身仍保留完整任务。
+- 结果：子进程最后一条助手文本 + 一行运行摘要（状态、耗时、轮次、工具调用数、涉及文件数、模型）。失败时附 stderr 尾部或 `errorMessage`。结果**不截断**：父模型收到全文，写入面板 `subagents:record` 的也是同一份全文，详情弹窗显示的内容与父模型看到的一致（只有 `onUpdate` 的运行中进度文本仍按 2k 截断，见下）。
+- 面板里的任务：`task` 与工具调用一样是全文。同一段 prompt 会因此在 `acp:subagents`、`subagents:record` 两条 custom entry 和 pi-acp 的 `_meta` 里各存一份，超长 prompt 会让会话文件变大；这是为了弹窗能显示完整任务而选定的取舍。
+- 不截断的代价：全文同时进父上下文、`subagents:record` 和 pi-acp 的 `_meta.piAcp.subagent`，而 plan 更新会把整个 fleet 重发一次（每次子代理生命周期变化一次），所以一个几百 KB 的结果（或任务）会在后续几次 plan 更新里反复穿越 RPC。父会话里的工具卡片仍受自己的显示上限影响（`toolTextLimit`，256 KiB，只影响绘制，不影响父模型收到的文本）。
 
 默认工具集不含 `edit/write`：pi 的文件变更队列只在单进程内生效，父子并发写同一文件没有保护。需要写文件时由父代理在 `tools` 里显式开启。
 
@@ -184,11 +185,11 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 
 行内耗时：plan 更新本身不带开始时间，`trackAgentStarts` 在每条 `plan` 到达时给刚进入 `in_progress` 的 id 打一个本机时间戳（同一个 id 不重启计时，离开 fleet 或结束后清掉），行用 `c.Now()` 减去它显示实时耗时，并在运行时 `c.After(agentElapsedTick(...))` 主动要求下一帧（10 秒内 100ms，之后 1s），所以没有事件也会自己走表。producer 报出 `durationMs` 后改用最终值，比如 `2.3s`；排队中的 `pending` 行不打表。跨会话恢复的 plan 都是终态（未完成的会在回放时改成 `aborted`），不会从重连时刻重新计时；有 producer 的 `durationMs` 就显示最终耗时，否则只显示状态、父回合、token 与模型。token 只在子代理结束后出现，运行中的行只有耗时、父回合和模型。
 
-托盘高度有上界：`agentSection` 把行列表放进 `mui.Scroll`，`agentListMaxHeight(windowHeight)` 取窗口高度的 28%，夹在 72px（至少两行）与 `agentListHeightCap`（240px，约六行）之间，滚动位置存在 `Chat.agentsScroll`。托盘用 `Shrink(0)` 挂在 composer 上方，不封顶的子代理一多就会把对话区挤到没有位置，尾部行也点不到。Plan 折叠区不封顶：计划一般很短，整段更好读。plan 更新时弹窗内容跟着刷新。pi-subagents 自己产生的记录没有 `task` 字段，弹窗回退到 `description`。`result`/`error` 在 pi-acp 里最多 8k 字符，`task` 最多 8k 字符；这是面板预览，不是完整记录。
+托盘高度有上界：`agentSection` 把行列表放进 `mui.Scroll`，`agentListMaxHeight(windowHeight)` 取窗口高度的 28%，夹在 72px（至少两行）与 `agentListHeightCap`（240px，约六行）之间，滚动位置存在 `Chat.agentsScroll`。托盘用 `Shrink(0)` 挂在 composer 上方，不封顶的子代理一多就会把对话区挤到没有位置，尾部行也点不到。Plan 折叠区不封顶：计划一般很短，整段更好读。plan 更新时弹窗内容跟着刷新。pi-subagents 自己产生的记录没有 `task` 字段，弹窗回退到 `description`。`task`/`result`/`error` 不设上限：pi-acp 原样放行，扩展写记录时也不截断，弹窗看到的就是原文。
 
 ## 给父模型 vs 给界面
 
-- **父模型**只收到工具最终返回的文本（总结 + 摘要）。中间过程通过 `onUpdate` 流式显示在工具卡片里，不进父上下文。
+- **父模型**只收到工具最终返回的文本（结果全文 + 摘要），`details` 只有元数据；中间过程通过 `onUpdate` 流式显示在工具卡片里，不进父上下文，只有那段进度文本仍是 2k 预览。
 - **界面**通过上面的 custom entry 得到粗粒度状态，以及详情弹窗里的任务和结果，**没有**子代理逐条消息/工具流。要做到 OpenCode 那种逐行归属，需要新的 custom entry 类型 + pi-acp 映射成 `subagent_update` / `session_message_chunk`，属于第二阶段。
 
 ## 已知限制
