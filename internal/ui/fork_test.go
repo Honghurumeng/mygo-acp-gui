@@ -122,7 +122,7 @@ func TestCanForkAfterNeedsSessionControl(t *testing.T) {
 		"replay":     func(c *Chat) { c.replaying = true },
 		"connecting": func(c *Chat) { c.Connecting = true },
 		"closed":     func(c *Chat) { c.Closed = true },
-		"sleeping":   func(c *Chat) { c.Session = nil },
+		"draft":      func(c *Chat) { c.Session = nil },
 	} {
 		chat := live()
 		chat.Info.AgentCapabilities = acp.AgentCapabilities{
@@ -132,6 +132,44 @@ func TestCanForkAfterNeedsSessionControl(t *testing.T) {
 		if canFork(&App{}, chat) {
 			t.Errorf("%s: the fork action stayed available", name)
 		}
+	}
+}
+
+// A sleeping conversation keeps its session id but lost its process. Its turn
+// captions still offer the fork: the click wakes the chat and forks afterwards.
+func TestCanForkAfterAllowsSleepingChat(t *testing.T) {
+	chat := &Chat{ID: 1, Info: session.Info{SessionID: "saved-session"}}
+	chat.Info.AgentCapabilities = acp.AgentCapabilities{
+		Meta: []byte(`{"piAcp":{"sessionControl":["piAcp/session/fork"]}}`),
+	}
+	if !chat.sleeping() {
+		t.Fatal("a chat with only a session id is not sleeping")
+	}
+	if !canFork(&App{}, chat) {
+		t.Fatal("the sleeping chat hides the fork action")
+	}
+}
+
+// forkCut re-resolves a sleeping chat's cut in the replayed transcript: by the
+// agent entry id for a fork, and not at all for a clone.
+func TestForkCut(t *testing.T) {
+	messages := []*Message{
+		forkTestPrompt("one", "entry-1"),
+		{ID: 2, Role: RoleTurn},
+		forkTestPrompt("two", "entry-2"),
+		{ID: 3, Role: RoleTurn},
+	}
+	if keep, ok := forkCut(messages, &pendingFork{entryID: "entry-2"}); !ok || keep != 2 {
+		t.Fatalf("fork cut = (%d, %v), want (2, true)", keep, ok)
+	}
+	if _, ok := forkCut(messages, &pendingFork{entryID: "entry-9"}); ok {
+		t.Fatal("a fork point the replay lost produced a cut")
+	}
+	if keep, ok := forkCut(messages, &pendingFork{clone: true}); !ok || keep != 0 {
+		t.Fatalf("clone cut = (%d, %v), want (0, true)", keep, ok)
+	}
+	if _, ok := forkCut(messages, nil); ok {
+		t.Fatal("a missing fork produced a cut")
 	}
 }
 
@@ -335,5 +373,116 @@ func TestTurnForkActionFollowsThePointer(t *testing.T) {
 	}
 	if !failed {
 		t.Fatalf("the fork action did not run; texts: %q", tt.Texts())
+	}
+}
+
+// loadedSleeper opens the fake agent's saved session and puts that chat back to
+// sleep, so the fork action meets the same state idle hibernation leaves: a
+// transcript, a session id and no process.
+func loadedSleeper(t *testing.T, app *App) *Chat {
+	t.Helper()
+	workspace := app.Workspace
+	app.openSavedSession(savedSession{
+		SessionSummary: acp.SessionSummary{SessionID: "fake-history", Cwd: workspace, Title: "Fake history"},
+		AgentID:        "fake",
+		Show:           true,
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Flush()
+		chat := app.activeChat()
+		if chat != nil && chat.Session != nil && !chat.replaying && chat.Busy == "" &&
+			chat.Info.SessionID == "fake-history" && chat.userMessageCount() > 0 {
+			return chat
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the saved session never finished replaying")
+	return nil
+}
+
+// A sleeping conversation has no process to switch sessions, so the action
+// wakes it first: the wake replays history and the fork runs on the replayed
+// transcript.
+func TestForkAfterTurnWakesSleepingChat(t *testing.T) {
+	app, tt := newFakeApp(t)
+	chat := loadedSleeper(t, app)
+	// The replayed turn is the branch's leaf, so this fork is a clone.
+	chat.Messages = append(chat.Messages, &Message{ID: app.nextID(), Role: RoleTurn, Elapsed: time.Second, Done: true})
+	app.hibernateChat(chat)
+	if !chat.sleeping() {
+		t.Fatal("the chat did not fall asleep")
+	}
+	tt.Frame()
+	if !app.canForkAfter(chat) {
+		t.Fatal("the sleeping chat hides the fork action")
+	}
+	if !tt.HasText("Fork after this turn") {
+		t.Fatalf("the turn caption carries no fork action; texts: %q", tt.Texts())
+	}
+	oldID := chat.Info.SessionID
+
+	app.forkAfterTurn(chat, chat.Messages[len(chat.Messages)-1])
+
+	waitFor(t, app, tt, func() bool {
+		return chat.Session != nil && chat.Busy == "" && !chat.replaying &&
+			chat.Info.SessionID != "" && chat.Info.SessionID != oldID
+	})
+	if tt.HasText("Fork failed.") {
+		t.Fatalf("the wake fork failed; texts: %q", tt.Texts())
+	}
+	if !tt.HasText("Forked.") {
+		t.Fatalf("fork notice missing; texts: %q", tt.Texts())
+	}
+	// The clone kept the branch the replay restored.
+	if chat.userMessageCount() != 1 {
+		t.Fatalf("user rows after the wake fork = %d, want 1", chat.userMessageCount())
+	}
+	if app.archiveIndex("fake", oldID) < 0 {
+		t.Error("the original session left the archive")
+	}
+	if app.archiveIndex("fake", chat.Info.SessionID) < 0 {
+		t.Error("the forked session has no archive row")
+	}
+}
+
+// A replay that did not keep the fork point refuses the fork instead of
+// cutting the conversation at a guessed row; the tab stays on its session.
+func TestForkAfterTurnRefusesWhenWakeLosesForkPoint(t *testing.T) {
+	app, tt := newFakeApp(t)
+	chat := loadedSleeper(t, app)
+	chat.Messages = append(chat.Messages,
+		&Message{ID: app.nextID(), Role: RoleTurn, Elapsed: time.Second, Done: true},
+		// A prompt row whose agent entry the fake's replay never reproduces.
+		&Message{ID: app.nextID(), Role: RoleUser, Text: "later prompt", EntryID: "entry-missing", Done: true},
+		&Message{ID: app.nextID(), Role: RoleTurn, Elapsed: time.Second, Done: true},
+	)
+	turn := firstTurnSummary(chat)
+	if turn == nil {
+		t.Fatal("the conversation has no turn caption")
+	}
+	oldID := chat.Info.SessionID
+	app.hibernateChat(chat)
+	if !chat.sleeping() {
+		t.Fatal("the chat did not fall asleep")
+	}
+
+	app.forkAfterTurn(chat, turn)
+
+	waitFor(t, app, tt, func() bool {
+		return chat.Session != nil && chat.Busy == "" && !chat.replaying
+	})
+	if chat.Info.SessionID != oldID {
+		t.Fatalf("session id moved to %q, want the original %q", chat.Info.SessionID, oldID)
+	}
+	failed := false
+	for _, message := range chat.Messages {
+		if message.Role == RoleError && strings.Contains(message.Text, "Fork failed.") {
+			failed = true
+			break
+		}
+	}
+	if !failed {
+		t.Fatalf("the lost fork point was accepted; texts: %q", tt.Texts())
 	}
 }

@@ -682,6 +682,7 @@
  "The one-off API request was canceled.": "一次性任务的 API 请求已取消。",
  "The one-off API returned no text.": "一次性任务的 API 没有返回文本。",
  "The picked level is what the endpoint receives as its reasoning effort.": "选中的档位会作为 reasoning effort 发给端点。",
+ "The reloaded conversation does not contain this fork point.": "重新加载的对话里没有这个分叉点。",
  "The repository is no longer available.": "仓库已不可用。",
  "The row and price name this group shows.": "该分组在列表和价格中显示的名称。",
  "The subagent is still running.": "子代理仍在运行。",

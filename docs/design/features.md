@@ -32,7 +32,7 @@
 - 工作区头部右侧 `⋯` 提供 `Remove workspace`：软删除只隐藏该分组，已打开会话、已保存会话和目录本身都不动，记录仍在 `workspaces` 里。移除后侧栏出现 “Show removed (N)”，展开后分组显示为 `[removed]`，同一菜单可 `Restore workspace`；重新通过 `＋` 添加或打开该目录下的存档也会恢复。
 - 会话右侧 `⋯` 打开复制 ID/重命名/删除；`Force stop` 只在会话 live 时可用：弹确认框，关闭该会话（共享进程的 agent 只 detach 自己的 ACP session）并中断当前回合，但保留 transcript、session id、配置和输入，标签页进入休眠状态（行首 `◷`），下次发送用 `session/load` 恢复；它不会把标签页重置成新草稿。删除会关闭该会话的进程，并把对应存档记录标为 `show=false`。工作区上的 `＋` 在该目录下新建独立会话，并先丢弃该目录里未使用的空草稿（没有进程、会话、消息、输入、附件、重命名或连接错误），避免反复新建后堆积空标签。
 - 打开会话和已保存会话（含软删除项）的 `⋯` 菜单都提供 `Copy ID` / `复制 ID`：复制单行 `agentId:sessionId`，不带字段名、括号、空格或 workspace，不截断 ID，成功后关闭菜单。取菜单所属会话的 agent 和 session，不使用当前选中的会话；历史项无需连接 agent。打开会话优先使用 `Info.SessionID`，尚在加载历史时可用 `pendingSessionID`；任一 ID 为空时禁用（新草稿尚无 ACP session ID）。
-- 空闲休眠（`internal/ui/hibernate.go`）：会话空闲 15 分钟后，后台 sleeper 关闭它的 agent 进程；共享进程的 agent（OpenCode）不休眠——进程本来就常驻，关闭单个会话不释放运行时，只会让下次发送走一遍 `session/load` 重放，但保留 transcript、session id、配置/mode 和输入框；列表行继续用存档行的 `◷` 图标表示进程未运行。下一次发送会用 `session/load` 重放历史，再发 prompt；休眠期间改的 model/thinking/mode 在唤醒后补发。连接中、流式中、等权限、重放中或有进行中回合时不休眠。
+- 空闲休眠（`internal/ui/hibernate.go`）：会话空闲 15 分钟后，后台 sleeper 关闭它的 agent 进程；共享进程的 agent（OpenCode）不休眠——进程本来就常驻，关闭单个会话不释放运行时，只会让下次发送走一遍 `session/load` 重放，但保留 transcript、session id、配置/mode 和输入框；列表行继续用存档行的 `◷` 图标表示进程未运行。下一次发送会用 `session/load` 重放历史，再发 prompt；休眠期间改的 model/thinking/mode 在唤醒后补发。休眠会话的 fork 也走这条唤醒路径：重放完成后再由 `finishReplay` 切换会话（见「回合分叉」）。连接中、流式中、等权限、重放中或有进行中回合时不休眠。
 - 启动时默认创建一个草稿会话；在草稿里输入第一条消息时自动连接，成功后立即发送。
 
 ### 子代理
@@ -212,11 +212,12 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 - **fork 点**：pi 的 `fork(entryId)` 只接受 user message 且保留它**之前**的分支，所以「turn N 之后」用 turn N+1 那条 prompt 的 entry id fork；最后一个回合没有后继 prompt，改用 `clone`（复制到当前 leaf）。GUI 的 prompt 行携带 agent 侧 entry id（实时来自 `PromptResponse._meta.piAcp.entryId`，回放来自 `user_message_chunk` 的同名字段），因此 fork 点按 id 找，不靠数行数。
 - **不参与计数的行**：`/compact`、被扩展命令或 input hook 吞掉的 prompt、发送失败的行没有 entry id，既不是 fork 点也不会让 fork 点错位。若某个回合之后存在不带 id 的 prompt、因而无法证明 fork 点，按钮在该行不出现（不猜、不退化成 clone）。
-- **何时不显示**：草稿、休眠（进程已关）、replaying、`Busy`、运行中/取消中都不画；点击时再校验一次。按钮同时受布局约束：隐藏时 `Opacity(0)` + `IgnoreInput` + `AccessHidden`，不改变行高。
+- **何时不显示**：草稿（没有 agent 会话）、replaying、`Busy`、运行中/取消中都不画；点击时再校验一次。休眠的会话仍然画：点击先唤醒它（见下一条）。按钮同时受布局约束：隐藏时 `Opacity(0)` + `IgnoreInput` + `AccessHidden`，不改变行高。
+- **休眠也能 fork**：休眠会话没有可切换的进程，因此点击后走和打字唤醒同一条 `pendingSession` 路径（`pendingSessionWake`）：先 `session/load` 重放历史，`finishReplay` 里再执行 fork。点击时只在内存 transcript 里解析 fork 点（`Message.EntryID` 休眠期间还在），真正的截断位置在重放完成后由 `forkCut` 按同一条 agent entry id 在重建的 transcript 里重新查找（clone 保留整条分支，即不截断）；重放里找不到该 entry id 时拒绝 fork（`The reloaded conversation does not contain this fork point.`），不猜、不截错行。唤醒未启动（没有 agent、工作区不可用）或唤醒失败时 `pendingFork` 直接丢弃，会话保持/回到休眠态。
 - **切换语义**：与 pi 终端里的 `/fork` 一致——同一个 pi 子进程换到新会话文件，ACP `sessionId` rekey；当前 tab 变成新会话，原会话文件不动、仍留在侧栏。fork 后把对话流截到被点的回合、清空 plan/agents/usage/token/折叠状态和 deferred 状态，并加一条系统提示说明去向。
 - **存档**：原会话记录不修改；新会话新建一条记录，继承标题/显示名/隐藏状态/工作区与会话的首条 prompt 时间、耗时（`UserTurns` 只保留前 N 条且清掉 `Tokens`/`Model`），token 与上下文留空，等 pi 下一轮 `usage_update` 报权威值——避免同一批 token 在用量面板里记两次。
 - **失败与取消**：pi 扩展的 `session_before_fork` 取消时提示「A pi extension cancelled the fork.」；RPC 错误以 `Fork failed.` 前缀显示。pi 未落盘或会话切换忙时适配器回 `-32600`。
-- **测试**：`internal/ui/fork_test.go` 覆盖 fork 点解析（后继 prompt、跳过无 id 的行、最后一个回合用 clone、无法证明时不提供）、能力门禁（未公告/运行中/休眠等都隐藏）、按钮为正方形、以及假 agent 的端到端流程（截断、新 id、存档两条记录、用量不重复）；`internal/session/real_pi_test.go` 的 `TestRealPiFork` 对真实 pi 验证 entry id、新会话文件只有 1 条 user 消息、rekey 后继续可用。
+- **测试**：`internal/ui/fork_test.go` 覆盖 fork 点解析（后继 prompt、跳过无 id 的行、最后一个回合用 clone、无法证明时不提供）、能力门禁（未公告/运行中/replaying/草稿等都隐藏、休眠仍可用）、`forkCut` 的唤醒后重新定位、按钮为正方形、以及假 agent 的端到端流程（截断、新 id、存档两条记录、用量不重复、休眠唤醒后 fork、重放丢失 fork 点时拒绝）；`internal/session/real_pi_test.go` 的 `TestRealPiFork` 对真实 pi 验证 entry id、新会话文件只有 1 条 user 消息、rekey 后继续可用。
 
 ## MCP servers（未实现）
 

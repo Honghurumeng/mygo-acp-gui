@@ -7,11 +7,15 @@
 // in the terminal. The other agents have no turn-level fork, so the action is
 // only built for a pi chat (the agent's capability announcement is what says
 // so, not the agent id alone).
+//
+// A sleeping conversation has no process to switch, so its click wakes the
+// chat first and the fork runs after the wake's session/load replay.
 
 package ui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -25,10 +29,9 @@ import (
 const forkTimeout = 30 * time.Second
 
 // canForkAfter reports whether the branch action can run for this chat right
-// now: the agent must announce pi-acp's private session control, the process
-// must be live, and no turn or other session control may be in flight. A
-// sleeping chat has no process to switch, so it hides the action until the
-// next prompt wakes it.
+// now: the agent must announce pi-acp's private session control, the chat must
+// own a session, and no turn or other session control may be in flight. A
+// sleeping conversation qualifies: the click wakes it and forks afterwards.
 //
 // The announcement is what keeps the action off every other agent: pi-acp is
 // the only adapter with a turn-level fork, and it is the one that lists the
@@ -39,7 +42,12 @@ func (a *App) canForkAfter(chat *Chat) bool {
 	if chat == nil || chat.Closed || chat.Connecting || chat.replaying {
 		return false
 	}
-	if chat.Session == nil || chat.Busy != "" || chat.Streaming || chat.Cancelling {
+	// A live process switches at once; a sleeping conversation is reloaded
+	// first (see wakeForFork).
+	if chat.Session == nil && !chat.sleeping() {
+		return false
+	}
+	if chat.Busy != "" || chat.Streaming || chat.Cancelling {
 		return false
 	}
 	return chat.Info.AgentCapabilities.PiSessionControl("fork")
@@ -126,7 +134,92 @@ func (a *App) forkAfterTurn(chat *Chat, m *Message) {
 	if !ok {
 		return
 	}
+	if chat.Session == nil {
+		// Sleeping: there is no process to switch yet, so the click wakes the
+		// conversation and the fork runs once history is replayed.
+		a.wakeForFork(chat, entryID, clone)
+		return
+	}
+	a.runFork(chat, entryID, clone, keep)
+}
+
+// pendingFork is a fork asked for while the conversation slept. The cut is
+// resolved again after the wake replay, which replaces the transcript the
+// click was made on, so only the agent-side fork point is carried over.
+type pendingFork struct {
+	// fromID is the session the click belonged to, so a wake that ends up on
+	// another session drops the fork instead of cutting the wrong tab.
+	fromID  string
+	entryID string
+	clone   bool
+}
+
+// wakeForFork reloads a sleeping conversation so that its agent process can
+// move onto the fork's new session, using the same pending-load path a typed
+// prompt takes. finishReplay starts the switch once history is back.
+func (a *App) wakeForFork(chat *Chat, entryID string, clone bool) {
+	chat.pendingFork = &pendingFork{fromID: chat.Info.SessionID, entryID: entryID, clone: clone}
+	chat.pendingSessionID = chat.Info.SessionID
+	chat.pendingSessionAction = "load"
+	chat.pendingSessionTitle = chat.Title
+	chat.pendingSessionWake = true
+	chat.markActive()
+	a.connectChat(chat)
+	if !chat.Connecting {
+		// The wake never started (no agent, unusable workspace); connectChat
+		// has already reported why, and nothing will replay.
+		chat.pendingFork = nil
+	}
+}
+
+// resumeFork starts the fork a wake deferred. The fork point is looked up by
+// the agent entry id the click recorded, in the transcript session/load just
+// rebuilt: a replay that did not keep that entry refuses the fork rather than
+// cutting the conversation at a guessed row.
+func (a *App) resumeFork(chat *Chat, fork *pendingFork) {
+	if chat == nil || chat.Closed || chat.Session == nil || fork == nil {
+		return
+	}
+	if fork.fromID != "" && chat.Info.SessionID != fork.fromID {
+		return
+	}
+	keep, ok := forkCut(chat.Messages, fork)
+	if !ok {
+		a.addError(chat, forkError(errors.New(T("The reloaded conversation does not contain this fork point."))))
+		return
+	}
+	a.runFork(chat, fork.entryID, fork.clone, keep)
+}
+
+// forkCut is where a deferred fork cuts the replayed transcript: the row of the
+// prompt the click forked at, or nothing at all for a clone, which keeps the
+// branch the replay restored whole.
+func forkCut(messages []*Message, fork *pendingFork) (int, bool) {
+	if fork == nil {
+		return 0, false
+	}
+	if fork.clone {
+		return 0, true
+	}
+	for i, message := range messages {
+		if message == nil || message.Role != RoleUser || message.SubagentID != "" {
+			continue
+		}
+		if message.EntryID == fork.entryID {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// runFork runs one fork or clone in the chat's live process. keep is where the
+// transcript is cut afterwards (0 keeps all of it), which the caller knows
+// because it resolved the fork point.
+func (a *App) runFork(chat *Chat, entryID string, clone bool, keep int) {
 	s := chat.Session
+	if s == nil {
+		return
+	}
 	oldID := chat.Info.SessionID
 	chat.Busy = "fork"
 	chat.markActive()

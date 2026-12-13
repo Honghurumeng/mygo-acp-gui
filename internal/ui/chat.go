@@ -156,6 +156,9 @@ type Chat struct {
 	// pendingSend remembers a submit made while the chat was still a draft:
 	// Connect runs first, then the prompt is sent.
 	pendingSend bool
+	// pendingFork is a fork asked for while the chat slept: it waits for the
+	// wake's session/load replay before the process can switch sessions.
+	pendingFork *pendingFork
 
 	gitWorkspace  string
 	gitBranchName string
@@ -384,6 +387,7 @@ func (c *Chat) clearPendingSession() {
 	c.pendingSessionAction = ""
 	c.pendingSessionTitle = ""
 	c.pendingSessionWake = false
+	c.pendingFork = nil
 }
 
 // beginConnect cancels any older connect and returns a context whose

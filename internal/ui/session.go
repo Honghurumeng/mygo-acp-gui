@@ -541,6 +541,9 @@ func (a *App) connectChat(chat *Chat) {
 	sessionID := chat.pendingSessionID
 	title := chat.pendingSessionTitle
 	wake := chat.pendingSessionWake
+	// A fork asked for while the chat slept rides the same load: it is
+	// re-installed on success and started by finishReplay.
+	fork := chat.pendingFork
 	pendingConfig := chat.draftConfig()
 	pendingMode := chat.draftMode()
 	chat.clearPendingSession()
@@ -659,6 +662,7 @@ func (a *App) connectChat(chat *Chat) {
 				chat.FileRefs = queuedFiles
 			}
 			chat.pendingSend = pendingSend
+			chat.pendingFork = fork
 			chat.replaying = action == "load"
 			if chat.replaying {
 				// Show the last reported context while the agent replays history;
@@ -1275,6 +1279,12 @@ func (a *App) finishReplay(chat *Chat) {
 	chat.turn = nil
 	chat.replaying = false
 	chat.replayKey = ""
+	// A fork asked for while the chat slept waits for the replay: the switch
+	// needs a live process, and the cut needs the rebuilt transcript.
+	if fork := chat.pendingFork; fork != nil {
+		chat.pendingFork = nil
+		a.resumeFork(chat, fork)
+	}
 	// A prompt typed while the chat was asleep wakes it: finishReplay sends
 	// it now, after session/load has replayed the old transcript.
 	if chat.pendingSend && chat.Session != nil {
