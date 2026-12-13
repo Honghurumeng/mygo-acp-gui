@@ -7,6 +7,7 @@ import (
 	"time"
 
 	mui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/session"
@@ -24,6 +25,11 @@ type Chat struct {
 	Agent agent.LaunchSpec
 
 	Workspace string
+	// md is this chat's Markdown options, with the picture cache of its
+	// workspace (see chatMarkdown). Every other setting is copied from the
+	// app's options before a frame, and it must not be copied: Options holds
+	// a sync.Map.
+	md *markdown.Options
 	// createdAt orders sidebar rows together with the archived session's
 	// last activity, so a new conversation starts at the top of its group.
 	createdAt time.Time

@@ -1973,10 +1973,11 @@ func (a *App) message(c *mui.Context, chat *Chat, m *Message) {
 				return
 			}
 			if strings.TrimSpace(m.Text) != "" {
+				md := a.chatMarkdown(chat)
 				if m.Done {
-					markdown.View(c, m.Text, &a.MD)
+					markdown.View(c, m.Text, md)
 				} else {
-					markdown.Stream(c, m.Text, &a.MD)
+					markdown.Stream(c, m.Text, md)
 				}
 			}
 			a.messageAttachments(c, m.Attachments)

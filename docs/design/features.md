@@ -182,7 +182,10 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 输入框支持直接粘贴剪贴板图片：`OnPaste` 只在剪贴板文本为空时读取 `mygo.Clipboard.ReadImage()`，把 PNG 字节转 base64 后作为 image 块；不写临时文件、不把路径塞进文本。文本剪贴板仍走编辑器原生的文本粘贴，不会同时生成附件。
 - 图片粘贴与 `＋` 共用数量、大小和 `promptCapabilities.image` 校验；剪贴板图片在后台解码，UI 线程只追加附件。
 - 不做内嵌终端、不代传本地路径；图片字节直接进 ACP。
+- Agent 正文里的 Markdown 图片（`![alt](地址)`）：`internal/ui/markdownimage.go` 的 `chatMarkdown` 给每个会话一份 `markdown.Options`，`LoadImage` 按该会话 workspace 解析地址。相对路径按 workspace 拼，绝对路径与 `~/` 直接用，`file:` 前缀和 `%20` 转义也认；`http(s)://`、`data:` 等远程地址不加载（不发网络请求），读不到、超过 15 MB 或符号链接的文件同样不加载，都回退成 MyGo 的 alt 占位框（深色小方块里显示 alt 文字，就是 agent 截图没显示时的样子）。
+- 图片缓存按地址存在 `markdown.Options` 内部，所以每个会话各持一份：两个项目里同名的 `docs/pc/pc_menu.png` 不会串图，agent 重写同名截图后新开会话或重启应用即可重新加载。主题、mermaid 代码块、reveal 等设置每帧由 `syncMarkdownOptions` 从 `a.MD` 同步，`a.MD` 仍是唯一配置点。
 - 测试：`internal/ui/attachments_test.go` 覆盖 MIME 识别、4 张/15 MB 限制、删除、文件选择器、剪贴板、agent 不支持图片的拒绝。
+- 测试：`internal/ui/markdownimage_test.go` 覆盖相对/绝对/`~/`/`file:`/远程拒绝、loader 解码、两个 workspace 各自取图，以及一条带相对路径图片的 assistant 消息的真实渲染。
 
 ## @ 文件引用
 

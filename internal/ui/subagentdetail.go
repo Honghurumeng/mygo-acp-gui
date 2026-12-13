@@ -62,6 +62,7 @@ func (a *App) subagentDetailDialog(c *mui.Context, chat *Chat) {
 	}
 
 	t := c.Theme()
+	md := a.chatMarkdown(chat)
 	status := planAgentStatusLabel(*entry)
 	statusColor := planAgentStatusColor(t, *entry)
 	title := planAgentTitle(*entry)
@@ -102,7 +103,7 @@ func (a *App) subagentDetailDialog(c *mui.Context, chat *Chat) {
 			mui.Text(c, title).FontSize(a.chatFont(15)).Bold().
 				SingleLine().MinWidth(0).Tooltip(entry.Content)
 			mui.Scroll(c).MaxHeight(bodyMax).Gap(14).Children(func() {
-				a.subagentDetailSection(c, T("Task sent to the subagent"), task,
+				a.subagentDetailSection(c, md, T("Task sent to the subagent"), task,
 					T("No task content was recorded."))
 				mui.Column(c).Gap(4).Children(func() {
 					a.subagentDetailHeading(c, T("Result returned by the subagent"))
@@ -110,7 +111,7 @@ func (a *App) subagentDetailDialog(c *mui.Context, chat *Chat) {
 					case errorText != "":
 						dangerAlert(c, T("Error"), errorText)
 					case result != "":
-						markdown.View(c, result, &a.MD)
+						markdown.View(c, result, md)
 					default:
 						mutedText(c, emptyResult, a.chatFont(10)).Selectable()
 					}
@@ -138,11 +139,11 @@ func (a *App) subagentDetailHeading(c *mui.Context, title string) mui.Element {
 // subagentDetailSection is one titled body of the dialog. The body is
 // rendered as Markdown because both prompts and replies often carry lists or
 // code fences.
-func (a *App) subagentDetailSection(c *mui.Context, title, body, empty string) {
+func (a *App) subagentDetailSection(c *mui.Context, md *markdown.Options, title, body, empty string) {
 	mui.Column(c).Gap(4).Children(func() {
 		a.subagentDetailHeading(c, title)
 		if strings.TrimSpace(body) != "" {
-			markdown.View(c, body, &a.MD)
+			markdown.View(c, body, md)
 			return
 		}
 		mutedText(c, empty, a.chatFont(10)).Selectable()
