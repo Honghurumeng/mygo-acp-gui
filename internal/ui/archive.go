@@ -550,8 +550,12 @@ func (a *App) mergeArchivedSessions(agentID string, sessions []acp.SessionSummar
 		}
 		// OpenCode's session/list returns child (subagent) sessions beside
 		// top-level ones; they belong to their parent's Agents tray, not to
-		// the sidebar as separate conversations.
+		// the sidebar as separate conversations. Older builds imported them
+		// before recognizing the marker, so drop any stale archive row.
 		if item.IsOpenCodeChild() {
+			if index := a.archiveIndex(agentID, sessionID); index >= 0 {
+				a.Archived = append(a.Archived[:index], a.Archived[index+1:]...)
+			}
 			continue
 		}
 		cwd := cleanArchivePath(item.Cwd)

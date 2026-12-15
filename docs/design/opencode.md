@@ -175,6 +175,8 @@ Agents 托盘（即 `Subagent list`）里，和 pi 的委托行共用同一套�
 - `session/list` 会把 child 会话和顶层会话一起返回，带
   `_meta["opencode/child-session"]`；`acp.SessionSummary.IsOpenCodeChild()` 识别后，
   `mergeArchivedSessions` 不再把 child 导入侧栏，它们只属于父会话的子代理列表。
+  旧版本在识别该标记前已导入 `sessions.json` 的 child 行，会在下一次 `session/list`
+  同步时从存档中删除（旧行没有任何本地状态，不会误删顶层会话）。
 
 ### `messageId` 分组
 

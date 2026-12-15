@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/archive"
 	"github.com/reed/acp-gui/internal/session"
 )
 
@@ -256,6 +257,13 @@ func TestMergeArchivedSessionsSkipsOpenCodeChildren(t *testing.T) {
 		app.Shutdown()
 		app.Flush()
 	})
+	// Simulate a child row imported by an older build before the marker was
+	// recognized.
+	app.Archived = append(app.Archived, archive.Session{
+		AgentID: agent.OpenCodeID, SessionID: "ses_child", Cwd: workspace,
+		Title: "Child", UpdatedAt: "2026-12-15T07:01:00Z", Show: true,
+	})
+	app.syncArchiveRows()
 	app.mergeArchivedSessions(agent.OpenCodeID, []acp.SessionSummary{
 		{SessionID: "ses_parent", Cwd: workspace, Title: "Parent", UpdatedAt: "2026-12-15T07:00:00Z"},
 		{
@@ -268,6 +276,9 @@ func TestMergeArchivedSessionsSkipsOpenCodeChildren(t *testing.T) {
 	}
 	if app.archiveIndex(agent.OpenCodeID, "ses_child") >= 0 {
 		t.Fatalf("OpenCode child was imported into the sidebar: %+v", app.Archived)
+	}
+	if len(app.savedSessionsFor(workspace)) != 1 {
+		t.Fatalf("stale OpenCode child still listed: %+v", app.SavedSessions)
 	}
 }
 
