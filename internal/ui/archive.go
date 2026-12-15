@@ -548,6 +548,12 @@ func (a *App) mergeArchivedSessions(agentID string, sessions []acp.SessionSummar
 		if sessionID == "" {
 			continue
 		}
+		// OpenCode's session/list returns child (subagent) sessions beside
+		// top-level ones; they belong to their parent's Agents tray, not to
+		// the sidebar as separate conversations.
+		if item.IsOpenCodeChild() {
+			continue
+		}
 		cwd := cleanArchivePath(item.Cwd)
 		// Only sessions from workspaces the user added belong in the sidebar.
 		// Import must never create workspace groups on its own.

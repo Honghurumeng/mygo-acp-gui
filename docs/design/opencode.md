@@ -150,6 +150,32 @@ assistant 消息注入父会话。因此：
   completed/cancelled/failed，避免卡片永远停在“待处理”。
 - 权限请求仍按父会话 id 进入父 Chat 的权限队列（见 [multi-session.md](multi-session.md)）。
 
+### 子代理列表与历史回放
+
+OpenCode 的子代理除了在对话流里以 `RoleSubagent` 状态卡展示，还会出现在 composer 上方的
+Agents 托盘（即 `Subagent list`）里，和 pi 的委托行共用同一套行布局、耗时与详情弹窗
+（`internal/ui/subagentlist.go`、`subagentdetail.go`）：
+
+- 实时子代理：私有 `child_update` 通道建立/更新 `Subagent` 后，`Subagent.Listed` 置位，
+  `Chat.listedSubagentEntries()` 按 child 创建顺序合成 `PlanEntry`，不改写 `Chat.Plan`
+  （避免被后续 plan 更新覆盖）。行状态来自 child 生命周期，运行中的行用本机开始时间走表，
+  结束后换为 `EndedAt-StartedAt`；父代理的 OpenCode 原生 `subagent` 工具调用把
+  `rawInput.prompt/description/agent` 与 `rawOutput.metadata.sessionID` 关联到该 child，
+  填入详情弹窗的 Task/Result（Result 取子会话最后一条 assistant 正文）。
+- 历史回放：`session/load` 只重放父会话消息，不重放 child 更新。父回放里的原生
+  `subagent` 工具调用在 `tool_call` 带 `rawInput`、在 `tool_call_update` 带
+  `rawOutput.metadata.sessionID`，`internal/ui/opencode_subagent.go` 把这两条事件拼起来，
+  建立子代理卡片并在后台调用 `(*session.Session).LoadChildTranscript`：在同一个 OpenCode
+  共享进程上用临时 view 执行 `session/load` 重放 child 会话，收集完事件后 `session/close`
+  该临时 view（不影响父会话）。回放事件进入 child transcript，去掉 OpenCode 自动加的
+  `You are a subagent spawned by another session.` 前缀；末条 assistant 正文作为结果。
+  历史回放没有真实开始时间，行不显示耗时；读取失败只写 agent 日志，行仍按已完成展示。
+- 历史回放期间会话切换使用 `Chat.replayCwd`（`loadHistory` 在跨 workspace 切换时
+  `Chat.Workspace` 要等 load 返回才更新），保证 child 的 `session/load` 用对 cwd。
+- `session/list` 会把 child 会话和顶层会话一起返回，带
+  `_meta["opencode/child-session"]`；`acp.SessionSummary.IsOpenCodeChild()` 识别后，
+  `mergeArchivedSessions` 不再把 child 导入侧栏，它们只属于父会话的子代理列表。
+
 ### `messageId` 分组
 
 OpenCode 的每个 `agent_message_chunk` / `agent_thought_chunk` 带顶层 `messageId`：
@@ -254,7 +280,7 @@ opencode auth login
 
 ## 非目标
 
-- 不实现 OpenCode 的 `session/list` / `fork` / `resume` / `delete` 专用 UI。
-- 只解析 `_meta.opencode/child-session`、`opencode/session/child_update`（子代理流与状态）和 chunk `messageId`；其它 `_meta` 私有字段不解析，不接 `opencode serve` 的 HTTP API。
+- 不实现 OpenCode 的 `session/list` / `fork` / `resume` / `delete` 专用 UI；`session/list` 只用于通用侧栏同步，并过滤带 `_meta["opencode/child-session"]` 的 child 行。
+- 只解析 `_meta.opencode/child-session`、`opencode/session/child_update`（子代理流与状态）、原生 `subagent` 工具调用的 `rawInput`/`rawOutput.metadata.sessionID` 和 chunk `messageId`；其它 `_meta` 私有字段不解析，不接 `opencode serve` 的 HTTP API。
 - 不代登录、不捆绑 OpenCode、不自动安装或升级。
 - 不做 npm 更新提示（理由见上）。

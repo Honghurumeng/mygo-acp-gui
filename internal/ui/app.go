@@ -83,6 +83,10 @@ type Options struct {
 	// uses updatecheck.Check against the npm registry; tests inject a fixed
 	// answer so discovery never reaches the network.
 	CheckUpdates func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
+	// LoadSubagentTranscript replays an OpenCode child session on the shared
+	// agent process. Nil uses (*session.Session).LoadChildTranscript; tests
+	// inject a deterministic result.
+	LoadSubagentTranscript func(context.Context, *session.Session, string, string) (session.Info, []session.Event, error)
 	// OneOffRun makes a direct one-off API request for a UI task such as a
 	// thinking summary. Nil uses oneshot.RunResult; tests inject a fake so no
 	// provider call happens.
@@ -160,8 +164,12 @@ type Message struct {
 	SubagentName string
 	// DetailOpen opens a tool card or subagent transcript. Details stay hidden
 	// until it is true; cards start collapsed.
-	DetailOpen  bool
-	Attachments []Attachment
+	DetailOpen bool
+	// subagentSpawn remembers the OpenCode native `subagent` tool call's input
+	// and child id across its tool_call/tool_call_update pair so the child
+	// appears in the Agents tray even when the agent is loaded from history.
+	subagentSpawn *openCodeSubagentSpawn
+	Attachments   []Attachment
 	// FileRefs mirror @ mentions from the prompt, so the user's row lists
 	// the files the message refers to.
 	FileRefs []FileRef
@@ -280,6 +288,24 @@ type Subagent struct {
 	CWD         string
 	CanCancel   bool
 	Card        *Message
+	// Listed marks a child that also belongs in the Agents tray (OpenCode
+	// child sessions, live or restored from history). Other agents' child
+	// sessions keep their inline card only.
+	Listed bool
+	// Task is the prompt the parent sent to the child when the agent exposes
+	// it (OpenCode's native `subagent` tool call).
+	Task string
+	// Error holds a child failure summary when one is available.
+	Error string
+	// StartedAt and EndedAt bracket a live child for the Agents row clock and
+	// the final duration. Restored history leaves them zero because replay
+	// carries no wall-clock start.
+	StartedAt time.Time
+	EndedAt   time.Time
+	// Hydrating and Hydrated track the background replay of a child session
+	// restored from an OpenCode parent history.
+	Hydrating bool
+	Hydrated  bool
 	// Live means the child reports its own lifecycle (OpenCode's child-update
 	// channel). The parent prompt result must not force-complete it.
 	Live bool
@@ -561,16 +587,17 @@ type App struct {
 	injectedAgents bool
 	// discoveryStarted keeps a reopened window from probing the agents
 	// again; discovery runs once per app, not once per window.
-	discoveryStarted   bool
-	resolveOpts        agent.ResolveOptions
-	probeAgent         func(context.Context, agent.LaunchSpec) error
-	probeConfig        func(context.Context, agent.LaunchSpec) (session.Info, error)
-	probeModels        func(context.Context, agent.LaunchSpec, session.ModelProbe) (session.Info, error)
-	checkUpdates       func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
-	readClipboardImage func() []byte
-	openImages         func() ([]string, error)
-	fileIndexer        func(string) ([]string, error)
-	revealItem         func(string)
+	discoveryStarted       bool
+	resolveOpts            agent.ResolveOptions
+	probeAgent             func(context.Context, agent.LaunchSpec) error
+	probeConfig            func(context.Context, agent.LaunchSpec) (session.Info, error)
+	probeModels            func(context.Context, agent.LaunchSpec, session.ModelProbe) (session.Info, error)
+	checkUpdates           func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
+	loadSubagentTranscript func(context.Context, *session.Session, string, string) (session.Info, []session.Event, error)
+	readClipboardImage     func() []byte
+	openImages             func() ([]string, error)
+	fileIndexer            func(string) ([]string, error)
+	revealItem             func(string)
 	// notify shows a desktop notification. Nil uses mygo (see notify.go);
 	// tests replace it to capture what the app would show.
 	notify func(desktopNotification)
@@ -735,6 +762,15 @@ func New(opts Options) *App {
 	}
 	if opts.CheckUpdates != nil {
 		a.checkUpdates = opts.CheckUpdates
+	}
+	a.loadSubagentTranscript = opts.LoadSubagentTranscript
+	if a.loadSubagentTranscript == nil {
+		a.loadSubagentTranscript = func(ctx context.Context, s *session.Session, sessionID, cwd string) (session.Info, []session.Event, error) {
+			if s == nil {
+				return session.Info{}, nil, context.Canceled
+			}
+			return s.LoadChildTranscript(ctx, sessionID, cwd)
+		}
 	}
 	a.oneOffRun = opts.OneOffRun
 	if a.oneOffRun == nil {
@@ -1323,6 +1359,7 @@ func emptyStateCopy(chat *Chat, agents int) (glyph *mui.SVG, title, text string)
 
 func (a *App) planPanel(c *mui.Context, chat *Chat) {
 	plan, agents := splitPlan(chat.Plan)
+	agents = append(agents, chat.listedSubagentEntries()...)
 	if len(plan) > 0 {
 		a.planSection(c, chat, T("Plan"), &chat.PlanOpen, plan)
 	}
@@ -1493,8 +1530,8 @@ func trackAgentStarts(chat *Chat, now time.Time) {
 		return
 	}
 	starts := make(map[string]time.Time, len(chat.agentStarts)+1)
-	for _, entry := range chat.Plan {
-		if !entry.IsAgent() || !planAgentWorking(entry) {
+	for _, entry := range chat.agentEntries() {
+		if !planAgentWorking(entry) {
 			continue
 		}
 		key := planAgentKey(entry)
@@ -1702,7 +1739,7 @@ func planAgentStatusColor(t *mui.Theme, entry session.PlanEntry) mui.Color {
 	switch planAgentState(entry) {
 	case "failed", "errored":
 		return t.Danger
-	case "aborted", "stopped", "pending", "in_progress":
+	case "aborted", "stopped", "cancelled", "canceled", "pending", "in_progress", "starting":
 		return t.Warning
 	case "completed":
 		return t.Success

@@ -1,0 +1,311 @@
+package ui
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	mui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
+	"github.com/reed/acp-gui/internal/session"
+)
+
+func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
+	workspace := t.TempDir()
+	parentSession := &session.Session{}
+	var loadedChild, loadedCwd string
+	app := New(Options{
+		Version:   "test",
+		Workspace: workspace,
+		Agents:    []agent.LaunchSpec{},
+		LoadSubagentTranscript: func(ctx context.Context, s *session.Session, sessionID, cwd string) (session.Info, []session.Event, error) {
+			loadedChild, loadedCwd = sessionID, cwd
+			if s != parentSession {
+				t.Errorf("loader got session %p, want parent %p", s, parentSession)
+			}
+			return session.Info{SessionID: sessionID}, []session.Event{
+				{
+					Kind:      session.UpdateUserChunk,
+					SessionID: sessionID,
+					Text:      "You are a subagent spawned by another session.\n你是一个测试用子代理。请只回复一句\"你好\"。",
+				},
+				{
+					Kind:      session.UpdateMessageChunk,
+					SessionID: sessionID,
+					Text:      "你好",
+					MessageID: "msg_child",
+				},
+			}, nil
+		},
+	})
+	app.MD.Reveal = &markdown.Reveal{Unit: markdown.AtOnce}
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	tt := mui.NewTester(app.View, 1060, 760)
+	chat := current(app)
+	chat.Agent = agent.LaunchSpec{ID: agent.OpenCodeID, Name: "OpenCode"}
+	chat.Session = parentSession
+	chat.Info.SessionID = "ses_parent"
+	chat.Workspace = workspace
+	chat.replaying = true
+
+	app.applyUpdate(chat, session.Event{
+		Session: parentSession,
+		Kind:    session.UpdateToolCall,
+		ToolCall: &session.ToolCall{
+			ToolCallID: "call_spawn",
+			Name:       "subagent",
+			Title:      "subagent",
+			Kind:       "think",
+			Status:     "pending",
+			RawInput:   json.RawMessage(`{"agent":"general","description":"发送你好","prompt":"你是一个测试用子代理。请只回复一句\"你好\"。"}`),
+		},
+	})
+	if len(chat.Subagents) != 0 {
+		t.Fatalf("subagent appeared before the child id arrived: %+v", chat.Subagents)
+	}
+	app.applyUpdate(chat, session.Event{
+		Session: parentSession,
+		Kind:    session.UpdateToolCallDone,
+		ToolCall: &session.ToolCall{
+			ToolCallID: "call_spawn",
+			Status:     "completed",
+			RawOutput:  json.RawMessage(`{"metadata":{"sessionID":"ses_child","status":"running"}}`),
+		},
+	})
+
+	sub := chat.subagent("ses_child")
+	if sub == nil {
+		t.Fatalf("restored subagent missing: %+v", chat.Subagents)
+	}
+	if !sub.Listed || sub.Task == "" || sub.Title != "发送你好" {
+		t.Fatalf("restored subagent = %+v", sub)
+	}
+	waitFor(t, app, tt, func() bool { return sub.Hydrated })
+	if loadedChild != "ses_child" || loadedCwd != workspace {
+		t.Fatalf("loader called with child=%q cwd=%q", loadedChild, loadedCwd)
+	}
+	tt.Frame()
+	if !chat.AgentsOpen {
+		t.Fatal("Agents tray did not open for the OpenCode subagent")
+	}
+	tray, ok := tt.AccessByRole(mui.RoleGroup, T("Subagent list"))
+	if !ok || tray.Bounds.W <= 0 || tray.Bounds.H <= 0 {
+		t.Fatalf("subagent list missing; texts: %q", tt.Texts())
+	}
+	rowLabel := "Open the task and result for 发送你好"
+	if _, ok := tt.Find(rowLabel); !ok {
+		t.Fatalf("tray row missing; texts: %q", tt.Texts())
+	}
+	if !tt.HasText("Completed") {
+		t.Errorf("restored subagent row is not completed; texts: %q", tt.Texts())
+	}
+	rows := subagentTranscript(chat, "ses_child")
+	var transcript string
+	for _, row := range rows {
+		transcript += row.Text
+	}
+	if !strings.Contains(transcript, "你是一个测试用子代理") || !strings.Contains(transcript, "你好") {
+		t.Fatalf("restored child transcript = %q", transcript)
+	}
+	if strings.Contains(transcript, "You are a subagent spawned by another session") {
+		t.Errorf("child transcript kept the transport prelude: %q", transcript)
+	}
+
+	if err := tt.Click(rowLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{
+		"Task sent to the subagent",
+		"你是一个测试用子代理。请只回复一句\"你好\"。",
+		"Result returned by the subagent",
+		"你好",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("detail dialog missing %q; texts: %q", want, tt.Texts())
+		}
+	}
+}
+
+func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
+	app := New(Options{Version: "test", Workspace: t.TempDir(), Agents: []agent.LaunchSpec{}})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	tt := mui.NewTester(app.View, 1060, 760)
+	chat := current(app)
+	chat.Agent = agent.LaunchSpec{ID: agent.OpenCodeID, Name: "OpenCode"}
+	chat.Session = &session.Session{}
+	chat.Info.SessionID = "ses_parent"
+
+	title := "发送你好"
+	app.applyUpdate(chat, session.Event{
+		Session:   chat.Session,
+		SessionID: "ses_parent",
+		Kind:      session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID:  "ses_live",
+			Title:      &title,
+			State:      "running",
+			StateKnown: true,
+			Live:       true,
+		},
+	})
+	sub := chat.subagent("ses_live")
+	if sub == nil || !sub.Listed || sub.Card == nil {
+		t.Fatalf("live subagent = %+v", sub)
+	}
+	if !chat.AgentsOpen {
+		t.Fatal("Agents tray did not open for the live child")
+	}
+	if started := chat.agentStarts[sub.ID]; started.IsZero() {
+		t.Fatalf("live child has no start stamp: %+v", chat.agentStarts)
+	}
+
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session,
+		Kind:    session.UpdateToolCall,
+		ToolCall: &session.ToolCall{
+			ToolCallID: "call_spawn",
+			Name:       "subagent",
+			Title:      "subagent",
+			Status:     "pending",
+			RawInput:   json.RawMessage(`{"agent":"general","description":"发送你好","prompt":"只回复你好"}`),
+		},
+	})
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session,
+		Kind:    session.UpdateToolCallDone,
+		ToolCall: &session.ToolCall{
+			ToolCallID: "call_spawn",
+			Status:     "completed",
+			RawOutput:  json.RawMessage(`{"metadata":{"sessionID":"ses_live"}}`),
+		},
+	})
+	if len(chat.Subagents) != 1 {
+		t.Fatalf("tool call created a duplicate subagent: %+v", chat.Subagents)
+	}
+	if sub.Task != "只回复你好" || sub.Description != "发送你好" {
+		t.Errorf("live subagent task/description = %q / %q", sub.Task, sub.Description)
+	}
+	cards := 0
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleSubagent {
+			cards++
+		}
+	}
+	if cards != 1 {
+		t.Errorf("subagent cards = %d, want one", cards)
+	}
+
+	app.applyUpdate(chat, session.Event{
+		Session:   chat.Session,
+		SessionID: "ses_live",
+		Kind:      session.UpdateMessageChunk,
+		Text:      "子代理完成",
+		ChildSession: &session.ChildSession{
+			ID: "ses_live", ParentID: "ses_parent", Live: true,
+		},
+	})
+	time.Sleep(2 * time.Millisecond)
+	app.applyUpdate(chat, session.Event{
+		Session:   chat.Session,
+		SessionID: "ses_parent",
+		Kind:      session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID:  "ses_live",
+			State:      "completed",
+			StateKnown: true,
+			Live:       true,
+		},
+	})
+	tt.Frame()
+
+	entries := chat.listedSubagentEntries()
+	if len(entries) != 1 {
+		t.Fatalf("listed entries = %+v", entries)
+	}
+	entry := entries[0]
+	if entry.Agent == nil || entry.Agent.ID != "ses_live" || entry.Agent.Task != "只回复你好" ||
+		entry.Agent.Result != "子代理完成" || planAgentState(entry) != "completed" {
+		t.Fatalf("listed entry = %+v agent=%+v", entry, entry.Agent)
+	}
+	if entry.Agent.DurationMS <= 0 {
+		t.Errorf("live child duration = %d, want positive", entry.Agent.DurationMS)
+	}
+	if _, ok := chat.agentStarts[sub.ID]; ok {
+		t.Errorf("finished child kept its clock: %+v", chat.agentStarts)
+	}
+	if !tt.HasText("发送你好") || !tt.HasText("Completed") {
+		t.Errorf("tray row missing after completion; texts: %q", tt.Texts())
+	}
+}
+
+func TestMergeArchivedSessionsSkipsOpenCodeChildren(t *testing.T) {
+	workspace := t.TempDir()
+	app := New(Options{Version: "test", Workspace: workspace, Agents: []agent.LaunchSpec{}})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	app.mergeArchivedSessions(agent.OpenCodeID, []acp.SessionSummary{
+		{SessionID: "ses_parent", Cwd: workspace, Title: "Parent", UpdatedAt: "2026-12-15T07:00:00Z"},
+		{
+			SessionID: "ses_child", Cwd: workspace, Title: "Child", UpdatedAt: "2026-12-15T07:01:00Z",
+			Meta: json.RawMessage(`{"opencode/child-session":{"id":"ses_child","parentID":"ses_parent","title":"Child"}}`),
+		},
+	})
+	if app.archiveIndex(agent.OpenCodeID, "ses_parent") < 0 {
+		t.Fatalf("top-level session missing: %+v", app.Archived)
+	}
+	if app.archiveIndex(agent.OpenCodeID, "ses_child") >= 0 {
+		t.Fatalf("OpenCode child was imported into the sidebar: %+v", app.Archived)
+	}
+}
+
+func TestOpenCodeRestoredSubagentStillCompletesWhenHydrationFails(t *testing.T) {
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{},
+		LoadSubagentTranscript: func(context.Context, *session.Session, string, string) (session.Info, []session.Event, error) {
+			return session.Info{}, nil, context.DeadlineExceeded
+		},
+	})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	tt := mui.NewTester(app.View, 1060, 760)
+	chat := current(app)
+	chat.Agent = agent.LaunchSpec{ID: agent.OpenCodeID}
+	chat.Session = &session.Session{}
+	chat.Info.SessionID = "ses_parent"
+	chat.replaying = true
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session,
+		Kind:    session.UpdateToolCall,
+		ToolCall: &session.ToolCall{
+			ToolCallID: "call_spawn", Name: "subagent", Title: "subagent", Status: "completed",
+			RawInput:  json.RawMessage(`{"agent":"general","description":"probe","prompt":"do it"}`),
+			RawOutput: json.RawMessage(`{"metadata":{"sessionID":"ses_child"}}`),
+		},
+	})
+	sub := chat.subagent("ses_child")
+	if sub == nil {
+		t.Fatal("subagent missing")
+	}
+	waitFor(t, app, tt, func() bool { return sub.Hydrated })
+	tt.Frame()
+	if planAgentState(chat.listedSubagentEntries()[0]) != "completed" {
+		t.Errorf("failed hydration left the row running: %+v", chat.listedSubagentEntries()[0])
+	}
+}

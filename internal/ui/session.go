@@ -665,6 +665,7 @@ func (a *App) connectChat(chat *Chat) {
 			chat.pendingFork = fork
 			chat.replaying = action == "load"
 			if chat.replaying {
+				chat.replayCwd = chat.Workspace
 				// Show the last reported context while the agent replays history;
 				// a fresh usage_update overrides it. The token total has no replay
 				// either, so it comes from the archive as well.
@@ -879,6 +880,7 @@ func (a *App) resetConversation(chat *Chat) {
 	chat.Title = ""
 	chat.Unread = false
 	chat.replaying = false
+	chat.replayCwd = ""
 	chat.replayKey = ""
 	chat.ModelOpen = false
 	chat.ModeOpen = false
@@ -1211,6 +1213,10 @@ func (a *App) loadHistory(sessionID, title, cwd string) {
 		chat.Title = title
 	}
 	chat.replaying = true
+	chat.replayCwd = cwd
+	if chat.replayCwd == "" {
+		chat.replayCwd = chat.Workspace
+	}
 	chat.Busy = "load"
 
 	go func() {
@@ -1278,6 +1284,7 @@ func (a *App) finishReplay(chat *Chat) {
 	}
 	chat.turn = nil
 	chat.replaying = false
+	chat.replayCwd = ""
 	chat.replayKey = ""
 	// A fork asked for while the chat slept waits for the replay: the switch
 	// needs a live process, and the cut needs the rebuilt transcript.
@@ -1339,6 +1346,7 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		}
 		if ev.ChildSession.Live {
 			sub.Live = true
+			markSubagentListed(chat, sub)
 			if sub.spawnTurn == nil {
 				sub.spawnTurn = chat.turn
 			}
@@ -1372,6 +1380,7 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		if sub != nil {
 			if live {
 				sub.Live = true
+				markSubagentListed(chat, sub)
 				if sub.spawnTurn == nil {
 					sub.spawnTurn = chat.turn
 				}
@@ -1457,6 +1466,7 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		return
 	case session.UpdatePlan:
 		hadPlan, hadAgents := splitPlan(chat.Plan)
+		hadAnyAgents := len(hadAgents) > 0 || len(chat.listedSubagentEntries()) > 0
 		chat.Plan = append([]session.PlanEntry(nil), ev.Plan...)
 		// Book the finished workers before the stamps are cleared: the start
 		// time of a row is the fallback date for a child whose parent turn has
@@ -1472,9 +1482,10 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		} else if len(hadPlan) == 0 {
 			chat.PlanOpen = true
 		}
-		if len(agents) == 0 {
+		hasAnyAgents := len(agents) > 0 || len(chat.listedSubagentEntries()) > 0
+		if !hasAnyAgents {
 			chat.AgentsOpen = false
-		} else if len(hadAgents) == 0 {
+		} else if !hadAnyAgents {
 			chat.AgentsOpen = true
 		}
 		return
@@ -1568,6 +1579,7 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		if call.Status != "" {
 			msg.Status = call.Status
 		}
+		a.trackOpenCodeSubagentToolCall(chat, msg, call)
 		// Text that follows a new tool call belongs to a new assistant row,
 		// after the tool card, not back above it.
 		if created {
@@ -1657,6 +1669,9 @@ func (a *App) ensureSubagent(chat *Chat, sessionID, parentID string) *Subagent {
 		State:     "starting",
 		spawnTurn: chat.turn,
 	}
+	if !chat.replaying {
+		sub.StartedAt = time.Now()
+	}
 	sub.Card = &Message{
 		ID:         a.nextID(),
 		Role:       RoleSubagent,
@@ -1683,6 +1698,7 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	}
 	if update.Live {
 		sub.Live = true
+		markSubagentListed(chat, sub)
 		if sub.spawnTurn == nil {
 			sub.spawnTurn = chat.turn
 		}
@@ -1833,6 +1849,27 @@ func (a *App) addSubagentSessionMessage(chat *Chat, sub *Subagent, text string, 
 func (a *App) refreshSubagent(chat *Chat, sub *Subagent) {
 	if sub == nil {
 		return
+	}
+	if chat != nil && !chat.replaying {
+		terminal := subagentStateTerminal(sub.State)
+		if sub.StartedAt.IsZero() && !terminal {
+			sub.StartedAt = time.Now()
+		}
+		if !sub.StartedAt.IsZero() {
+			if terminal {
+				if sub.EndedAt.IsZero() {
+					sub.EndedAt = time.Now()
+				}
+				delete(chat.agentStarts, sub.ID)
+			} else {
+				if chat.agentStarts == nil {
+					chat.agentStarts = make(map[string]time.Time)
+				}
+				if _, ok := chat.agentStarts[sub.ID]; !ok {
+					chat.agentStarts[sub.ID] = sub.StartedAt
+				}
+			}
+		}
 	}
 	name := subagentName(sub)
 	if sub.Card != nil {

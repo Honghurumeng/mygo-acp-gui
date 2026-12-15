@@ -25,3 +25,24 @@ func TestListSessionsParamsMarshalsExplicitNullCwd(t *testing.T) {
 		t.Fatalf("scoped filter = %s", data)
 	}
 }
+
+func TestSessionSummaryDetectsOpenCodeChild(t *testing.T) {
+	var result ListSessionsResult
+	raw := `{"sessions":[
+		{"sessionId":"ses_parent","title":"Parent"},
+		{"sessionId":"ses_child","title":"Child","_meta":{"opencode/child-session":{
+			"id":"ses_child","parentID":"ses_parent","title":"Child"}}}
+	]}`
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Sessions) != 2 {
+		t.Fatalf("summaries = %+v", result.Sessions)
+	}
+	if result.Sessions[0].IsOpenCodeChild() {
+		t.Error("top-level session was treated as a child")
+	}
+	if !result.Sessions[1].IsOpenCodeChild() {
+		t.Error("OpenCode child session was not recognized")
+	}
+}

@@ -198,10 +198,37 @@ type CloseSessionParams struct {
 
 // SessionSummary is one row of session/list.
 type SessionSummary struct {
-	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd,omitempty"`
-	Title     string `json:"title,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+	SessionID string          `json:"sessionId"`
+	Cwd       string          `json:"cwd,omitempty"`
+	Title     string          `json:"title,omitempty"`
+	UpdatedAt string          `json:"updatedAt,omitempty"`
+	Meta      json.RawMessage `json:"_meta,omitempty"`
+}
+
+// IsOpenCodeChild reports whether the row is one of OpenCode's child sessions
+// (a subagent). session/list returns them beside top-level sessions, tagged
+// with _meta["opencode/child-session"]; they belong to their parent's subagent
+// list, not as separate sidebar conversations.
+func (s SessionSummary) IsOpenCodeChild() bool {
+	if len(s.Meta) == 0 {
+		return false
+	}
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(s.Meta, &meta) != nil {
+		return false
+	}
+	raw, ok := meta["opencode/child-session"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var child struct {
+		ID       string `json:"id"`
+		ParentID string `json:"parentID"`
+	}
+	if json.Unmarshal(raw, &child) != nil {
+		return false
+	}
+	return strings.TrimSpace(child.ID) != "" || strings.TrimSpace(child.ParentID) != ""
 }
 
 // ListSessionsParams is the payload of session/list. Cwd filters to one

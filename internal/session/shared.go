@@ -338,3 +338,48 @@ func (sh *Shared) Views() int {
 	defer sh.mu.Unlock()
 	return len(sh.views)
 }
+
+// LoadChildTranscript replays one child session on a temporary view of the
+// same shared agent process and returns its parsed events. The temporary view
+// is closed (session/close) once replay has been collected; the session s
+// belongs to is left untouched. Only agents sharing one process support this
+// (OpenCode).
+func (s *Session) LoadChildTranscript(ctx context.Context, sessionID, cwd string) (Info, []Event, error) {
+	if s == nil || s.shared == nil {
+		return Info{}, nil, errors.New("session: transcript loading requires a shared process")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return Info{}, nil, errors.New("session/load: empty session id")
+	}
+	if strings.TrimSpace(cwd) == "" {
+		cwd = s.cfg.Workspace
+	}
+	if !filepath.IsAbs(cwd) {
+		return Info{}, nil, fmt.Errorf("session/load: cwd must be absolute: %q", cwd)
+	}
+	var mu sync.Mutex
+	var events []Event
+	view, err := s.shared.Attach(ctx, Config{
+		Launch:        s.cfg.Launch,
+		Workspace:     cwd,
+		LoadSessionID: sessionID,
+		MCPServers:    s.cfg.MCPServers,
+		DeferUpdates:  true,
+		OnUpdate: func(ev Event) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		return Info{}, nil, err
+	}
+	info := view.Info()
+	view.Activate()
+	_ = view.Close()
+	mu.Lock()
+	out := append([]Event(nil), events...)
+	mu.Unlock()
+	return info, out, nil
+}

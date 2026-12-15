@@ -159,6 +159,7 @@ type Rekey struct {
 // ToolCall is the common shape of tool_call and tool_call_update.
 type ToolCall struct {
 	ToolCallID string          `json:"toolCallId"`
+	Name       string          `json:"name,omitempty"`
 	Title      string          `json:"title"`
 	Kind       string          `json:"kind"`
 	Status     string          `json:"status"`

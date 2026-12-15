@@ -25,12 +25,12 @@ func planAgentEntry(chat *Chat, key string) *session.PlanEntry {
 	if chat == nil || key == "" {
 		return nil
 	}
-	for i := range chat.Plan {
-		entry := &chat.Plan[i]
-		if !entry.IsAgent() || planAgentKey(*entry) != key {
+	entries := chat.agentEntries()
+	for i := range entries {
+		if planAgentKey(entries[i]) != key {
 			continue
 		}
-		return entry
+		return &entries[i]
 	}
 	return nil
 }

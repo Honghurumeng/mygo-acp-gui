@@ -178,6 +178,11 @@ type Chat struct {
 	// config and mode the user picked while the process was closed.
 	pendingSessionWake bool
 	replaying          bool
+	// replayCwd is the workspace the session being loaded belongs to while
+	// replay is running; loadHistory may switch chats across workspaces and
+	// only updates Chat.Workspace after the load returns. Child-session
+	// hydration uses it so it does not load against the previous workspace.
+	replayCwd string
 	// replayKey is the persisted message the current replay chunks belong
 	// to. pi-acp tags each chunk, so a new key starts a new row even when
 	// the preceding message produced no visible chunk (a failed turn).
@@ -490,6 +495,7 @@ func (c *Chat) restore(state conversationState) {
 	c.FileRefs = state.files
 	c.LastStop = state.lastStop
 	c.replaying = false
+	c.replayCwd = ""
 	c.replayKey = ""
 	c.Streaming = false
 	c.Cancelling = false

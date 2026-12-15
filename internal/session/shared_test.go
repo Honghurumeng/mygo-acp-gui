@@ -385,6 +385,39 @@ func TestSharedAttachRejectsDuplicateSession(t *testing.T) {
 	}
 }
 
+// TestSharedLoadChildTranscript replays a child session on a temporary view
+// without changing or closing the parent view.
+func TestSharedLoadChildTranscript(t *testing.T) {
+	sh := startSharedFake(t)
+	updates := make(chan Event, 256)
+	parent := attachFake(t, sh, updates)
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	info, events, err := parent.LoadChildTranscript(ctx, "child-history", t.TempDir())
+	if err != nil {
+		t.Fatalf("load child transcript: %v", err)
+	}
+	if info.SessionID != "child-history" {
+		t.Errorf("child info session id = %q", info.SessionID)
+	}
+	var text string
+	for _, ev := range events {
+		if ev.SessionID != "child-history" {
+			t.Errorf("event session = %q, want child-history", ev.SessionID)
+		}
+		if ev.Kind == UpdateMessageChunk {
+			text += ev.Text
+		}
+	}
+	if !strings.Contains(text, "history answer") {
+		t.Errorf("child replay text = %q", text)
+	}
+	if parent.Info().SessionID == "" || sh.Views() != 1 {
+		t.Errorf("parent view was disturbed: info=%q views=%d", parent.Info().SessionID, sh.Views())
+	}
+}
+
 // TestSharedChildUpdateRoutesToRootView checks the private child channel is
 // dispatched by rootSessionId and buffered when the view is not attached yet.
 func TestSharedChildUpdateRoutesToRootView(t *testing.T) {
