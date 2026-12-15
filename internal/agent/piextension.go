@@ -36,13 +36,6 @@ const (
 // picks never read one another's file.
 const PiSubagentStateEnv = "PI_ACP_SUBAGENT_STATE"
 
-// PiSubagentHomeEnv names the directory the installed extension keeps child pi
-// sessions under. It creates one subdirectory per parent session id, so a
-// conversation restored after a restart still finds the children its earlier
-// turns dispatched. Without it a child runs with `--no-session` and an
-// interrupted run cannot be continued.
-const PiSubagentHomeEnv = "PI_ACP_SUBAGENT_HOME"
-
 // PiSubagentState is the document the installed extension reads before it
 // starts a child. Model is pi's `provider/id` pattern and Thinking a pi
 // thinking level; an absent or empty value means the child inherits that

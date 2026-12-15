@@ -53,19 +53,14 @@ if (process.env.PI_ACP !== "1") return;
 | `title` | 否 | Agents 面板里的短标签，默认取任务首行 |
 | `tools` | 否 | 子进程工具子集，默认 `read,grep,find,ls,bash`；白名单另含 `edit,write` |
 | `model` | 否 | 子进程模型 pattern；默认继承父会话的 `provider/id`，但 composer 里钉住子代理模型/推理强度时以那个选择为准（见下文「子代理模型选择器」） |
-| `resume` | 否 | 续跑某次运行：传那次结果里的 id（`gui-<uuid>` 或 `gui-<uuid>.rN`）。子进程用 `--session` 打开原会话，`task` 变成下一句指令 |
 
 子进程命令：
 
 ```
-pi --mode json -p -ne --tools <list> [--model provider/id] [--thinking <level>] \
-   --session-dir <userData>/subagents/<父会话 ID> --session-id gui-<uuid> "Task: <text>"
+pi --mode json -p --no-session -ne --tools <list> [--model provider/id] [--thinking <level>] "Task: <text>"
 ```
 
-续跑把 `--session-id` 换成 `--session gui-<uuid>`，其余参数原样重传。
-
-- `--session-dir` + `--session-id`：子会话落盘在 `<userData>/subagents/<父会话 ID>/`，父会话 ID 取自 `ctx.sessionManager.getSessionId()`（不是 chat id，重启后仍能对上）。这些会话不在 pi 默认的 sessions 目录里，所以不会出现在侧栏会话列表；同时保留完整历史与工具结果，可以用 `--session` 续跑。
-- `PI_ACP_SUBAGENT_HOME` 由 Connect 追加进 `LaunchSpec.Env`（和 `PI_ACP_SUBAGENT_STATE` 同一处）；`ui.Options.DataDir` 为空时没有这个变量，扩展退回 `--no-session`，子代理不可续跑。
+- `--no-session`：不落盘子会话；
 - `-ne`：不加载扩展，切断递归（子进程里没有 `delegate`）；
 - `cwd` 用父会话的 `ctx.cwd`；
 - 进程归属：子进程**不** `detached`，留在 agent 自己的进程组里。GUI 退出、强制停止、以及 pi 自己异常退出（`waitLoop` 补发 `signalGroup`）都会整组清掉它，不会留下继续消耗 token 的孤儿子 pi；
@@ -75,31 +70,6 @@ pi --mode json -p -ne --tools <list> [--model provider/id] [--thinking <level>] 
 - 不截断的代价：全文同时进父上下文、`subagents:record` 和 pi-acp 的 `_meta.piAcp.subagent`，而 plan 更新会把整个 fleet 重发一次（每次子代理生命周期变化一次），所以一个几百 KB 的结果（或任务）会在后续几次 plan 更新里反复穿越 RPC。父会话里的工具卡片仍受自己的显示上限影响（`toolTextLimit`，256 KiB，只影响绘制，不影响父模型收到的文本）。
 
 默认工具集不含 `edit/write`：pi 的文件变更队列只在单进程内生效，父子并发写同一文件没有保护。需要写文件时由父代理在 `tools` 里显式开启。
-
-续跑入口：失败/中断的结果多一行 `Resume: acp_gui_delegate({"resume":"…"})`，`details.resume` / `details.sessionId` 也给父代理；完成的运行同样能续跑，只是不主动提示。
-
-## 中断与续跑
-
-目标：取消、供应商抖动或进程被杀之后，不重跑已经完成的工具调用。
-
-- **自动续跑**在同一个工具调用里完成：子进程失败后，如果它的会话文件存在、用户没有点停止、失败原因不像配置/配额问题（`insufficient|quota|credit|401|403|unauthorized|invalid api key|no such model`），扩展用 `--session` 在同一子会话上再发一次「继续」指令；最多一轮（`MAX_RESUME_ATTEMPTS = 1`）。面板始终是一行，token 是各次运行的合计。
-- **手动续跑**走 `resume` 参数；扩展解析出父级子会话 id 与第 N 次运行后 `--session` 续上，`task` 是这次要它做的事。
-- **记账按运行分 id**：续跑用 `gui-<uuid>.rN` 作为记录 id（共享同一个 pi 子会话），所以 pi-acp 的 plan 合并、GUI 的用量去重各记一行。描述不带英文后缀：行标题由 GUI 从 id 解析出运行次数，按当前语言追加续跑次数（`Tf("· run %d")`，即 `· 第 2 次`，见 `planAgentAttempt` / `planAgentRowTitle`）。复用同一个 id 会让 `recordSubagentUsages` 把后续 token 当重复丢掉。
-- **一致性**：pi 收到 SIGTERM 会先把正在跑的工具结果写成 `Command aborted` 再退出，所以取消/退出后的会话文件可以直接 `--session` 打开；实测手写的悬空 tool call 也能恢复。
-- **磁盘**：`<userData>/subagents/` 只有文本与工具结果，随会话增长；应用启动时清掉已删除会话与无主目录（`pruneSubagentSessions`，见「已知限制」）。
-- **限制**：`resume` 只认本应用数据目录、同一父会话下的子代理；续跑需要重传原来的 `tools`，否则子进程按默认工具集跑。
-
-### 面板里的「继续」按钮
-
-ACP 只有 `session/prompt`，客户端无法调用扩展工具，所以按钮不走 prompt（那会花掉一个父回合，还得靠模型配合），而是复用「状态文件」那条链路：
-
-- 详情弹窗底部多一个 `Continue subagent`（i18n）按钮，只在子代理以非完成状态（失败/取消/停止）结束、会话在线（`chat.live()`）、且会话有状态文件路径时可点；完成的子代理没有按钮（没有指令可续，恢复不值当），会话关闭时禁用并说明原因。
-- 点下去写 `<state 目录>/chat-<id>-resume.json`（原子写，`internal/ui/subagentresume.go`）：`{id, attempt, title}`。`attempt` 取当前行 id 的 `.rN` + 1。
-- 扩展在每个 pi 进程的 `session_start` 后起一个 1 秒轮询（`RESUME_POLL_MS`），`session_shutdown` 停掉；读到请求就删文件、用 `--session` 续跑同一个子会话，再 `appendEntry` 写 `acp:subagents` / `subagents:record`。于是面板多一行 `.rN`，历史也会在 `session/load` 时回放。
-- 同一子会话同时只跑一个（`runningSessions`）；两次快速点击用 `getBranch()` 里已有的 `.rN` 修正 attempt，不会撞 id。
-- 工具集：按钮不提供工具选择，沿用默认只读集（`DEFAULT_TOOLS`）；要写文件的续跑让父代理用 `resume` + `tools`。
-- 取消：这条链路不经过父回合，`session/cancel` 打不到它；要停就 Force stop 会话（进程组清理会带走子进程）。
-- 会话休眠/关闭后扩展进程不在了，按钮不可用；先唤醒会话（发一条消息，或用父代理续跑）再点。
 
 ## 子代理模型选择器（composer chip）
 
@@ -197,7 +167,6 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 - **用量**：子代理的 token 已按自己的模型记进 `sessions.json` 的 `subagents[]` 并进用量面板（见
   [usage.md](usage.md)），但那份记录只有结束时上报的总数与分项，**没有**子代理逐条消息的成本、也没有
   父回合时的实时成本；父回合的 composer 成本数字仍只算父会话自己。
-- **子会话清理**：启动时（`New` → `pruneSubagentSessions`）扫 `<userData>/subagents/`，只保留 archive 里 `Show` 的会话目录；删除的会话和别处来的残留目录在认领不到且超过 `subagentDirTTL`（7 天）后删除。TTL 保护“刚连上还没进 archive”的会话。要立即释放就手工删目录（之后 `resume` 会明确报错，不会静默重跑）。
 - 子进程看不到父会话的 workspace roots（父进程的 `--append-system-prompt` 不会继承），任务描述要自带路径说明。
 - `-ne` 同时让子进程失去用户的 MCP 和项目扩展；需要那些能力时应改回继承扩展并显式排除本扩展。
 - 用户若已安装 `pi-subagents`，两套能力并存：工具名不同不冲突，面板条目按 `gui-` / 对方 id 区分。
@@ -206,10 +175,9 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 
 ## 测试
 
-- 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历，并检查源码里仍有 `PI_ACP_SUBAGENT_HOME`、`parseResumeId`、`MAX_RESUME_ATTEMPTS`、`--session-dir` 与 `--no-session` 两条分支。
+- 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历。
 - 加载冒烟：`PI_ACP=1 pi -ne -e <file> --mode rpc < /dev/null`，要求退出码 0 且 stderr 为空。
 - pi-acp 组件测试（`pi-acp-main/test/component/session-load-subagents.test.ts`）：`session/load` 只恢复当前分支的子代理与计划、忽略历史里的 clear、丢弃旁支条目、把只有 started 的子代理恢复成 `aborted`，且 `get_entries` 失败时加载会话不受影响。
 - 单元测试（`internal/ui/plan_test.go`）：`TestAgentRowShowsProviderModelAndThinking` 钉住行内的 `provider/model·thinking`、`turn N`、`M tok` 与 hover 后的 token 明细 tooltip，`TestAgentRowCountsUpWhileRunning` 断言运行中自动走表并在结束后换成 `durationMs`，`TestTrackAgentStarts` / `TestPlanAgentModelLabel` / `TestPlanAgentMetaOrder` 覆盖计时表与尾巴字段；`TestAgentsTrayCapsItsHeightAndScrolls` 断言两个子代理不出现滚动、24 个时托盘不高于封顶 + 外壳内边距，且滚轮能把尾部行滚到窗口内；`TestAgentListMaxHeight` 钉住上限/下限。
 - 用量落盘（`internal/ui/subagentusage_test.go`）：`TestSubagentUsageIsRecordedOnce` 发一条终态 plan，断言 `sessions.json` 的 `subagents[]` 恰好一行、`model` 是 `provider/model`（不带 `·thinking`）、tokens 与日期（父回合的 `sentAt`）正确，再发同一条仍然只有一行，且该会话的 `userTurns[].tokens` 没有被写；`TestSubagentUsageSkipsRunningAndUnidentifiedRuns` 断言运行中不记、无 `id` 不记、日期回退本机启动时刻。面板侧 `internal/ui/usagepanel_test.go` 的 `TestUsageCountsArchivedSubagents` 断言汇总尾段与选中行的 `Subagents` 明细；`internal/usage` 的 `TestAggregateCountsSubagentRuns` 与 `internal/archive` 的 `TestCleanSubagents` 钉住折叠与清洗规则。
-- 续跑请求与清理：`internal/ui/subagentresume_test.go` 钉住请求文档（`{id, attempt, title}`）、首跑续跑为第 2 次、原子写不留临时文件、关闭的会话拒绝请求，以及详情弹窗只在非完成状态的行上出现按钮、点击后写请求并关闭弹窗；`internal/ui/subagentprune_test.go` 断言保留可见会话目录，删除已删会话、无主目录和未过期目录的取舍。
-- GUI 手工验证：让父代理派一个只读任务，Agents 行应从 started 变为 completed，行内不出现结果预览；派完后重新打开该会话（或等 15 分钟休眠后再发一条），Agents 列表与详情应原样恢复；点击该行，弹窗应显示发送的任务和返回结果，运行中显示占位文案，结束后无需重开即可刷新；取消父回合时子进程应立即退出（含它的 bash 后代）。退出清理：派一个跑得久的子代理后直接退出应用（或 `kill -TERM` agent 进程组），`ps` 里不应再有子 pi 及其 `sleep`/`bash` 后代。单个回合派 10 个以上子代理时，托盘应停在封顶高度并可以滚轮滚动，对话区不被挤掉。续跑：`<userData>/subagents/<父会话 ID>/` 应出现 `…_gui-<uuid>.jsonl`；对一个失败的结果调用 `resume`（或让父代理按 `Resume:` 行续跑），只追加同一个文件、不新建子代理，`sessions.json` 里两次运行各有一行 token。面板按钮：打开失败行的详情点 `Continue subagent`，约一秒后出现 `· 第 2 次` 的新行；重复点击不会撞 id；Force stop 后子进程消失。清理：删掉一个旧会话（或把它的目录 mtime 改到 8 天前）后重启应用，无主目录消失。
+- GUI 手工验证：让父代理派一个只读任务，Agents 行应从 started 变为 completed，行内不出现结果预览；派完后重新打开该会话（或等 15 分钟休眠后再发一条），Agents 列表与详情应原样恢复；点击该行，弹窗应显示发送的任务和返回结果，运行中显示占位文案，结束后无需重开即可刷新；取消父回合时子进程应立即退出（含它的 bash 后代）。退出清理：派一个跑得久的子代理后直接退出应用（或 `kill -TERM` agent 进程组），`ps` 里不应再有子 pi 及其 `sleep`/`bash` 后代。单个回合派 10 个以上子代理时，托盘应停在封顶高度并可以滚轮滚动，对话区不被挤掉。

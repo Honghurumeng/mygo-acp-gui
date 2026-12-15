@@ -225,7 +225,6 @@ func TestConnectPassesSubagentStateToTheAgent(t *testing.T) {
 	app := New(Options{
 		Version:   "test",
 		Workspace: t.TempDir(),
-		DataDir:   dir,
 		Agents:    []agent.LaunchSpec{{ID: agent.PiID, Name: "pi", Command: script}},
 	})
 	t.Cleanup(func() {
@@ -256,57 +255,6 @@ func TestConnectPassesSubagentStateToTheAgent(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), "demo/large") {
 		t.Fatalf("state file = %q, %v; want the pick", data, err)
-	}
-	// The same launch tells the extension where children's sessions live, so
-	// an interrupted run can be continued instead of replayed.
-	home := agent.PiSubagentHomeEnv + "=" + filepath.Join(dir, "subagents")
-	if !strings.Contains(string(env), home+"\n") {
-		t.Fatalf("agent environment misses %q:\n%s", home, env)
-	}
-}
-
-// Children's pi sessions live under the app's data directory, keyed by the
-// parent session. An in-memory run has nowhere to keep them, and another agent
-// never loads the extension, so neither gets the variable.
-func TestBindPiSubagentHome(t *testing.T) {
-	dataDir := t.TempDir()
-	app := New(Options{
-		Version:   "test",
-		Workspace: t.TempDir(),
-		DataDir:   dataDir,
-		Agents:    []agent.LaunchSpec{{ID: agent.PiID, Name: "pi"}},
-	})
-	t.Cleanup(func() {
-		app.Shutdown()
-		app.Flush()
-	})
-	entry, ok := app.bindPiSubagentHome(current(app))
-	if !ok {
-		t.Fatal("pi conversation did not bind a child-session root")
-	}
-	if want := agent.PiSubagentHomeEnv + "=" + filepath.Join(dataDir, "subagents"); entry != want {
-		t.Fatalf("env entry = %q, want %q", entry, want)
-	}
-
-	// An app without a data directory keeps children ephemeral (`--no-session`).
-	app.DataDir = ""
-	if entry, ok := app.bindPiSubagentHome(current(app)); ok || entry != "" {
-		t.Fatalf("in-memory app bound a child-session root: %q", entry)
-	}
-
-	// Only pi installs the delegate extension.
-	other := New(Options{
-		Version:   "test",
-		Workspace: t.TempDir(),
-		DataDir:   t.TempDir(),
-		Agents:    []agent.LaunchSpec{{ID: "codex", Name: "codex"}},
-	})
-	t.Cleanup(func() {
-		other.Shutdown()
-		other.Flush()
-	})
-	if entry, ok := other.bindPiSubagentHome(current(other)); ok || entry != "" {
-		t.Fatalf("non-pi chat bound a child-session root: %q", entry)
 	}
 }
 

@@ -582,28 +582,3 @@ func TestPlanAgentRowTitleLeadsWithTheTurn(t *testing.T) {
 		t.Errorf("row title without an agent = %q, want %q", got, want)
 	}
 }
-
-// A continued run shares its name with the first attempt, so the run number the
-// delegate extension appends to the id is what tells the two rows apart.
-func TestPlanAgentRowTitleMarksContinuedRuns(t *testing.T) {
-	entry := session.PlanEntry{
-		Content: "[subagent] audit docs", Status: "completed",
-		Agent: &session.PlanAgent{ID: "gui-abc.r2", ParentTurn: 3},
-	}
-	if got, want := planAgentRowTitle(entry), "[3] audit docs · run 2"; got != want {
-		t.Errorf("continued row title = %q, want %q", got, want)
-	}
-	// The first run and other producers' ids carry no run number.
-	entry.Agent.ID = "gui-abc"
-	if got, want := planAgentRowTitle(entry), "[3] audit docs"; got != want {
-		t.Errorf("first-run row title = %q, want %q", got, want)
-	}
-	entry.Agent.ID = "gui-abc.r1"
-	if got, want := planAgentRowTitle(entry), "[3] audit docs"; got != want {
-		t.Errorf("r1 row title = %q, want %q", got, want)
-	}
-	entry.Agent.ID = "explore-7.r9"
-	if got, want := planAgentRowTitle(entry), "[3] audit docs"; got != want {
-		t.Errorf("row title with another producer's id = %q, want %q", got, want)
-	}
-}
