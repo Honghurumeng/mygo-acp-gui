@@ -40,29 +40,29 @@ func TestStartupAndRetryNoticesStayOutOfAssistantMessage(t *testing.T) {
 	if text := assistant.String(); strings.Contains(text, "pi v9.9.9") || strings.Contains(text, "Retrying") {
 		t.Errorf("adapter status leaked into assistant text: %q", text)
 	}
-	if len(retries) != 1 {
-		t.Fatalf("retry notices = %d, want 1 merged row: %+v", len(retries), retries)
+	if len(retries) != 2 {
+		t.Fatalf("retry notices = %d, want both rows: %+v", len(retries), retries)
 	}
-	if retries[0].Text != "Retry finished, resuming." {
-		t.Errorf("retry notice = %q", retries[0].Text)
+	if retries[0].Text != "Retrying (attempt 1/3, waiting 2s)..." || retries[0].NoticeLevel != "warning" {
+		t.Errorf("first retry notice = %q (%q)", retries[0].Text, retries[0].NoticeLevel)
 	}
-	if retries[0].NoticeLevel != "info" {
-		t.Errorf("retry level = %q", retries[0].NoticeLevel)
+	if retries[1].Text != "Retry finished, resuming." || retries[1].NoticeLevel != "info" {
+		t.Errorf("second retry notice = %q (%q)", retries[1].Text, retries[1].NoticeLevel)
 	}
-	// The retry text folds into the turn's counts row; opening the row brings
-	// it back in place.
-	if tt.HasText("Retry finished, resuming.") {
-		t.Errorf("folded retry notice rendered; texts: %q", tt.Texts())
+	// The retry rows fold into the turn's counts row; opening the row brings
+	// them back in place without overwriting the earlier line.
+	if tt.HasText("Retrying (attempt 1/3, waiting 2s)...") || tt.HasText("Retry finished, resuming.") {
+		t.Errorf("folded retry notices rendered; texts: %q", tt.Texts())
 	}
-	if !tt.HasText("1 status notice") {
+	if !tt.HasText("2 status notices") {
 		t.Errorf("status count missing; texts: %q", tt.Texts())
 	}
-	if err := tt.Click("Toggle turn details: 1 status notice"); err != nil {
+	if err := tt.Click("Toggle turn details: 2 status notices"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Retry finished, resuming.") {
-		t.Errorf("opened retry notice missing; texts: %q", tt.Texts())
+	if !tt.HasText("Retrying (attempt 1/3, waiting 2s)...") || !tt.HasText("Retry finished, resuming.") {
+		t.Errorf("opened retry notices missing; texts: %q", tt.Texts())
 	}
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "pi v9.9.9") {
 		t.Errorf("startup prelude rendered; texts: %q", tt.Texts())

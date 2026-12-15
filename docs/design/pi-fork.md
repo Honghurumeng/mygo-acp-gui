@@ -185,12 +185,11 @@ fork 改动（`src/acp/agent.ts` 的 `loadSession`）：
 fork 改动（`src/acp/translate/pi-messages.ts`、`src/acp/session.ts`）：
 
 - 新增 `failedTurnNotice(message)`：`stopReason` 为 `error` / `aborted` 时返回 `{ text, level }`，即便已有部分 text/thinking 也保留失败原因；回放和实时共用同一段文案与 level 映射。
-- `handlePiEvent` 新增 `message_end`：记录本轮最后一条 assistant 消息的失败状态；后续成功的 `message_end`（自动重试）会清掉它。
-- `startTurn()` 清空失败状态，避免上一轮的错误串到下一个 prompt。
-- `agent_settled` 在 `flushEmits()` 之前发出 `turn_error` notice，保证它排在 `session/prompt` 结果前面到达客户端；GUI 的 `addNotice` 把它画成居中系统行并关闭空 assistant 行。
-- 测试：`test/component/session-live-failed-turn.test.ts`（失败、重试成功、aborted、部分思考/正文不隐藏终态失败、不跨轮泄漏）。
+- `handlePiEvent` 在每条 assistant `message_end` 时立即发 `turn_error` notice；一次被自动重试的失败尝试也会保留自己的提示，不再被后续成功的 `message_end` 清掉。实时与回放都按「每条持久化 assistant 尝试」逐条对应。
+- `startTurn()` 只清本轮 usage/取消状态；`agent_settled` 不再补发失败提示，避免重复。
+- 测试：`test/component/session-live-failed-turn.test.ts`（失败、重试保留失败尝试、多次失败按顺序各有提示、aborted、部分思考/正文不隐藏终态失败、不跨轮泄漏）。
 
-GUI 侧无需新增解析：`internal/ui/session.go` 已按 `_meta.piAcp.notice` 处理 `turn_error`（不折进计数条，始终可见，见 [toolcards.md](toolcards.md)）。
+GUI 侧无需新增解析：`internal/ui/session.go` 已按 `_meta.piAcp.notice` 处理 `turn_error`，和其它 notice 一样按状态通知折叠（见 [toolcards.md](toolcards.md)）。
 
 GUI 侧：
 
@@ -248,10 +247,10 @@ fork 改动（`src/pi-rpc/process.ts`、`src/acp/session.ts`）：
 pi-acp 会自己生成一些状态文本，它们不是模型回答：
 
 - startup prelude（pi 版本、Extensions、Skills、Prompts 等）仍通过 `agent_message_chunk` 发给不认识 `_meta` 的客户端，但带上 `_meta.piAcp.startupInfo: true`。
-- 重试、自动压缩、排队、未支持的扩展 UI 请求和实时失败轮次统一走 `emitNotice()`，带 `_meta.piAcp.notice: { kind, level }`。`auto_retry` / `auto_compaction` / `queue` 的开始和结束使用同一 kind，客户端可原地更新一行。
+- 重试、自动压缩、排队、未支持的扩展 UI 请求和实时失败轮次统一走 `emitNotice()`，带 `_meta.piAcp.notice: { kind, level }`。`auto_retry` / `auto_compaction` / `queue` 的开始和结束使用同一 kind，但每个事件各自追加一行，不再原地覆盖上一行。
 - 扩展 `ctx.ui.notify` 继续带 `_meta.piAcp.notify.level`；GUI 也把它当系统提示。
 
-GUI 侧丢弃 `startupInfo`（状态栏已有 pi 版本），把 notice 画成居中的系统行；notice 会关闭当前 assistant 行，后续文本另起一行，避免状态文字混进回答。这样 pi 的“Retrying…”和真正的回复不会粘在一起。重试、自动压缩、排队和未支持 UI 请求这四类状态通知还会和思考、工具调用一起折进该回合的计数条（`RoleDetails`，计入 `1 status notice` / `%d status notices`），默认不占对话流；`turn_error`、`force_stop` 和扩展 `notify` 仍始终可见。
+GUI 侧丢弃 `startupInfo`（状态栏已有 pi 版本），把 notice 画成居中的系统行；notice 会关闭当前 assistant 行，后续文本另起一行，避免状态文字混进回答。这样 pi 的“Retrying…”和真正的回复不会粘在一起。所有 `RoleSystem` notice（重试、自动压缩、排队、未支持 UI 请求、`turn_error`、`force_stop`、扩展 `notify`、fork 提示）都按状态通知和思考、工具调用一起折进该回合的计数条（`RoleDetails`，计入 `1 status notice` / `%d status notices`），默认不占对话流；展开后按到达顺序显示原文和原 level 颜色（error 红 / warning 黄 / info 灰）。本地 `RoleError` 告警仍然始终可见。
 
 ## 2. 本仓库 vendor 接入
 

@@ -165,9 +165,8 @@ func TestDetailsLabel(t *testing.T) {
 	}
 }
 
-// Status notices are transient adapter progress (retries, compaction, queue),
-// so they fold with the work around them. Errors, the stop confirmation and
-// extension messages never fold: they explain why a turn ended.
+// Every system notice, including retry progress and turn failures, folds with
+// the work around it; opening the run restores text and color in order.
 func TestTurnDetailsFoldsStatusNotices(t *testing.T) {
 	chat := &Chat{Messages: []*Message{
 		{ID: 1, Role: RoleUser, Text: "answer", Done: true},
@@ -180,11 +179,11 @@ func TestTurnDetailsFoldsStatusNotices(t *testing.T) {
 			Done: true, NoticeKind: "turn_error", NoticeLevel: "error"},
 	}}
 	rows := conversationRows(chat)
-	if got := rowRoles(rows); got != "user,details,system" {
-		t.Fatalf("rows = %s, want user,details,system", got)
+	if got := rowRoles(rows); got != "user,details" {
+		t.Fatalf("rows = %s, want user,details", got)
 	}
-	if rows[1].GroupNotices != 2 || rows[1].GroupTools != 1 {
-		t.Errorf("run = %d tools / %d notices, want 1/2", rows[1].GroupTools, rows[1].GroupNotices)
+	if rows[1].GroupNotices != 3 || rows[1].GroupTools != 1 {
+		t.Errorf("run = %d tools / %d notices, want 1/3", rows[1].GroupTools, rows[1].GroupNotices)
 	}
 
 	// Opening the run restores the notices in place.
@@ -194,9 +193,9 @@ func TestTurnDetailsFoldsStatusNotices(t *testing.T) {
 	}
 }
 
-// The stop confirmation and extension notices are not progress: they keep
-// their own visible row instead of folding into a counts line.
-func TestTurnDetailsKeepsStopAndExtensionNotices(t *testing.T) {
+// The stop confirmation and extension notices fold too, each keeping its own
+// row in arrival order.
+func TestTurnDetailsFoldsStopAndExtensionNotices(t *testing.T) {
 	chat := &Chat{Messages: []*Message{
 		{ID: 1, Role: RoleUser, Text: "answer", Done: true},
 		{ID: 2, Role: RoleSystem, Text: "Stopped by user.",
@@ -205,8 +204,15 @@ func TestTurnDetailsKeepsStopAndExtensionNotices(t *testing.T) {
 			Done: true, NoticeKind: "extension", NoticeLevel: "info"},
 	}}
 	rows := conversationRows(chat)
-	if got := rowRoles(rows); got != "user,system,system" {
-		t.Fatalf("rows = %s, want every notice visible", got)
+	if got := rowRoles(rows); got != "user,details" {
+		t.Fatalf("rows = %s, want user,details", got)
+	}
+	if rows[1].GroupNotices != 2 {
+		t.Errorf("notices = %d, want 2", rows[1].GroupNotices)
+	}
+	*chat.detailsOpen(rows[1].GroupKey) = true
+	if got := rowRoles(conversationRows(chat)); got != "user,details,system,system" {
+		t.Fatalf("opened rows = %s", got)
 	}
 }
 

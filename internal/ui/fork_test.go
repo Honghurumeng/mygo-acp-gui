@@ -237,8 +237,15 @@ func TestForkAfterTurnWithFakeAgent(t *testing.T) {
 	if chat.Tokens != nil {
 		t.Error("session tokens survived a fork they do not belong to")
 	}
+	if tt.HasText("Forked.") {
+		t.Errorf("fork notice should fold into the status summary; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Toggle turn details: 1 status notice"); err != nil {
+		t.Fatalf("fork notice fold missing: %v", err)
+	}
+	tt.Frame()
 	if !tt.HasText("Forked.") {
-		t.Errorf("fork notice missing; texts: %q", tt.Texts())
+		t.Errorf("fork notice missing after expanding; texts: %q", tt.Texts())
 	}
 	old := app.Archived[app.archiveIndex("fake", oldID)]
 	if len(old.UserTurns) != 2 {
@@ -431,8 +438,14 @@ func TestForkAfterTurnWakesSleepingChat(t *testing.T) {
 	if tt.HasText("Fork failed.") {
 		t.Fatalf("the wake fork failed; texts: %q", tt.Texts())
 	}
-	if !tt.HasText("Forked.") {
-		t.Fatalf("fork notice missing; texts: %q", tt.Texts())
+	if !hasRoleText(app, RoleSystem, "Forked.") {
+		t.Fatalf("fork notice missing; messages: %+v", chat.Messages)
+	}
+	if tt.HasText("Forked.") {
+		t.Fatalf("fork notice should fold into the status summary; texts: %q", tt.Texts())
+	}
+	if !tt.HasText("1 status notice") {
+		t.Fatalf("folded fork notice summary missing; texts: %q", tt.Texts())
 	}
 	// The clone kept the branch the replay restored.
 	if chat.userMessageCount() != 1 {

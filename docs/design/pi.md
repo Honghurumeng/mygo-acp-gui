@@ -140,9 +140,9 @@ pi-acp 给 `thought_level` 的每个选项起名 `Thinking: <level>`（上游 0.
 
 历史优先读 `get_entries` 的当前分支原始消息，而不是 `get_messages` 的模型上下文投影。pi 的
 `context_edit` 只改变未来模型上下文，不应抹掉 UI 里的原始消息；失败请求的部分思考/正文、错误及压缩前
-用户消息都要保留，废弃分支不混入。失败/aborted 即便有部分输出也发 `turn_error`；实时仅在
-`agent_settled` 发最终失败，重试成功不误报整轮失败。旧 pi 不支持 `get_entries` 时兼容退回
-`get_messages`，此时仍可能缺少上述历史。来源、回放 key 与测试见 [pi-fork.md](pi-fork.md)。
+用户消息都要保留，废弃分支不混入。失败/aborted 即便有部分输出也发 `turn_error`；实时在每条
+assistant `message_end` 就发，自动重试保留更早的失败尝试，与回放逐条对应。旧 pi 不支持 `get_entries`
+时兼容退回 `get_messages`，此时仍可能缺少上述历史。来源、回放 key 与测试见 [pi-fork.md](pi-fork.md)。
 
 ## 用量
 

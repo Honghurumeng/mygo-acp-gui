@@ -156,9 +156,6 @@ func TestTurnDetailsWhitespacePreservesLivePrefix(t *testing.T) {
 func TestTurnDetailsWhitespaceKeepsFailureBoundaries(t *testing.T) {
 	for _, boundary := range []*Message{
 		{ID: 4, Role: RoleError, Text: "connection failed", Done: true},
-		{ID: 4, Role: RoleSystem, Text: "Turn failed: UND_ERR_SOCKET", NoticeKind: "turn_error", NoticeLevel: "error", Done: true},
-		{ID: 4, Role: RoleSystem, Text: "Stopped by user.", NoticeKind: "force_stop", Done: true},
-		{ID: 4, Role: RoleSystem, Text: "extension message", NoticeKind: "extension", Done: true},
 		{ID: 4, Role: RoleTurn, Elapsed: time.Second, Done: true},
 	} {
 		chat := &Chat{Messages: []*Message{

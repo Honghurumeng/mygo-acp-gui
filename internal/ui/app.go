@@ -1922,20 +1922,16 @@ func assistantHasBody(message *Message) bool {
 	return strings.TrimSpace(message.Text) != "" || len(message.Attachments) > 0
 }
 
-// statusNotice reports whether a system row is a transient adapter status
-// line: retries, automatic compaction, queue depth and cancelled extension UI
-// requests. They fold into the run like thinking and tool calls. Errors, the
-// stop confirmation and extension messages stay visible, because they explain
-// why a turn ended instead of reporting progress.
+// statusNotice reports whether a system row is a notice: retries, compaction,
+// queue status, failure/abort turns, stop confirmation and extension messages.
+// Every notice folds into the run like thinking and tool calls; opening the
+// run restores its original color and text in order. Non-notice rows such as
+// GUI errors and turn captions stay visible.
 func statusNotice(message *Message) bool {
-	if message.Role != RoleSystem || message.NoticeLevel == "error" {
+	if message.Role != RoleSystem || message.SubagentID != "" {
 		return false
 	}
-	switch message.NoticeKind {
-	case "queue", "auto_retry", "auto_compaction", "unsupported":
-		return true
-	}
-	return false
+	return message.NoticeKind != "" || message.NoticeLevel != ""
 }
 
 // detailsLabel is the count line of a folded run, for example

@@ -477,11 +477,6 @@ export class PiAcpSession {
   // cumulative usage of the current response, so keep the newest non-empty
   // report as the fallback when pi sends no `turn_end` usage.
   private turnUsage: Usage | undefined
-  // Failed/aborted final assistant message of the current turn, if any. pi
-  // persists request failures with empty content, so without this notice the
-  // live turn settles with nothing visible. Reset on every `startTurn` and by
-  // a later successful `message_end` (auto-retry).
-  private turnFailure: { text: string; level: 'error' | 'warning' } | null = null
   // Sum of every assistant response completed in the current ACP turn.
   // `turn_end` is pi's per-response boundary, so a prompt with tool loops
   // accumulates each response instead of keeping only the last one. This is
@@ -1089,7 +1084,6 @@ export class PiAcpSession {
     this.cancelRequested = false
     this.turnUsage = undefined
     this.promptUsage = undefined
-    this.turnFailure = null
 
     t.started = true
     // Identity of the turn this prompt belongs to: a late response or rejection
@@ -1502,13 +1496,14 @@ export class PiAcpSession {
       }
 
       case 'message_end': {
-        // The authoritative final message. Keep the last assistant outcome of
-        // this turn: a failed/aborted one becomes a visible notice at
-        // `agent_settled` even with partial content; success clears an earlier retry
-        // failure.
+        // Every persisted assistant attempt gets its own notice as soon as it
+        // ends, even with partial content. An auto-retry does not clear an
+        // earlier failure, so live matches replay of the raw branch entry by
+        // entry.
         const message = (ev as any)?.message
         if (message?.role === 'assistant') {
-          this.turnFailure = failedTurnNotice(message)
+          const failure = failedTurnNotice(message)
+          if (failure) this.emitNotice(failure.text, 'turn_error', failure.level)
         }
         break
       }
@@ -1520,14 +1515,6 @@ export class PiAcpSession {
       }
 
       case 'agent_settled': {
-        // Surface a failed final assistant message before the prompt settles, so
-        // clients receive the reason while the turn is still current. Emitting
-        // inside the flush keeps it ordered ahead of the `session/prompt` result.
-        if (this.turnFailure) {
-          const { text, level } = this.turnFailure
-          this.turnFailure = null
-          this.emitNotice(text, 'turn_error', level)
-        }
         // Ensure all updates derived from pi events are delivered before we resolve
         // the ACP `session/prompt` request.
         void this.flushEmits().finally(() => {

@@ -51,7 +51,7 @@ test('PiAcpSession: live failed turn becomes a turn_error notice', async () => {
   assert.deepEqual(notices[0]._meta, { piAcp: { notice: { kind: 'turn_error', level: 'error' } } })
 })
 
-test('PiAcpSession: a successful retry clears the failed attempt', async () => {
+test('PiAcpSession: a successful retry keeps the earlier failed attempt', async () => {
   const { conn, proc, session } = newSession()
 
   const p = session.prompt('hello')
@@ -67,7 +67,34 @@ test('PiAcpSession: a successful retry clears the failed attempt', async () => {
   const reason = await p
 
   assert.equal(reason, 'end_turn')
-  assert.equal(failureNotices(conn).length, 0)
+  const notices = failureNotices(conn)
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].content.text, 'Turn failed: ECONNRESET')
+})
+
+test('PiAcpSession: every failed retry attempt emits its own notice in order', async () => {
+  const { conn, proc, session } = newSession()
+
+  const p = session.prompt('hello')
+  proc.emit({
+    type: 'message_end',
+    message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'UND_ERR_SOCKET' }
+  })
+  proc.emit({
+    type: 'message_end',
+    message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'ECONNRESET' }
+  })
+  proc.emit({
+    type: 'message_end',
+    message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'UND_ERR_SOCKET' }
+  })
+  proc.emit({ type: 'agent_settled' })
+  await p
+
+  assert.deepEqual(
+    failureNotices(conn).map(n => n.content.text),
+    ['Turn failed: UND_ERR_SOCKET', 'Turn failed: ECONNRESET', 'Turn failed: UND_ERR_SOCKET']
+  )
 })
 
 test('PiAcpSession: aborted turn without content becomes a warning notice', async () => {

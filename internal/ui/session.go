@@ -1587,9 +1587,11 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 	}
 }
 
-// addNotice inserts adapter status text (retry, compaction, queue, ...) as a
-// centered system row. The current assistant row is closed so continuation
-// text after the notice starts a new row instead of appending above it.
+// addNotice inserts adapter status text (retry, compaction, queue, failures,
+// ...) as a centered system row. Every notice keeps its own row in arrival
+// order; the UI folds them later instead of overwriting the previous line.
+// The current assistant row is closed so continuation text after the notice
+// starts a new row instead of appending above it.
 func (a *App) addNotice(chat *Chat, text string, notice *session.Notice) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -1600,17 +1602,6 @@ func (a *App) addNotice(chat *Chat, text string, notice *session.Notice) {
 		level = "info"
 	}
 	a.closeAssistantForNotice(chat)
-	switch kind {
-	case "queue", "auto_retry", "auto_compaction":
-		if n := len(chat.Messages); n > 0 {
-			last := chat.Messages[n-1]
-			if last.Role == RoleSystem && last.NoticeKind == kind {
-				last.Text = text
-				last.NoticeLevel = level
-				return
-			}
-		}
-	}
 	a.addMessage(chat, &Message{
 		ID:          a.nextID(),
 		Role:        RoleSystem,
