@@ -163,6 +163,7 @@ test('parseSubagentRecord: missing id → null', () => {
 test('toPlanEntries: id/description/task/result/error/duration surface in entry _meta', () => {
   const big = 'x'.repeat(9000)
   const bigTask = 't'.repeat(9000)
+  const bigError = 'e'.repeat(9000)
   const entries = toPlanEntries([
     {
       id: '1',
@@ -182,7 +183,7 @@ test('toPlanEntries: id/description/task/result/error/duration surface in entry 
       cacheWriteTokens: 100,
       parentTurn: 3
     },
-    { id: '2', description: 'b', status: 'error', error: 'boom' },
+    { id: '2', description: 'b', status: 'error', error: bigError },
     { id: '3', description: 'c', status: 'started' }
   ] as BridgeSubagent[])
 
@@ -222,7 +223,7 @@ test('toPlanEntries: id/description/task/result/error/duration surface in entry 
   assert.equal(meta0.piAcp.subagent.result, big) // result crosses whole, no preview
 
   const meta1 = entries[1]._meta as { piAcp: { subagent: { error: string } } }
-  assert.equal(meta1.piAcp.subagent.error, 'boom')
+  assert.equal(meta1.piAcp.subagent.error, bigError) // error crosses whole, no preview
 
   assert.deepEqual(entries[2]._meta, { piAcp: { section: 'agents', subagent: { id: '3', description: 'c' } } })
 })

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +219,57 @@ func TestWritePiSubagentState(t *testing.T) {
 	}
 	if err := WritePiSubagentState("", "demo/large", "high"); err != nil {
 		t.Fatalf("empty path: %v", err)
+	}
+}
+
+// The extension used to cap the parent result at 40k chars and the panel
+// task/result at 8k. Run the real extension against a fake child pi NDJSON
+// stream and verify the whole task and >40k result reach both the parent and
+// the panel records while live progress stays bounded.
+func TestPiSubagentExtensionPassesLongContentWhole(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	dir := t.TempDir()
+	extension := filepath.Join(dir, piSubagentFileName)
+	if err := os.WriteFile(extension, piSubagentSource, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	typeboxDir := filepath.Join(dir, "node_modules", "typebox")
+	if err := os.MkdirAll(typeboxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(typeboxDir, "package.json"), []byte(`{"name":"typebox","version":"0.0.0","type":"module","main":"index.js"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(typeboxDir, "index.js"), []byte(`export const Type = { Object: (s) => s, String: (o) => o, Optional: (o) => o };`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	harness := filepath.Join(filepath.Dir(file), "testdata", "pi_subagent_harness.mjs")
+	if _, err := os.Stat(harness); err != nil {
+		t.Fatalf("subagent harness: %v", err)
+	}
+	cmd := exec.Command(node, harness)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"PI_SUBAGENT_TEST_EXTENSION="+extension,
+		"PI_SUBAGENT_TEST_RESULT_CHARS=45000",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 77 {
+			t.Skipf("node cannot load TypeScript extensions: %s", out)
+		}
+		t.Fatalf("subagent extension harness failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), `"ok":true`) {
+		t.Fatalf("subagent extension harness did not report success:\n%s", out)
 	}
 }
 

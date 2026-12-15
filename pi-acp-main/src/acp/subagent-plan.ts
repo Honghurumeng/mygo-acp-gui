@@ -281,8 +281,6 @@ function toPlanEntry(agent: BridgeSubagent): PlanEntry {
   // reads the prompt and the answer, and a preview would hide the part they
   // opened it for.
   if (agent.task) subagent.task = agent.task
-  // `result` and `error` cross whole: the detail dialog is where a user reads
-  // what the child answered, and a preview would hide the part they opened it for.
   if (agent.result) subagent.result = agent.result
   if (agent.error) subagent.error = agent.error
   if (agent.durationMs != null) subagent.durationMs = agent.durationMs

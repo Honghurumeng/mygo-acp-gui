@@ -175,7 +175,7 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 
 ## 测试
 
-- 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历。
+- 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历；`TestPiSubagentExtensionPassesLongContentWhole` 用 `testdata/pi_subagent_harness.mjs` 跑真实扩展和假子进程 NDJSON 流，断言 >40k 结果原样返回父模型、面板 `acp:subagents`/`subagents:record` 保留完整 task/result，运行中进度仍是 2k 预览。
 - 加载冒烟：`PI_ACP=1 pi -ne -e <file> --mode rpc < /dev/null`，要求退出码 0 且 stderr 为空。
 - pi-acp 组件测试（`pi-acp-main/test/component/session-load-subagents.test.ts`）：`session/load` 只恢复当前分支的子代理与计划、忽略历史里的 clear、丢弃旁支条目、把只有 started 的子代理恢复成 `aborted`，且 `get_entries` 失败时加载会话不受影响。
 - 单元测试（`internal/ui/plan_test.go`）：`TestAgentRowShowsProviderModelAndThinking` 钉住行内的 `provider/model·thinking`、`turn N`、`M tok` 与 hover 后的 token 明细 tooltip，`TestAgentRowCountsUpWhileRunning` 断言运行中自动走表并在结束后换成 `durationMs`，`TestTrackAgentStarts` / `TestPlanAgentModelLabel` / `TestPlanAgentMetaOrder` 覆盖计时表与尾巴字段；`TestAgentsTrayCapsItsHeightAndScrolls` 断言两个子代理不出现滚动、24 个时托盘不高于封顶 + 外壳内边距，且滚轮能把尾部行滚到窗口内；`TestAgentListMaxHeight` 钉住上限/下限。
