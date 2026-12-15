@@ -149,6 +149,16 @@ rl.on('line', async (line) => {
     case 'session/load': {
       const sessionId = params.sessionId;
       if (!sessions.has(sessionId)) createSession(sessionId);
+      // IDs starting with many- replay more updates than the capped orphan
+      // buffer, all before the session/load response like OpenCode does.
+      if (sessionId.startsWith('many-')) {
+        for (let i = 0; i < 300; i += 1) {
+          update(sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `step-${i};` },
+          });
+        }
+      }
       update(sessionId, {
         sessionUpdate: 'user_message_chunk',
         content: { type: 'text', text: 'history question' },

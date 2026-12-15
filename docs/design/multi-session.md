@@ -86,6 +86,7 @@ fork 额外把 pi 的 `new_session` / `fork` / `clone` 暴露成私有 ACP 方�
   - `session/update` 按 envelope 的 `sessionId` 路由到视图；Attach 返回前到达的更新按 id 缓存（上限 256）并在注册时补发，`available_commands_update` 和 load 重放不会丢。
   - `session/request_permission` 按请求的 `sessionId` 路由（OpenCode 用父会话 id，子代理工具也落在父会话）。子代理流优先走 `opencode/session/child_update` 私有通知，按 `rootSessionId` 路由到拥有该会话的视图（Attach 前的通知同样缓存）；未启用私有通道时仍按父信封上的 `_meta.opencode/child-session` 路由工具调用（见 [opencode.md](opencode.md#子代理与消息分组)）。
   - `session/load` / `session/new` 换了 id 时重新登记（rekey）；同一 id 二次 Attach 会被拒绝（避免两个视图争同一会话）。
+  - OpenCode 在 `session/load` 响应之前就重放完整历史（例如 80+ 条消息可产生 400+ 条 `session/update`）；共享进程按目标 session id 标记 in-flight `session/load`，期间缓存完整重放，不受普通 orphan 缓冲的 256 条上限截断，加载失败时丢弃。否则早期用户消息和工具卡会静默丢失（见 [opencode.md](opencode.md)）。
   - 生命周期：共享进程崩溃、应用退出时关闭；Refresh agents 只关闭没有视图在用的进程（有会话时保留，避免踢下线）；单个会话 Force stop 只 detach。
   - 空闲 sleeper 不处理共享会话（`canHibernate` 直接返回 false）：共享进程已经常驻，关闭单个会话不释放运行时，只会让下次发送重放 `session/load`。共享进程的 cwd 是第一个会话的工作区，其它会话各带自己的 cwd。
   - 崩溃影响：OpenCode 进程挂掉会一起断开该 agent 的所有会话（`OnExit` 逐个通知视图）；这是共享进程的取舍。

@@ -26,6 +26,10 @@ type Shared struct {
 	mu      sync.Mutex
 	views   map[string]*Session
 	orphans map[string][]pendingUpdate
+	// loading counts in-flight session/load calls per session id. OpenCode
+	// replays the whole history before answering session/load, so updates for
+	// a loading id must be kept in full instead of the capped orphan buffer.
+	loading map[string]int
 	closed  bool
 }
 
@@ -61,6 +65,7 @@ func StartShared(ctx context.Context, cfg Config) (*Shared, error) {
 		anchor:  anchor,
 		views:   make(map[string]*Session),
 		orphans: make(map[string][]pendingUpdate),
+		loading: make(map[string]int),
 	}
 	anchor.shared = sh
 	return sh, nil
@@ -85,6 +90,7 @@ func (sh *Shared) Attach(ctx context.Context, cfg Config) (*Session, error) {
 	defer cancel()
 	var method string
 	var params any
+	loadingID := ""
 	if cfg.LoadSessionID != "" {
 		method = "session/load"
 		params = acp.LoadSessionParams{
@@ -92,10 +98,18 @@ func (sh *Shared) Attach(ctx context.Context, cfg Config) (*Session, error) {
 			Cwd:        cfg.Workspace,
 			MCPServers: cfg.MCPServers,
 		}
+		loadingID = cfg.LoadSessionID
+		sh.beginLoad(loadingID)
 	} else {
 		method = "session/new"
 		params = acp.NewSessionParams{Cwd: cfg.Workspace, MCPServers: cfg.MCPServers}
 	}
+	registered := false
+	defer func() {
+		if loadingID != "" && !registered {
+			sh.endLoad(loadingID, true)
+		}
+	}()
 	anchor := sh.anchor
 	raw, err := anchor.client.Call(callCtx, method, params)
 	if err != nil {
@@ -140,7 +154,43 @@ func (sh *Shared) Attach(ctx context.Context, cfg Config) (*Session, error) {
 		// it out from under the view that owns it.
 		return nil, err
 	}
+	registered = true
+	if loadingID != "" {
+		sh.endLoad(loadingID, false)
+	}
 	return view, nil
+}
+
+// beginLoad marks sessionID as having an in-flight session/load so its
+// history replay is buffered without the orphan cap.
+func (sh *Shared) beginLoad(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	sh.mu.Lock()
+	if sh.loading == nil {
+		sh.loading = make(map[string]int)
+	}
+	sh.loading[sessionID]++
+	sh.mu.Unlock()
+}
+
+// endLoad clears one in-flight load. When discard is true and no load or view
+// remains for the id, buffered replay is dropped.
+func (sh *Shared) endLoad(sessionID string, discard bool) {
+	if sessionID == "" {
+		return
+	}
+	sh.mu.Lock()
+	if sh.loading[sessionID] > 1 {
+		sh.loading[sessionID]--
+	} else {
+		delete(sh.loading, sessionID)
+	}
+	if discard && sh.loading[sessionID] == 0 && sh.views[sessionID] == nil {
+		delete(sh.orphans, sessionID)
+	}
+	sh.mu.Unlock()
 }
 
 // register adds a view under its session id and replays updates that arrived
@@ -243,7 +293,7 @@ func (sh *Shared) dispatch(sessionID string, update pendingUpdate) {
 				child:  update.child,
 				params: append(json.RawMessage(nil), update.params...),
 			})
-			if len(queue) > maxOrphanUpdates {
+			if sh.loading[sessionID] == 0 && len(queue) > maxOrphanUpdates {
 				queue = queue[len(queue)-maxOrphanUpdates:]
 			}
 			sh.orphans[sessionID] = queue

@@ -447,6 +447,73 @@ func TestSharedChildUpdateRoutesToRootView(t *testing.T) {
 	}
 }
 
+// TestSharedLoadKeepsFullReplay checks a session/load replay larger than the
+// orphan cap arrives in full when attaching (and with DeferUpdates, after
+// Activate), and when rekeying an existing view.
+func TestSharedLoadKeepsFullReplay(t *testing.T) {
+	sh := startSharedFake(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	updates := make(chan Event, 1024)
+	view, err := sh.Attach(ctx, Config{
+		Launch:        sh.anchor.cfg.Launch,
+		Workspace:     t.TempDir(),
+		LoadSessionID: "many-history",
+		DeferUpdates:  true,
+		OnUpdate: func(ev Event) {
+			updates <- ev
+		},
+	})
+	if err != nil {
+		t.Fatalf("attach many-history: %v", err)
+	}
+	defer func() { _ = view.Close() }()
+	select {
+	case ev := <-updates:
+		t.Fatalf("event delivered before Activate: %+v", ev)
+	default:
+	}
+	view.Activate()
+	text := collectChunkText(t, updates)
+	assertFullReplay(t, text)
+
+	// Loading another long session on an existing view rekeys it; the replay
+	// buffered under the new id must also be complete.
+	if _, err := view.LoadSessionAt(ctx, "many-rekey", view.cfg.Workspace); err != nil {
+		t.Fatalf("load many-rekey: %v", err)
+	}
+	text = collectChunkText(t, updates)
+	assertFullReplay(t, text)
+
+	// Child transcript replay uses a temporary deferred view and must keep
+	// the full stream too.
+	_, events, err := view.LoadChildTranscript(ctx, "many-child", view.cfg.Workspace)
+	if err != nil {
+		t.Fatalf("load child transcript: %v", err)
+	}
+	var childText strings.Builder
+	for _, ev := range events {
+		if ev.Kind == UpdateMessageChunk {
+			childText.WriteString(ev.Text)
+		}
+	}
+	assertFullReplay(t, childText.String())
+}
+
+func assertFullReplay(t *testing.T, text string) {
+	t.Helper()
+	if !strings.Contains(text, "step-0;") || !strings.Contains(text, "step-299;") {
+		t.Errorf("replay truncated: has step-0=%t step-299=%t", strings.Contains(text, "step-0;"), strings.Contains(text, "step-299;"))
+	}
+	if got := strings.Count(text, "step-"); got != 300 {
+		t.Errorf("replay steps = %d, want 300", got)
+	}
+	if !strings.Contains(text, "history answer") {
+		t.Errorf("replay misses final answer: %q", text)
+	}
+}
+
 func collectChunkText(t *testing.T, updates <-chan Event) string {
 	t.Helper()
 	var text strings.Builder

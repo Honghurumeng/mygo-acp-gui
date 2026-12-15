@@ -493,16 +493,25 @@ func (s *Session) LoadSessionAt(ctx context.Context, sessionID, cwd string) (Inf
 	if !filepath.IsAbs(cwd) {
 		return Info{}, fmt.Errorf("session/load: cwd must be absolute: %q", cwd)
 	}
+	if s.shared != nil {
+		s.shared.beginLoad(sessionID)
+	}
 	raw, err := s.client.Call(ctx, "session/load", acp.LoadSessionParams{
 		SessionID:  sessionID,
 		Cwd:        cwd,
 		MCPServers: s.cfg.MCPServers,
 	})
 	if err != nil {
+		if s.shared != nil {
+			s.shared.endLoad(sessionID, true)
+		}
 		return Info{}, fmt.Errorf("session/load: %w", err)
 	}
 	var state acp.SessionState
 	if err := json.Unmarshal(raw, &state); err != nil {
+		if s.shared != nil {
+			s.shared.endLoad(sessionID, true)
+		}
 		return Info{}, fmt.Errorf("session/load: decode result: %w", err)
 	}
 	s.infoMu.Lock()
@@ -512,6 +521,7 @@ func (s *Session) LoadSessionAt(ctx context.Context, sessionID, cwd string) (Inf
 	s.infoMu.Unlock()
 	if s.shared != nil {
 		s.shared.rekey(s, oldID)
+		s.shared.endLoad(sessionID, false)
 	}
 	return info, nil
 }
