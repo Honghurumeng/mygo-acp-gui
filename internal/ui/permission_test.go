@@ -126,6 +126,8 @@ func TestToolTitleAddsInfo(t *testing.T) {
 func TestAutoApproveOption(t *testing.T) {
 	agyOn := &Chat{Agent: agent.LaunchSpec{ID: agent.AgyID}, AutoApprove: true}
 	agyOff := &Chat{Agent: agent.LaunchSpec{ID: agent.AgyID}, AutoApprove: false}
+	openCodeOn := &Chat{Agent: agent.LaunchSpec{ID: agent.OpenCodeID}, AutoApprove: true}
+	openCodeOff := &Chat{Agent: agent.LaunchSpec{ID: agent.OpenCodeID}, AutoApprove: false}
 	piOn := &Chat{Agent: agent.LaunchSpec{ID: agent.PiID}, AutoApprove: true}
 
 	t.Run("prefers allow_once over allow_always", func(t *testing.T) {
@@ -136,8 +138,10 @@ func TestAutoApproveOption(t *testing.T) {
 				{OptionID: "reject", Name: "Reject", Kind: "reject_once"},
 			},
 		}
-		if got, ok := autoApproveOption(agyOn, req); !ok || got != "once" {
-			t.Fatalf("autoApproveOption = (%q, %v), want (once, true)", got, ok)
+		for _, chat := range []*Chat{agyOn, openCodeOn} {
+			if got, ok := autoApproveOption(chat, req); !ok || got != "once" {
+				t.Fatalf("%s autoApproveOption = (%q, %v), want (once, true)", chat.Agent.ID, got, ok)
+			}
 		}
 	})
 
@@ -180,22 +184,24 @@ func TestAutoApproveOption(t *testing.T) {
 		}
 	})
 
-	t.Run("disabled or non-agy chats never auto-approve", func(t *testing.T) {
+	t.Run("disabled or unsupported chats never auto-approve", func(t *testing.T) {
 		req := session.PermissionRequest{
 			Options: []acp.PermissionOption{
 				{OptionID: "once", Name: "Allow once", Kind: "allow_once"},
 			},
 		}
-		if got, ok := autoApproveOption(agyOff, req); ok || got != "" {
-			t.Fatalf("disabled agy auto-approved: (%q, %v)", got, ok)
+		for _, chat := range []*Chat{agyOff, openCodeOff} {
+			if got, ok := autoApproveOption(chat, req); ok || got != "" {
+				t.Fatalf("disabled %s auto-approved: (%q, %v)", chat.Agent.ID, got, ok)
+			}
 		}
 		if got, ok := autoApproveOption(piOn, req); ok || got != "" {
-			t.Fatalf("non-agy auto-approved: (%q, %v)", got, ok)
+			t.Fatalf("unsupported agent auto-approved: (%q, %v)", got, ok)
 		}
 	})
 }
 
-func TestAutoApproveChipIsAgyOnly(t *testing.T) {
+func TestAutoApproveChipForSupportedAgents(t *testing.T) {
 	t.Cleanup(func() { i18n.Set(i18n.English) })
 	app := New(Options{
 		Version:   "test",
@@ -204,7 +210,9 @@ func TestAutoApproveChipIsAgyOnly(t *testing.T) {
 		Agents: []agent.LaunchSpec{
 			{ID: agent.PiID, Name: "pi"},
 			{ID: agent.CommandCodeID, Name: "Command Code"},
+			{ID: agent.CodexID, Name: "Codex"},
 			{ID: agent.AgyID, Name: "Antigravity"},
+			{ID: agent.OpenCodeID, Name: "OpenCode"},
 		},
 	})
 	tt := mui.NewTester(app.View, 1060, 760)
@@ -219,15 +227,17 @@ func TestAutoApproveChipIsAgyOnly(t *testing.T) {
 		t.Fatalf("auto-approve switch shown for pi; texts: %q", tt.Texts())
 	}
 
-	// Switch to Command Code: still hidden.
-	current(app).Agent = app.Agents[1]
-	tt.Frame()
-	if tt.HasText("Auto-approve") {
-		t.Fatalf("auto-approve switch shown for command-code; texts: %q", tt.Texts())
+	// Command Code and Codex still hide it.
+	for _, index := range []int{1, 2} {
+		current(app).Agent = app.Agents[index]
+		tt.Frame()
+		if tt.HasText("Auto-approve") {
+			t.Fatalf("auto-approve switch shown for %s; texts: %q", app.Agents[index].ID, tt.Texts())
+		}
 	}
 
-	// Switch to Antigravity: shown, off by default, aligned with composerControlHeight.
-	current(app).Agent = app.Agents[2]
+	// Antigravity shows it, off by default, aligned with composerControlHeight.
+	current(app).Agent = app.Agents[3]
 	tt.Frame()
 	chip, ok := tt.Find("Auto-approve permissions: Off")
 	if !ok {
@@ -237,7 +247,7 @@ func TestAutoApproveChipIsAgyOnly(t *testing.T) {
 		t.Errorf("auto-approve chip height = %v, want %v", chip.H, composerControlHeight)
 	}
 
-	// Clicking turns it on.
+	// Clicking turns it on for agy only.
 	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +255,27 @@ func TestAutoApproveChipIsAgyOnly(t *testing.T) {
 	if !current(app).AutoApprove {
 		t.Fatal("clicking switch did not enable AutoApprove")
 	}
-	if _, ok := tt.Find("Auto-approve permissions: On"); !ok {
-		t.Fatalf("auto-approve switch label did not update to On; texts: %q", tt.Texts())
+	if !app.lastSelections[agent.AgyID].AutoApprove {
+		t.Fatal("agy auto-approve was not remembered")
+	}
+
+	// OpenCode shows the switch too, with its own remembered value.
+	chat := current(app)
+	chat.Agent = app.Agents[4]
+	chat.AutoApprove = false
+	tt.Frame()
+	if _, ok := tt.Find("Auto-approve permissions: Off"); !ok {
+		t.Fatalf("auto-approve switch missing for opencode; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !chat.AutoApprove || !app.lastSelections[agent.OpenCodeID].AutoApprove {
+		t.Fatal("opencode auto-approve was not enabled or remembered")
+	}
+	if !app.lastSelections[agent.AgyID].AutoApprove {
+		t.Fatal("enabling opencode auto-approve cleared the agy selection")
 	}
 
 	// Chinese UI shows localized label.
@@ -357,58 +386,66 @@ func TestAgyAutoApproveSettlesQueuedPermissionWhenEnabled(t *testing.T) {
 	}
 }
 
-func TestAgyAutoApprovePersistsAcrossRestart(t *testing.T) {
-	dataDir := t.TempDir()
-	workspace := t.TempDir()
-	newApp := func() (*App, *mui.Tester) {
-		app := New(Options{
-			Version:   "test",
-			Workspace: workspace,
-			DataDir:   dataDir,
-			Agents:    []agent.LaunchSpec{{ID: agent.AgyID, Name: "Antigravity"}},
+func TestAutoApprovePersistsAcrossRestart(t *testing.T) {
+	for _, spec := range []agent.LaunchSpec{
+		{ID: agent.AgyID, Name: "Antigravity"},
+		{ID: agent.OpenCodeID, Name: "OpenCode"},
+	} {
+		spec := spec
+		t.Run(spec.ID, func(t *testing.T) {
+			dataDir := t.TempDir()
+			workspace := t.TempDir()
+			newApp := func() (*App, *mui.Tester) {
+				app := New(Options{
+					Version:   "test",
+					Workspace: workspace,
+					DataDir:   dataDir,
+					Agents:    []agent.LaunchSpec{spec},
+				})
+				tt := mui.NewTester(app.View, 1060, 760)
+				t.Cleanup(func() {
+					app.Shutdown()
+					app.Flush()
+				})
+				return app, tt
+			}
+
+			_, tt := newApp()
+			tt.Frame()
+			if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+
+			file, err := settings.Open(filepath.Join(dataDir, "settings.json")).Load()
+			if err != nil {
+				t.Fatalf("Load settings: %v", err)
+			}
+			if !file.LastSelections[spec.ID].AutoApprove {
+				t.Fatalf("settings.json did not persist %s autoApprove: %+v", spec.ID, file.LastSelections)
+			}
+
+			restarted, tt2 := newApp()
+			tt2.Frame()
+			if !current(restarted).AutoApprove {
+				t.Fatalf("restarted %s chat did not restore AutoApprove", spec.ID)
+			}
+			if _, ok := tt2.Find("Auto-approve permissions: On"); !ok {
+				t.Fatalf("restarted composer switch is not On; texts: %q", tt2.Texts())
+			}
+
+			// Turning it off forgets the selection cleanly.
+			if err := tt2.Click("Auto-approve permissions: On"); err != nil {
+				t.Fatal(err)
+			}
+			tt2.Frame()
+			file, err = settings.Open(filepath.Join(dataDir, "settings.json")).Load()
+			if err != nil {
+				t.Fatalf("Load settings after turning off: %v", err)
+			}
+			if file.LastSelections[spec.ID].AutoApprove {
+				t.Fatalf("settings.json kept autoApprove after turning off: %+v", file.LastSelections)
+			}
 		})
-		tt := mui.NewTester(app.View, 1060, 760)
-		t.Cleanup(func() {
-			app.Shutdown()
-			app.Flush()
-		})
-		return app, tt
-	}
-
-	_, tt := newApp()
-	tt.Frame()
-	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-
-	file, err := settings.Open(filepath.Join(dataDir, "settings.json")).Load()
-	if err != nil {
-		t.Fatalf("Load settings: %v", err)
-	}
-	if !file.LastSelections[agent.AgyID].AutoApprove {
-		t.Fatalf("settings.json did not persist agy autoApprove: %+v", file.LastSelections)
-	}
-
-	restarted, tt2 := newApp()
-	tt2.Frame()
-	if !current(restarted).AutoApprove {
-		t.Fatal("restarted agy chat did not restore AutoApprove")
-	}
-	if _, ok := tt2.Find("Auto-approve permissions: On"); !ok {
-		t.Fatalf("restarted composer switch is not On; texts: %q", tt2.Texts())
-	}
-
-	// Turning it off forgets the selection cleanly.
-	if err := tt2.Click("Auto-approve permissions: On"); err != nil {
-		t.Fatal(err)
-	}
-	tt2.Frame()
-	file, err = settings.Open(filepath.Join(dataDir, "settings.json")).Load()
-	if err != nil {
-		t.Fatalf("Load settings after turning off: %v", err)
-	}
-	if file.LastSelections[agent.AgyID].AutoApprove {
-		t.Fatalf("settings.json kept autoApprove after turning off: %+v", file.LastSelections)
 	}
 }

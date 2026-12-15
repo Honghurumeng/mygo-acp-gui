@@ -48,7 +48,7 @@ ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagen
 - 关闭窗口只是关闭窗口：应用留在后台，所有会话（包括流式中的回复）继续运行；macOS 再点 Dock 图标会按当前状态重新开窗。只有退出（⌘Q / Quit）才取消连接并关闭进程组。
 - 应用退出时取消所有正在连接的会话，并关闭所有已登记 session 的进程组。
 
-权限弹窗只显示当前会话的请求：后台会话请求权限时只排队并点亮侧栏 `!`，不会切换会话或弹窗；用户主动打开该会话后才显示，切走时弹窗隐藏并保留请求。回答按 `Chat` 路由。弹窗只能通过自身按钮作答，点遮罩或按 Esc 不会关闭，也不会回 `cancelled`。
+权限弹窗只显示当前会话的请求：后台会话请求权限时只排队并点亮侧栏 `!`，不会切换会话或弹窗；用户主动打开该会话后才显示，切走时弹窗隐藏并保留请求。回答按 `Chat` 路由。弹窗只能通过自身按钮作答，点遮罩或按 Esc 不会关闭，也不会回 `cancelled`。Antigravity 与 OpenCode 会话可打开 composer 操作行的「自动确认」开关，由客户端自动回 `allow_once`（缺省时退回其它 allow 选项）；开关按 agent 持久化，切换会话或重启后保留。
 
 Command Code 的 `ask_user_question` 被适配器桥接成权限请求，但使用 composer 上方的独立面板而不是权限弹窗：面板与输入框同宽、问题与选项自动换行，只列 agent 给出的选项和 `Skip`（回 `cancelled`），不展示传输 JSON；当前 ACP 桥没有自由文本答案通道，组件细节见 [components.md](components.md)。
 

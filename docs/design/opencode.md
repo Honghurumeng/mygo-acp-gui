@@ -205,6 +205,23 @@ chunk 可能交错到达（后台子代理运行时尤其明显）。
 - 没有 `messageId` 的 agent（pi、Command Code、现有 codex 适配器）保持原来的
   单行流式行为：新工具调用关闭当前行，后续文本另起一行。
 
+## 权限与自动确认
+
+OpenCode 通过 ACP `session/request_permission` 请求工具权限，选项是标准的
+`allow_once` / `allow_always` / `reject_once` / `reject_always`（2026-12-16 用
+`opencode v2.5.1` 确认，2.4.x 相同）。因此和 Antigravity 共用客户端侧的
+「自动确认 / Auto-approve」开关：
+
+- 选中 OpenCode 时，composer 操作行显示与 agy 相同的紧凑开关；选择记入
+  `lastSelections.opencode.autoApprove`，和该 agent 的模型/mode 选择一起持久化。
+- 开启后，权限请求在进入弹窗队列前自动回 `allow_once`；没有 `allow_once` 时退回
+  第一个其它 `allow` 选项。不弹窗、不发权限通知、不点亮侧栏 `!`。
+- 没有 allow 选项的请求仍然手动处理；`ask_user_question` 永不自动确认（OpenCode
+  当前不产生该形状）。
+- 开启时已经排队的权限请求会立即结算；关闭后下一条请求恢复手动确认。
+- 只改变客户端的应答方式，不写 `opencode.json` 的 `permission` 配置，也不使用
+  OpenCode 自己的 always-allow 规则，所以关闭开关后不会留下 agent 侧永久放行。
+
 ## 安装形态与 Node
 
 OpenCode 有两种安装方式，本应用都不捆绑：

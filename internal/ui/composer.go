@@ -8,7 +8,6 @@ import (
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
-	"github.com/reed/acp-gui/internal/agent"
 )
 
 const (
@@ -279,11 +278,11 @@ func modeLabel(mode acp.Mode) string {
 	return mode.ID
 }
 
-// autoApproveChip draws a compact toggle switch in the composer for
-// Antigravity (agy) chats. Other agents expose their own permission modes or
-// never prompt here, so only agy shows this control.
+// autoApproveChip draws a compact toggle switch in the composer for agents
+// that send permission requests over ACP without a session mode that already
+// grants everything. Other agents never prompt here, so only they show it.
 func (a *App) autoApproveChip(c *mui.Context, chat *Chat) {
-	if chat == nil || chat.Agent.ID != agent.AgyID {
+	if chat == nil || !autoApproveSupported(chat.Agent.ID) {
 		return
 	}
 	t := c.Theme()
@@ -309,7 +308,7 @@ func (a *App) autoApproveChip(c *mui.Context, chat *Chat) {
 		})
 		mui.Text(c, T("Auto-approve")).FontSize(a.composerFont(9)).SingleLine().Shrink(0)
 	})
-	chip.Tooltip(T("Automatically approve Antigravity permission requests"))
+	chip.Tooltip(T("Automatically approve permission requests"))
 	if chip.Clicked() {
 		a.setAutoApprove(chat, !chat.AutoApprove)
 	}

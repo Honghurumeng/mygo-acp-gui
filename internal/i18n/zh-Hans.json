@@ -90,7 +90,7 @@
  "Auto relays the endpoint's own stream and replays a complete answer as frames when the endpoint cannot stream. Always asks for a complete answer and replays it as Gemini frames, which an endpoint that only implements the non-streaming call needs.": "自动：转发端点自己的流；端点无法流式时，把完整响应回放成 SSE 帧。始终：请求完整响应，再回放成 Gemini 帧；适用于只实现非流式接口的端点。",
  "Auto-approve": "自动确认",
  "Auto-approve permissions: %s": "自动确认权限：%s",
- "Automatically approve Antigravity permission requests": "自动确认 Antigravity 的权限请求",
+ "Automatically approve permission requests": "自动确认权限请求",
  "Back to usage": "返回用量",
  "Base URL": "基础 URL",
  "Both sides of this file are identical.": "两侧内容完全相同。",

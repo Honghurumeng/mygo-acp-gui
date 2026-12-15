@@ -326,13 +326,21 @@ func toolTitleAddsInfo(title, description string) bool {
 	return true
 }
 
+// autoApproveSupported reports whether an agent's composer offers the
+// client-side auto-approve switch. Antigravity and OpenCode send permission
+// requests over ACP without a session mode that already grants everything, so
+// the switch can answer those requests for the user.
+func autoApproveSupported(agentID string) bool {
+	return agentID == agent.AgyID || agentID == agent.OpenCodeID
+}
+
 // autoApproveOption returns the permission option to pick automatically when
-// an Antigravity (agy) chat has auto-approve enabled. User questions are never
+// a supported chat has auto-approve enabled. User questions are never
 // auto-approved, and allow_once wins over allow_always so turning the switch
 // off restores prompts immediately instead of leaving an agent-side permanent
 // allow rule.
 func autoApproveOption(chat *Chat, req session.PermissionRequest) (string, bool) {
-	if chat == nil || chat.Agent.ID != agent.AgyID || !chat.AutoApprove {
+	if chat == nil || !autoApproveSupported(chat.Agent.ID) || !chat.AutoApprove {
 		return "", false
 	}
 	if _, isQuestion := parseAskQuestion(req); isQuestion {
@@ -357,11 +365,11 @@ func autoApproveOption(chat *Chat, req session.PermissionRequest) (string, bool)
 	return "", false
 }
 
-// setAutoApprove updates an Antigravity chat's auto-approve switch, remembers
-// the choice for future agy drafts and immediately settles any queued
-// permission prompts owned by that chat.
+// setAutoApprove updates a supported chat's auto-approve switch, remembers
+// the choice for future drafts of the same agent and immediately settles any
+// queued permission prompts owned by that chat.
 func (a *App) setAutoApprove(chat *Chat, on bool) {
-	if chat == nil || chat.Agent.ID != agent.AgyID || chat.AutoApprove == on {
+	if chat == nil || !autoApproveSupported(chat.Agent.ID) || chat.AutoApprove == on {
 		return
 	}
 	chat.AutoApprove = on

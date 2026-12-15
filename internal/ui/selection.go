@@ -31,7 +31,7 @@ func (a *App) restoreSelection(chat *Chat) {
 		chat.SubagentModel = selection.SubagentModel
 		chat.SubagentThinking = selection.SubagentThinking
 	}
-	if chat.Agent.ID == agent.AgyID {
+	if autoApproveSupported(chat.Agent.ID) {
 		chat.AutoApprove = selection.AutoApprove
 	}
 }
@@ -75,7 +75,7 @@ func (a *App) rememberSelection(chat *Chat) {
 		selection.SubagentModel = chat.SubagentModel
 		selection.SubagentThinking = chat.SubagentThinking
 	}
-	if chat.Agent.ID == agent.AgyID {
+	if autoApproveSupported(chat.Agent.ID) {
 		selection.AutoApprove = chat.AutoApprove
 	}
 	if len(selection.ConfigOptions) == 0 && selection.Mode == "" &&
