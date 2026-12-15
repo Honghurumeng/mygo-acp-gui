@@ -641,7 +641,7 @@ func TestDisabledWebhookIsNotValidated(t *testing.T) {
 func TestDefaultQuickMessagesIncludesAssistantMode(t *testing.T) {
 	want := QuickMessage{
 		Title:   "Assistant mode",
-		Text:    "当前的任务比较复杂，由你来进行规划，分配子代理进行探索和执行，对执行结果的疑问由子代理进行查证和修复，最后生成一个报告列表，告诉用户自己如何拆解任务，执行结果怎么样，遇到了什么问题是怎么解决的。",
+		Text:    "当前的任务比较复杂，由你来进行规划，分配子代理进行探索和执行，对执行结果的疑问由子代理进行查证和修复。在分配任务时提供你的执行思路给子代理进行参考，帮助子代理提升执行效果。如果子代理遇到难以解决的问题，或者错误理解你的任务，需要进行建议和纠正。最后生成一个报告列表，告诉用户自己如何拆解任务，执行结果怎么样，遇到了什么问题是怎么解决的。",
 		BuiltIn: true,
 	}
 	count := 0
