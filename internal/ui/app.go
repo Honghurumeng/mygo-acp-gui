@@ -289,19 +289,40 @@ type Subagent struct {
 	CanCancel   bool
 	Card        *Message
 	// Listed marks a child that also belongs in the Agents tray (OpenCode
-	// child sessions, live or restored from history). Other agents' child
-	// sessions keep their inline card only.
-	Listed bool
+	// child sessions, live or restored from history). TrayOnly is the OpenCode
+	// subset with no inline RoleSubagent card at all; other live children can
+	// be listed beside their card.
+	Listed   bool
+	TrayOnly bool
 	// Task is the prompt the parent sent to the child when the agent exposes
 	// it (OpenCode's native `subagent` tool call).
 	Task string
 	// Error holds a child failure summary when one is available.
 	Error string
+	// Model and Thinking are the child's model selection when known: OpenCode
+	// reports it per session through configOptions (the parent's at spawn for
+	// a live child, the child's own on history hydration).
+	Model    string
+	Thinking string
+	// ParentTurn is the parent chat's user-turn ordinal that dispatched this
+	// child, shown as the `[N]` prefix in the Agents row.
+	ParentTurn int64
+	// Tokens and the counters behind it mirror the Agents row's usage fields.
+	// OpenCode's ACP stream does not expose child token totals today, so these
+	// stay zero for its rows; the fields keep the row mapping uniform with pi.
+	Tokens           int64
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 	// StartedAt and EndedAt bracket a live child for the Agents row clock and
 	// the final duration. Restored history leaves them zero because replay
 	// carries no wall-clock start.
 	StartedAt time.Time
 	EndedAt   time.Time
+	// order is the child's creation order in the parent chat. It keeps tray
+	// rows stable without depending on an inline card's message id.
+	order int
 	// Hydrating and Hydrated track the background replay of a child session
 	// restored from an OpenCode parent history.
 	Hydrating bool
@@ -1755,17 +1776,22 @@ const chatMaxWidth float32 = 960
 
 // conversationRows keeps child-session transcript rows out of the parent
 // flow. A child's task, replies and tools belong to its subagent card, which
-// draws them in its own scroller when expanded. Unknown children still fall
-// back to flat rows so a late or malformed update is never dropped.
+// draws them in its own scroller when expanded, or to the tray-only Agents
+// row (OpenCode has no inline card at all). Unknown children still fall back
+// to flat rows so a late or malformed update is never dropped.
 func conversationRows(chat *Chat) []*Message {
 	if chat == nil {
 		return nil
 	}
 	cards := make(map[*Message]bool)
 	for _, message := range chat.Messages {
-		if message != nil && message.Role == RoleSubagent {
-			cards[message] = true
+		if message == nil || message.Role != RoleSubagent {
+			continue
 		}
+		if sub := chat.subagent(message.SubagentID); sub != nil && sub.TrayOnly {
+			continue
+		}
+		cards[message] = true
 	}
 	rows := make([]*Message, 0, len(chat.Messages))
 	for _, message := range chat.Messages {
@@ -1773,13 +1799,16 @@ func conversationRows(chat *Chat) []*Message {
 			continue
 		}
 		if message.Role == RoleSubagent {
+			if sub := chat.subagent(message.SubagentID); sub != nil && sub.TrayOnly {
+				continue
+			}
 			rows = append(rows, message)
 			continue
 		}
 		if message.SubagentID != "" {
-			if sub := chat.subagent(message.SubagentID); sub != nil && cards[sub.Card] {
-				// The child's card owns these rows and draws them in its
-				// transcript window.
+			if sub := chat.subagent(message.SubagentID); sub != nil && (sub.TrayOnly || cards[sub.Card]) {
+				// The child's card or tray row owns these rows; its transcript
+				// never enters the parent flow.
 				continue
 			}
 		}

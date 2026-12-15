@@ -116,7 +116,8 @@ type ToolImage struct {
 - 可展开判定是「有 diff 或文本」：两者都没有时画一行紧凑事件（编排调用 `wait_agent` 等），
   exit code 仍显示在这一行的状态位。
 - 子代理工具用同一渲染器。`Subagent · <name>` 标记只画在没有卡片的孤儿 child 行上（`ScrollHorizontal` + `MaxWidth`，超长时横向滚动）：行在子代理卡片窗口里时卡片 header 已经点名，逐行重复会挤掉工具标题；assistant 正文不显示标记行。
-- 子代理卡片（`RoleSubagent`）展开后，child transcript 不插入主列表，而是按原顺序画在卡片内：
+- OpenCode 的子代理不走子代理卡片：父代理原生 `subagent` 工具调用即使带 `kind:"think"`，在 `styleOpenCodeSubagentToolCall` 里改按普通工具卡渲染；子代理自身只出现在 Agents 托盘，其 child transcript 行留在带 `SubagentID` 的隐藏消息里供详情弹窗取结果，不进主对话流。
+- 子代理卡片（`RoleSubagent`，非 OpenCode child）展开后，child transcript 不插入主列表，而是按原顺序画在卡片内：
   header、状态和 `RESULT` 摘要留在窗口外，下面是 metadata 与 `TRANSCRIPT` 窗口；窗口是
   `mui.List`（位置和跟随状态存在 `Subagent.Transcript`，`MaxHeight(340)`，即
   `subagentTranscriptMaxHeight`），带背景、边框、独立滚动条和行虚拟化，长 transcript 不会每帧

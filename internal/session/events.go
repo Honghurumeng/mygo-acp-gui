@@ -106,6 +106,9 @@ type SubagentUpdate struct {
 	// also reports the child's terminal status. The parent prompt result no
 	// longer means the child has finished.
 	Live bool
+	// Error is the failure payload a terminal child status can carry (OpenCode
+	// sends it with `failed` statuses).
+	Error string
 }
 
 // ChildSession identifies a child session that owns an update multiplexed
@@ -561,6 +564,7 @@ func parseChildUpdate(s *Session, raw json.RawMessage) *Event {
 		Title           string          `json:"title"`
 		Type            string          `json:"type"`
 		Status          string          `json:"status"`
+		Error           json.RawMessage `json:"error"`
 		Update          json.RawMessage `json:"update"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
@@ -593,6 +597,7 @@ func parseChildUpdate(s *Session, raw json.RawMessage) *Event {
 			State:      state,
 			StateKnown: true,
 			Live:       true,
+			Error:      subagentErrorMessage(payload.Error),
 		}
 		if title := child.Title; title != "" {
 			update.Title = &title
@@ -618,6 +623,40 @@ func parseChildUpdate(s *Session, raw json.RawMessage) *Event {
 	default:
 		return nil
 	}
+}
+
+// subagentErrorMessage reads the message out of OpenCode's child failure
+// payload. It accepts a bare string, a `{message}` object or the raw JSON as
+// a last resort so a failed child always explains itself in the detail dialog.
+func subagentErrorMessage(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var payload struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+		Data    *struct {
+			Message string `json:"message"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &payload) == nil {
+		if message := strings.TrimSpace(payload.Message); message != "" {
+			return message
+		}
+		if message := strings.TrimSpace(payload.Error); message != "" {
+			return message
+		}
+		if payload.Data != nil {
+			if message := strings.TrimSpace(payload.Data.Message); message != "" {
+				return message
+			}
+		}
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // childUpdateState maps OpenCode's lifecycle words onto the state names the

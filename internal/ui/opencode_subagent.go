@@ -6,9 +6,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/session"
 )
+
+// applySubagentConfigOptions copies the model and reasoning effort a session
+// reports through ACP configOptions onto one child. OpenCode's child stream
+// does not carry model metadata, so a live child starts with the parent's
+// selection and a hydrated child overwrites it with its own session/load
+// config. A "default" effort is the absence of a pinned level and stays empty.
+func applySubagentConfigOptions(sub *Subagent, options []acp.ConfigOption) {
+	if sub == nil || len(options) == 0 {
+		return
+	}
+	modelOption := acp.ModelOption(options)
+	if modelOption != nil {
+		if value := strings.TrimSpace(modelOption.CurrentValue); value != "" {
+			sub.Model = value
+		}
+	}
+	if thinking := acp.ThinkingOption(options); thinking != nil {
+		value := strings.TrimSpace(thinking.CurrentValue)
+		if strings.EqualFold(value, "default") {
+			value = ""
+		}
+		sub.Thinking = value
+	} else if modelOption != nil {
+		sub.Thinking = ""
+	}
+}
 
 // openCodeSubagentSpawn is the metadata of OpenCode's native `subagent` tool
 // call. Its tool_call carries the prompt in rawInput; its tool_call_update
@@ -101,6 +128,10 @@ func (a *App) trackOpenCodeSubagentToolCall(chat *Chat, msg *Message, call sessi
 	if childID := parseOpenCodeSubagentOutput(call.RawOutput); childID != "" {
 		spawn.SessionID = childID
 	}
+	// OpenCode marks the spawn call as kind "think", which would draw it as a
+	// quiet reasoning line. Like pi's delegate tool, it is an ordinary tool
+	// call and keeps a normal expandable card.
+	styleOpenCodeSubagentToolCall(msg, call)
 	if spawn.SessionID == "" {
 		return
 	}
@@ -125,6 +156,24 @@ func (a *App) trackOpenCodeSubagentToolCall(chat *Chat, msg *Message, call sessi
 		a.startSubagentHydration(chat, sub)
 	}
 	a.refreshSubagent(chat, sub)
+}
+
+// styleOpenCodeSubagentToolCall turns OpenCode's spawn call into a regular
+// tool card. While it runs, its rawInput carries the task; once it completes,
+// the tool_call_update content replaces that with the launch summary.
+func styleOpenCodeSubagentToolCall(msg *Message, call session.ToolCall) {
+	if msg == nil {
+		return
+	}
+	msg.ToolKind = "other"
+	if strings.TrimSpace(msg.Detail) != "" {
+		return
+	}
+	raw := strings.TrimSpace(string(call.RawInput))
+	if raw == "" || raw == "null" || raw == "{}" {
+		return
+	}
+	msg.Detail = compactJSON(call.RawInput)
 }
 
 // subagentTranscriptTimeout bounds one background child-session replay. A
@@ -153,7 +202,7 @@ func (a *App) startSubagentHydration(chat *Chat, sub *Subagent) {
 	go func() {
 		defer a.cleanup.Done()
 		defer cancel()
-		_, events, err := loader(ctx, parent, childID, cwd)
+		info, events, err := loader(ctx, parent, childID, cwd)
 		if err != nil {
 			if !a.closed.Load() {
 				a.appendAgentLog(chat.Agent.ID, []byte("[subagent] transcript "+childID+": "+err.Error()+"\n"))
@@ -165,8 +214,11 @@ func (a *App) startSubagentHydration(chat *Chat, sub *Subagent) {
 			}
 			sub.Hydrating = false
 			sub.Hydrated = true
-			if err == nil && len(events) > 0 {
-				a.applyHydratedSubagentEvents(chat, sub, events)
+			if err == nil {
+				applySubagentConfigOptions(sub, info.ConfigOptions)
+				if len(events) > 0 {
+					a.applyHydratedSubagentEvents(chat, sub, events)
+				}
 			}
 			if !subagentStateTerminal(sub.State) {
 				sub.State = "completed"

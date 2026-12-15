@@ -9,7 +9,8 @@ import (
 
 // markSubagentListed puts an OpenCode child session into the Agents tray. The
 // tray opens automatically when this is the first agent row; later rows keep
-// whatever fold state the user chose.
+// whatever fold state the user chose. OpenCode children are created listed in
+// ensureSubagent; this stays the idempotent entry point for the update paths.
 func markSubagentListed(chat *Chat, sub *Subagent) {
 	if chat == nil || sub == nil || sub.Listed {
 		return
@@ -56,6 +57,9 @@ func (c *Chat) listedSubagentEntries() []session.PlanEntry {
 		return nil
 	}
 	sort.SliceStable(subs, func(i, j int) bool {
+		if subs[i].order != subs[j].order {
+			return subs[i].order < subs[j].order
+		}
 		left, right := 0, 0
 		if subs[i].Card != nil {
 			left = subs[i].Card.ID
@@ -63,7 +67,10 @@ func (c *Chat) listedSubagentEntries() []session.PlanEntry {
 		if subs[j].Card != nil {
 			right = subs[j].Card.ID
 		}
-		return left < right
+		if left != right {
+			return left < right
+		}
+		return subs[i].ID < subs[j].ID
 	})
 	entries := make([]session.PlanEntry, 0, len(subs))
 	for _, sub := range subs {
@@ -76,11 +83,19 @@ func (c *Chat) listedSubagentEntries() []session.PlanEntry {
 			title = subagentName(sub)
 		}
 		agent := &session.PlanAgent{
-			ID:          sub.ID,
-			Description: sub.Description,
-			Task:        c.subagentTask(sub),
-			Result:      c.subagentResult(sub.ID),
-			Error:       sub.Error,
+			ID:               sub.ID,
+			Description:      sub.Description,
+			Task:             c.subagentTask(sub),
+			Result:           c.subagentResult(sub.ID),
+			Error:            sub.Error,
+			Model:            strings.TrimSpace(sub.Model),
+			Thinking:         strings.TrimSpace(sub.Thinking),
+			ParentTurn:       sub.ParentTurn,
+			Tokens:           sub.Tokens,
+			InputTokens:      sub.InputTokens,
+			OutputTokens:     sub.OutputTokens,
+			CacheReadTokens:  sub.CacheReadTokens,
+			CacheWriteTokens: sub.CacheWriteTokens,
 		}
 		if !sub.StartedAt.IsZero() && !sub.EndedAt.IsZero() {
 			if elapsed := sub.EndedAt.Sub(sub.StartedAt); elapsed > 0 {

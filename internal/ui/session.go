@@ -1663,14 +1663,33 @@ func (a *App) ensureSubagent(chat *Chat, sessionID, parentID string) *Subagent {
 		}
 		return sub
 	}
+	trayOnly := chat.Agent.ID == agent.OpenCodeID
+	hadAgents := trayOnly && len(chat.agentEntries()) > 0
 	sub := &Subagent{
 		ID:        sessionID,
 		ParentID:  parentID,
 		State:     "starting",
 		spawnTurn: chat.turn,
+		order:     len(chat.Subagents),
+	}
+	if turn := chat.userMessageCount(); turn > 0 {
+		sub.ParentTurn = int64(turn)
 	}
 	if !chat.replaying {
 		sub.StartedAt = time.Now()
+	}
+	if trayOnly {
+		// OpenCode children belong to the Agents tray and are represented in
+		// the conversation flow by the parent's native `subagent` tool call.
+		// They get no RoleSubagent card in the message list.
+		sub.Listed = true
+		sub.TrayOnly = true
+		applySubagentConfigOptions(sub, chat.Info.ConfigOptions)
+		chat.Subagents[sessionID] = sub
+		if !hadAgents {
+			chat.AgentsOpen = true
+		}
+		return sub
 	}
 	sub.Card = &Message{
 		ID:         a.nextID(),
@@ -1718,6 +1737,9 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	}
 	if update.CancelKnown {
 		sub.CanCancel = update.CanCancel
+	}
+	if update.Error != "" {
+		sub.Error = update.Error
 	}
 	a.refreshSubagent(chat, sub)
 	if subagentStateTerminal(sub.State) {

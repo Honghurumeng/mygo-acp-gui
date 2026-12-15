@@ -136,9 +136,13 @@ OpenCode 2.4.3 有两个 child-session 通道，2026-12-01 用真实 `opencode a
 
 `internal/session/events.go` 把两种来源都归一化为 `Event.ChildSession`，并用
 `ChildSession.Live` 标出私有通道。`internal/ui` 的 `applyUpdate` 把 child update
-路由到对应 `Subagent` 的 transcript，用 title 懒建状态卡；子文本、思考和工具卡不进
-主对话流，只在展开子代理卡片时显示在卡片内固定高度的滚动窗口里（见
-[toolcards.md](toolcards.md)）。
+路由到对应 `Subagent` 的 transcript；OpenCode 的 child 只在 composer 上方的 Agents
+托盘（`Subagent list`）里出现，不在主对话流里建 `RoleSubagent` 卡片（子文本、思考和
+工具卡仍留在 `Chat.Messages` 中带 `SubagentID` 的隐藏行里，供详情弹窗取最终结果，
+`conversationRows` 不会显示它们）。会话流里只有父代理原生的 `subagent` 工具调用：
+它被 `styleOpenCodeSubagentToolCall` 从 OpenCode 上报的 `kind:"think"` 改成普通
+工具调用卡片（折叠展开、标题/状态/耗时/JSON 输入或启动摘要），与 pi 的委托工具调用
+一致。文本、思考和工具卡不进入主对话流（见 [toolcards.md](toolcards.md)）。
 
 后台子代理的父 `session/prompt` 会先返回，child 继续运行并稍后把结果作为新的
 assistant 消息注入父会话。因此：
@@ -152,22 +156,32 @@ assistant 消息注入父会话。因此：
 
 ### 子代理列表与历史回放
 
-OpenCode 的子代理除了在对话流里以 `RoleSubagent` 状态卡展示，还会出现在 composer 上方的
-Agents 托盘（即 `Subagent list`）里，和 pi 的委托行共用同一套行布局、耗时与详情弹窗
+OpenCode 的子代理不再在对话流里显示状态卡，只出现在 composer 上方的 Agents 托盘
+（即 `Subagent list`）里，和 pi 的委托行共用同一套行布局、耗时、字段与详情弹窗
 （`internal/ui/subagentlist.go`、`subagentdetail.go`）：
 
-- 实时子代理：私有 `child_update` 通道建立/更新 `Subagent` 后，`Subagent.Listed` 置位，
-  `Chat.listedSubagentEntries()` 按 child 创建顺序合成 `PlanEntry`，不改写 `Chat.Plan`
-  （避免被后续 plan 更新覆盖）。行状态来自 child 生命周期，运行中的行用本机开始时间走表，
-  结束后换为 `EndedAt-StartedAt`；父代理的 OpenCode 原生 `subagent` 工具调用把
-  `rawInput.prompt/description/agent` 与 `rawOutput.metadata.sessionID` 关联到该 child，
-  填入详情弹窗的 Task/Result（Result 取子会话最后一条 assistant 正文）。
+- 实时子代理：私有 `child_update` 通道建立/更新 `Subagent` 后，`Subagent` 直接以
+  `Listed=true` 创建（OpenCode child 没有 `Card`，也不往 `Chat.Messages` 加 `RoleSubagent`
+  行），`Chat.listedSubagentEntries()` 按 child 创建顺序合成 `PlanEntry`，不改写
+  `Chat.Plan`（避免被后续 plan 更新覆盖）。行状态来自 child 生命周期，运行中的行用本机
+  开始时间走表，结束后换为 `EndedAt-StartedAt`；父代理的 OpenCode 原生 `subagent` 工具
+  调用把 `rawInput.prompt/description/agent` 与 `rawOutput.metadata.sessionID` 关联到该
+  child，填入详情弹窗的 Task/Result（Result 取子会话最后一条 assistant 正文）。父工具
+  调用本身在会话流里按普通工具卡显示。
+- 行信息：标题前缀 `[N]` 是派出该 child 的父对话用户回合（按父 `Chat`
+  `userMessageCount()` 记录）；模型/推理强度取 ACP 会话的 `configOptions`（实时 child
+  沿父会话创建时的 `model` / `effort`，历史 hydrate 用 child `session/load` 返回的自身
+  `configOptions` 覆盖，`effort=default` 视为未钉住而不显示）；失败状态里的 `error`
+  载荷解析成详情弹窗的 Error。OpenCode 的 ACP child 流不携带子代理 token 用量
+  （`usage_update` 只有根会话上下文与总 cost），所以 OpenCode 行暂时没有 `M tok`
+  与 token 明细 tooltip；其余字段与 pi 行同源同布局。
 - 历史回放：`session/load` 只重放父会话消息，不重放 child 更新。父回放里的原生
   `subagent` 工具调用在 `tool_call` 带 `rawInput`、在 `tool_call_update` 带
   `rawOutput.metadata.sessionID`，`internal/ui/opencode_subagent.go` 把这两条事件拼起来，
-  建立子代理卡片并在后台调用 `(*session.Session).LoadChildTranscript`：在同一个 OpenCode
-  共享进程上用临时 view 执行 `session/load` 重放 child 会话，收集完事件后 `session/close`
-  该临时 view（不影响父会话）。回放事件进入 child transcript，去掉 OpenCode 自动加的
+  建立托盘行（不建对话流卡片）并在后台调用 `(*session.Session).LoadChildTranscript`：
+  在同一个 OpenCode 共享进程上用临时 view 执行 `session/load` 重放 child 会话，收集完
+  事件后 `session/close` 该临时 view（不影响父会话）。回放返回的 `configOptions` 更新
+  子代理的模型/推理强度，回放事件进入 child transcript，去掉 OpenCode 自动加的
   `You are a subagent spawned by another session.` 前缀；末条 assistant 正文作为结果。
   历史回放没有真实开始时间，行不显示耗时；读取失败只写 agent 日志，行仍按已完成展示。
 - 历史回放期间会话切换使用 `Chat.replayCwd`（`loadHistory` 在跨 workspace 切换时

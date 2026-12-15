@@ -19,7 +19,7 @@
 - `docs/design/one-off.md`：一次性任务的 URL / Key / 模型设置、模型列表获取/下拉与手填、简短问答测试、OpenAI / Anthropic / Gemini 原生 API 直连（无协议转换）、超时与安全、思考块总结、用量记账。
 - `docs/design/command-code.md`：Command Code 启动、已验证 ACP 流程、权限/取消、测试。
 - `docs/design/codex.md`：codex-acp 本地源码构建的 bundle、系统 Codex CLI/`CODEX_PATH`、认证、更新与测试。
-- `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、进程清理与更新策略。
+- `docs/design/opencode.md`：OpenCode 的 ACP 支持、`opencode acp` 启动、模型 configOptions、私有 child_update 子代理列表（无对话流子代理卡片、普通 tool card、行字段与历史 hydrate，ACP 不含 child token）、进程清理与更新策略。
 - `docs/design/agy.md`：Antigravity CLI（`agy acp`）的 ACP 实测、登录、供应商（Gemini / OpenAI / Anthropic 本地桥、`.env`）设置、JSON/SSE 流式兼容、静默失败、手动推理档位、模型/模式、每会话进程、路径与更新策略。
 - `docs/design/features.md`：多会话、会话 ID 复制、发现探测、配置/模式、原始历史与空白非边界的片段折叠、图片（附件 / 工具卡片 / 正文 Markdown 内联路径）、空回复告警、用户消息复制、快捷消息（助理模式/空行分隔/内置标记/只读/保留自定义恢复）、MCP、命令面板、消息跳转、计划/用量、回合分叉（仅 pi）。
 - `docs/design/webhook.md`：飞书 Webhook 通知（自定义机器人地址、事件选择、发送/失败处理、持久化与安全）。

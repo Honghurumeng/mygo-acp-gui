@@ -87,11 +87,13 @@ func TestChildToolCallKeepsParentReplyInOneRow(t *testing.T) {
 	}
 
 	sub := chat.Subagents["child-1"]
-	if sub == nil || sub.Card == nil {
-		t.Fatalf("subagent card was not created: %+v", chat.Subagents)
+	if sub == nil || !sub.Listed || !sub.TrayOnly || sub.Card != nil {
+		t.Fatalf("OpenCode child should be tray-only without an inline card: %+v", chat.Subagents)
 	}
-	if sub.Card.Title != "Subagent · Explore repository" {
-		t.Errorf("subagent card title = %q", sub.Card.Title)
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleSubagent {
+			t.Fatalf("OpenCode child created an inline subagent card: %+v", message)
+		}
 	}
 	var childTool *Message
 	for _, message := range chat.Messages {
@@ -103,10 +105,10 @@ func TestChildToolCallKeepsParentReplyInOneRow(t *testing.T) {
 		t.Fatalf("child tool row = %+v", childTool)
 	}
 
-	// The collapsed card hides the child tool from the parent conversation.
+	// The tray-only child's rows stay hidden from the parent conversation.
 	for _, message := range conversationRows(chat) {
-		if message.Role == RoleTool {
-			t.Errorf("child tool leaked into parent rows: %+v", message)
+		if message.Role == RoleTool || message.SubagentID == "child-1" || message.Role == RoleSubagent {
+			t.Errorf("child row leaked into parent rows: %+v", message)
 		}
 	}
 }

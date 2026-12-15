@@ -28,19 +28,25 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 			if s != parentSession {
 				t.Errorf("loader got session %p, want parent %p", s, parentSession)
 			}
-			return session.Info{SessionID: sessionID}, []session.Event{
-				{
-					Kind:      session.UpdateUserChunk,
+			return session.Info{
 					SessionID: sessionID,
-					Text:      "You are a subagent spawned by another session.\n你是一个测试用子代理。请只回复一句\"你好\"。",
-				},
-				{
-					Kind:      session.UpdateMessageChunk,
-					SessionID: sessionID,
-					Text:      "你好",
-					MessageID: "msg_child",
-				},
-			}, nil
+					ConfigOptions: []acp.ConfigOption{
+						{ID: "model", Name: "Model", Category: "model", CurrentValue: "opencode/deepseek-v4.1-flash-free"},
+						{ID: "effort", Name: "Effort", Category: "thought_level", CurrentValue: "low"},
+					},
+				}, []session.Event{
+					{
+						Kind:      session.UpdateUserChunk,
+						SessionID: sessionID,
+						Text:      "You are a subagent spawned by another session.\n你是一个测试用子代理。请只回复一句\"你好\"。",
+					},
+					{
+						Kind:      session.UpdateMessageChunk,
+						SessionID: sessionID,
+						Text:      "你好",
+						MessageID: "msg_child",
+					},
+				}, nil
 		},
 	})
 	app.MD.Reveal = &markdown.Reveal{Unit: markdown.AtOnce}
@@ -55,6 +61,15 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 	chat.Info.SessionID = "ses_parent"
 	chat.Workspace = workspace
 	chat.replaying = true
+	chat.Info.ConfigOptions = []acp.ConfigOption{
+		{ID: "model", Name: "Model", Category: "model", CurrentValue: "opencode-go/parent-model"},
+		{ID: "effort", Name: "Effort", Category: "thought_level", CurrentValue: "high"},
+	}
+	app.applyUpdate(chat, session.Event{
+		Session: parentSession,
+		Kind:    session.UpdateUserChunk,
+		Text:    "检查一下子代理",
+	})
 
 	app.applyUpdate(chat, session.Event{
 		Session: parentSession,
@@ -85,12 +100,18 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 	if sub == nil {
 		t.Fatalf("restored subagent missing: %+v", chat.Subagents)
 	}
-	if !sub.Listed || sub.Task == "" || sub.Title != "发送你好" {
+	if !sub.Listed || sub.Task == "" || sub.Title != "发送你好" || sub.ParentTurn != 1 {
 		t.Fatalf("restored subagent = %+v", sub)
+	}
+	if sub.Card != nil {
+		t.Fatalf("tray-only OpenCode child kept an inline card: %+v", sub.Card)
 	}
 	waitFor(t, app, tt, func() bool { return sub.Hydrated })
 	if loadedChild != "ses_child" || loadedCwd != workspace {
 		t.Fatalf("loader called with child=%q cwd=%q", loadedChild, loadedCwd)
+	}
+	if sub.Model != "opencode/deepseek-v4.1-flash-free" || sub.Thinking != "low" {
+		t.Fatalf("hydrated config = %q / %q", sub.Model, sub.Thinking)
 	}
 	tt.Frame()
 	if !chat.AgentsOpen {
@@ -100,12 +121,38 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 	if !ok || tray.Bounds.W <= 0 || tray.Bounds.H <= 0 {
 		t.Fatalf("subagent list missing; texts: %q", tt.Texts())
 	}
-	rowLabel := "Open the task and result for 发送你好"
+	rowLabel := "Open the task and result for [1] 发送你好"
 	if _, ok := tt.Find(rowLabel); !ok {
 		t.Fatalf("tray row missing; texts: %q", tt.Texts())
 	}
-	if !tt.HasText("Completed") {
-		t.Errorf("restored subagent row is not completed; texts: %q", tt.Texts())
+	if !tt.HasText("Completed") || !tt.HasText("opencode/deepseek-v4.1-flash-free·low") {
+		t.Errorf("restored subagent row is missing metadata; texts: %q", tt.Texts())
+	}
+	// The conversation flow has no subagent card: only the parent's native
+	// tool call renders, styled as an ordinary tool card.
+	var spawn *Message
+	subagentCards := 0
+	for _, message := range chat.Messages {
+		if message == nil {
+			continue
+		}
+		if message.Role == RoleSubagent {
+			subagentCards++
+		}
+		if message.Role == RoleTool && message.ToolCallID == "call_spawn" {
+			spawn = message
+		}
+	}
+	if subagentCards != 0 {
+		t.Errorf("OpenCode subagent cards in conversation = %d, want none", subagentCards)
+	}
+	if spawn == nil || spawn.ToolKind != "other" {
+		t.Fatalf("parent spawn tool card = %+v, want ordinary tool card", spawn)
+	}
+	for _, row := range conversationRows(chat) {
+		if row.SubagentID != "" || row.Role == RoleSubagent {
+			t.Fatalf("child row leaked into the parent conversation: %+v", row)
+		}
 	}
 	rows := subagentTranscript(chat, "ses_child")
 	var transcript string
@@ -146,6 +193,11 @@ func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
 	chat.Agent = agent.LaunchSpec{ID: agent.OpenCodeID, Name: "OpenCode"}
 	chat.Session = &session.Session{}
 	chat.Info.SessionID = "ses_parent"
+	chat.Info.ConfigOptions = []acp.ConfigOption{
+		{ID: "model", Name: "Model", Category: "model", CurrentValue: "opencode/deepseek-v4.1-flash-free"},
+		{ID: "effort", Name: "Effort", Category: "thought_level", CurrentValue: "high"},
+	}
+	app.addMessage(chat, &Message{ID: app.nextID(), Role: RoleUser, Text: "帮我派个子代理", Done: true})
 
 	title := "发送你好"
 	app.applyUpdate(chat, session.Event{
@@ -161,8 +213,11 @@ func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
 		},
 	})
 	sub := chat.subagent("ses_live")
-	if sub == nil || !sub.Listed || sub.Card == nil {
+	if sub == nil || !sub.Listed || sub.Card != nil {
 		t.Fatalf("live subagent = %+v", sub)
+	}
+	if sub.Model != "opencode/deepseek-v4.1-flash-free" || sub.Thinking != "high" || sub.ParentTurn != 1 {
+		t.Fatalf("live subagent metadata = %+v", sub)
 	}
 	if !chat.AgentsOpen {
 		t.Fatal("Agents tray did not open for the live child")
@@ -198,13 +253,23 @@ func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
 		t.Errorf("live subagent task/description = %q / %q", sub.Task, sub.Description)
 	}
 	cards := 0
+	var spawnCard *Message
 	for _, message := range chat.Messages {
-		if message != nil && message.Role == RoleSubagent {
+		if message == nil {
+			continue
+		}
+		if message.Role == RoleSubagent {
 			cards++
 		}
+		if message.Role == RoleTool && message.ToolCallID == "call_spawn" {
+			spawnCard = message
+		}
 	}
-	if cards != 1 {
-		t.Errorf("subagent cards = %d, want one", cards)
+	if cards != 0 {
+		t.Errorf("subagent cards = %d, want none in the conversation", cards)
+	}
+	if spawnCard == nil || spawnCard.ToolKind != "other" {
+		t.Errorf("spawn tool card = %+v, want ordinary tool card", spawnCard)
 	}
 
 	app.applyUpdate(chat, session.Event{
@@ -236,7 +301,9 @@ func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
 	}
 	entry := entries[0]
 	if entry.Agent == nil || entry.Agent.ID != "ses_live" || entry.Agent.Task != "只回复你好" ||
-		entry.Agent.Result != "子代理完成" || planAgentState(entry) != "completed" {
+		entry.Agent.Result != "子代理完成" || planAgentState(entry) != "completed" ||
+		entry.Agent.Model != "opencode/deepseek-v4.1-flash-free" || entry.Agent.Thinking != "high" ||
+		entry.Agent.ParentTurn != 1 {
 		t.Fatalf("listed entry = %+v agent=%+v", entry, entry.Agent)
 	}
 	if entry.Agent.DurationMS <= 0 {
@@ -245,8 +312,15 @@ func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
 	if _, ok := chat.agentStarts[sub.ID]; ok {
 		t.Errorf("finished child kept its clock: %+v", chat.agentStarts)
 	}
-	if !tt.HasText("发送你好") || !tt.HasText("Completed") {
-		t.Errorf("tray row missing after completion; texts: %q", tt.Texts())
+	for _, want := range []string{
+		"发送你好",
+		"[1] 发送你好",
+		"Completed",
+		"opencode/deepseek-v4.1-flash-free·high",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("tray row missing %q after completion; texts: %q", want, tt.Texts())
+		}
 	}
 }
 

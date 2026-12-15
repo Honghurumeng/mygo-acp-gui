@@ -197,6 +197,19 @@ func TestParseChildUpdate(t *testing.T) {
 		t.Errorf("child session = %+v", status.ChildSession)
 	}
 
+	failed := parseChildUpdate(nil, json.RawMessage(`{"rootSessionId":"root","childSessionId":"child",`+
+		`"parentSessionId":"root","type":"status","status":"failed",`+
+		`"error":{"type":"provider","message":"model unavailable"}}`))
+	if failed == nil || failed.Subagent == nil || failed.Subagent.State != "failed" ||
+		failed.Subagent.Error != "model unavailable" {
+		t.Fatalf("failed status = %+v", failed)
+	}
+	unstructured := parseChildUpdate(nil, json.RawMessage(`{"rootSessionId":"root","childSessionId":"child",`+
+		`"parentSessionId":"root","type":"status","status":"failed","error":"boom"}`))
+	if unstructured == nil || unstructured.Subagent == nil || unstructured.Subagent.Error != "boom" {
+		t.Fatalf("unstructured failure = %+v", unstructured)
+	}
+
 	update := parseChildUpdate(nil, json.RawMessage(`{"rootSessionId":"root","childSessionId":"child",`+
 		`"parentSessionId":"root","depth":1,"title":"Researcher","type":"update",`+
 		`"update":{"sessionUpdate":"agent_message_chunk","messageId":"m1",`+
