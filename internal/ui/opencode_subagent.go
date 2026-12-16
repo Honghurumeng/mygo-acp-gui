@@ -79,21 +79,25 @@ func parseOpenCodeSubagentInput(raw json.RawMessage) (agentType, description, pr
 		strings.TrimSpace(input.Prompt)
 }
 
-// parseOpenCodeSubagentOutput reads the child session id from the spawn
-// tool's rawOutput metadata.
-func parseOpenCodeSubagentOutput(raw json.RawMessage) string {
+// parseOpenCodeSubagentOutput reads the child session id and background
+// status from the spawn tool's rawOutput metadata. OpenCode reports
+// status:"running" when the child is left running in the background, both for
+// a new child and for a follow-up to an existing child session.
+func parseOpenCodeSubagentOutput(raw json.RawMessage) (sessionID, status string) {
 	if len(raw) == 0 {
-		return ""
+		return "", ""
 	}
 	var output struct {
 		Metadata *struct {
 			SessionID string `json:"sessionID"`
+			Status    string `json:"status"`
 		} `json:"metadata"`
 	}
 	if json.Unmarshal(raw, &output) != nil || output.Metadata == nil {
-		return ""
+		return "", ""
 	}
-	return strings.TrimSpace(output.Metadata.SessionID)
+	return strings.TrimSpace(output.Metadata.SessionID),
+		strings.ToLower(strings.TrimSpace(output.Metadata.Status))
 }
 
 // trackOpenCodeSubagentToolCall links an OpenCode `subagent` tool call to its
@@ -126,7 +130,8 @@ func (a *App) trackOpenCodeSubagentToolCall(chat *Chat, msg *Message, call sessi
 			spawn.Prompt = prompt
 		}
 	}
-	if childID := parseOpenCodeSubagentOutput(call.RawOutput); childID != "" {
+	childID, status := parseOpenCodeSubagentOutput(call.RawOutput)
+	if childID != "" {
 		spawn.SessionID = childID
 	}
 	// OpenCode marks the spawn call as kind "think", which would draw it as a
@@ -155,6 +160,16 @@ func (a *App) trackOpenCodeSubagentToolCall(chat *Chat, msg *Message, call sessi
 	markSubagentListed(chat, sub)
 	if chat.replaying {
 		a.startSubagentHydration(chat, sub)
+	} else if status == "running" {
+		// OpenCode returns the tool result as soon as the child is running in
+		// the background. A follow-up may reuse a child that already finished
+		// in an earlier turn, so its run belongs to the turn that sent this
+		// tool call.
+		wasTerminal := subagentStateTerminal(sub.State)
+		if wasTerminal || sub.State == "" || strings.EqualFold(strings.TrimSpace(sub.State), "starting") {
+			sub.State = "running"
+		}
+		a.noteSubagentRun(chat, sub, wasTerminal)
 	}
 	a.refreshSubagent(chat, sub)
 }

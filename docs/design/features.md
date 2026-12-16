@@ -288,7 +288,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - 回答进行中，会话流右下角浮出不可点击的 `Working 1m 23s` 胶囊（`IgnoreInput`），样式与 `↓ Latest` 一致：Surface 背景、1px 边框、阴影，绝对定位 `Right(14).Bottom(14)`，不参与列布局。
 - 计时读取 `chat.turn.startedAt` 和当前帧的 `Context.Now()`；每个活动帧用 `Context.After(100 * time.Millisecond)` 请求下一帧，所以 10 秒内按 0.1 秒刷新，之后按秒刷新。
 - prompt 结果、取消、错误或 agent 退出后 `chat.Streaming`/`turn.startedAt` 清除，胶囊立即消失；持久化的 `Took …` 行仍按“已保存会话与本地存档”写入会话流。
-- 后台子代理的父 prompt 先返回时，回合进入 deferred：`deferredTurn` 保留 `startedAt`，胶囊继续计时；最后一个 live child 结束后给 5 秒宽限，之后根会话每次 update 把 2 秒静默窗口推后，窗口到期才清除计时并写 `Took` 行。OpenCode 没有该自动续写回合的开始/结束通知（anomalyco/opencode#63855），这里用可观测的活动 + 静默兜底；下一 prompt、Force stop 或进程退出会立即结算。
+- 后台子代理的父 prompt 先返回时，回合进入 deferred：`deferredTurn` 保留 `startedAt`，胶囊继续计时；最后一个 live child 结束后给 5 秒宽限，之后根会话每次 update 把 2 秒静默窗口推后，窗口到期才清除计时并写 `Took` 行。复用同一 child 的后续回合会把该 child 的运行重新绑定到当前 `spawnTurn` 并重置行计时/结束时间，避免等待 child 的父回合被提前结算。OpenCode 没有该自动续写回合的开始/结束通知（anomalyco/opencode#63855），这里用可观测的活动 + 静默兜底；下一 prompt、Force stop 或进程退出会立即结算。
 
 ## 计划、标题与用量
 

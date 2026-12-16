@@ -149,6 +149,11 @@ assistant 消息注入父会话。因此：
 
 - 私有通道的 child 是 `Live` 的：父 prompt 结束时 UI 不再强制把它标成完成；
   子代理状态卡以通道里的 `status` 为准。
+- 同一 child 被后续回合复用（父代理的 `subagent` 工具带已有 sessionID 发送后续消息）时，
+  child 的 `running` 状态或父工具结果 `rawOutput.metadata.status:"running"` 会把它的运行
+  重新绑定到当前父回合（`spawnTurn`），同时重置行计时、结束时间和用量缓存；否则旧回合的
+  `spawnTurn` 会让新回合的父 prompt 在开始等待 child 时被误判结束、提前写 `Took` 行，
+  而 child 结束后父代理才继续自动续写。后续 `completed` 仍按原路径收尾。
 - 父回合保留为 deferred：浮动计时继续走，child 结束后继续覆盖主会话自动续写的回复；根会话每次 update 重置 2 秒静默窗口，安静满 2 秒才写 `Took` 行。OpenCode 2.4.3 没有该自动回合的开始/结束通知（anomalyco/opencode#63855）：最后一个 live child 结束后先给 5 秒宽限，宽限内没有根会话 update 也会结算；用户提前发送下一条消息、Force stop 或 agent 退出时立即结算。
 - 子代理进入终态时，仍处于 `pending`/`in_progress` 的工具卡会兜底改成
   completed/cancelled/failed，避免卡片永远停在“待处理”。

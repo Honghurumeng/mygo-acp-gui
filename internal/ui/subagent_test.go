@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	mui "github.com/egoist/mygo/ui"
+	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/session"
 )
@@ -388,6 +390,128 @@ func TestDeferredTurnWaitsForParentReactionToGoQuiet(t *testing.T) {
 	}
 	if summary == nil || summary.Elapsed <= 0 {
 		t.Fatalf("Took row missing after a quiet deferred turn: %+v", summary)
+	}
+}
+
+func TestLiveSubagentFollowUpKeepsNewTurnDeferred(t *testing.T) {
+	app, chat, s, placeholder := liveChunkApp(t)
+	placeholder.Text = "First reply"
+	turn1 := chat.turn
+	turn1.startedAt = time.Now().Add(-10 * time.Second)
+	title := "Worker"
+	app.applyUpdate(chat, session.Event{
+		Session: s, SessionID: "root", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID: "child", Title: &title, State: "running", StateKnown: true, Live: true,
+		},
+	})
+	sub := chat.subagent("child")
+	if sub == nil || sub.spawnTurn != turn1 {
+		t.Fatalf("initial live child = %+v", sub)
+	}
+	app.applyUpdate(chat, session.Event{
+		Session: s, SessionID: "root", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{SessionID: "child", State: "completed", StateKnown: true, Live: true},
+	})
+	app.applyPromptResult(chat, turn1, acp.PromptResult{StopReason: "end_turn"}, nil)
+
+	// OpenCode reuses the same child session for a follow-up in the next user
+	// turn. Its new run must bind to the new turn instead of keeping the old
+	// spawnTurn, otherwise the parent prompt result would end this turn while
+	// the child is still working.
+	chat.Streaming = true
+	turn2 := &turnState{
+		assistant:    &Message{ID: app.nextID(), Role: RoleAssistant},
+		tools:        make(map[string]*Message),
+		number:       2,
+		startedAt:    time.Now().Add(-time.Second),
+		startMessage: len(chat.Messages),
+	}
+	chat.turn = turn2
+	app.applyUpdate(chat, session.Event{
+		Session: s, SessionID: "root", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{SessionID: "child", State: "running", StateKnown: true, Live: true},
+	})
+	if sub.spawnTurn != turn2 {
+		t.Fatalf("follow-up spawnTurn = %p, want turn2 %p", sub.spawnTurn, turn2)
+	}
+	if sub.State != "running" || !sub.EndedAt.IsZero() {
+		t.Fatalf("follow-up child state = %q ended=%v", sub.State, sub.EndedAt)
+	}
+	app.applyPromptResult(chat, turn2, acp.PromptResult{StopReason: "end_turn"}, nil)
+	if chat.deferredTurn != turn2 {
+		t.Fatalf("follow-up turn was not deferred: %+v", chat.deferredTurn)
+	}
+	turns := 0
+	for _, message := range chat.Messages {
+		if message != nil && message.Role == RoleTurn {
+			turns++
+		}
+	}
+	if turns != 1 {
+		t.Fatalf("Took rows = %d, want only the first turn while the follow-up child runs", turns)
+	}
+
+	app.applyUpdate(chat, session.Event{
+		Session: s, SessionID: "root", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{SessionID: "child", State: "completed", StateKnown: true, Live: true},
+	})
+	if chat.deferredTurn == nil {
+		t.Fatal("deferred follow-up turn closed when the child only settled")
+	}
+	app.applyUpdate(chat, chunkEvent(s, session.UpdateMessageChunk, "parent-result-2", "Follow-up summary"))
+	app.settleDeferredTurns(time.Now().Add(deferredReactionIdle + time.Second))
+	if chat.deferredTurn != nil {
+		t.Fatal("deferred follow-up turn stayed open after the parent reaction went quiet")
+	}
+	parentRow, tookRow := -1, -1
+	for i, message := range chat.Messages {
+		if message == nil {
+			continue
+		}
+		if message.Role == RoleAssistant && message.SubagentID == "" &&
+			strings.Contains(message.Text, "Follow-up summary") {
+			parentRow = i
+		}
+		if message.Role == RoleTurn {
+			tookRow = i
+		}
+	}
+	if parentRow < 0 || tookRow < parentRow {
+		t.Fatalf("follow-up Took row landed before the parent reaction (parent %d, took %d)", parentRow, tookRow)
+	}
+}
+
+func TestOpenCodeFollowUpToolResultRevivesFinishedChild(t *testing.T) {
+	app, chat, s, _ := liveChunkApp(t)
+	oldTurn := &turnState{startedAt: time.Now().Add(-10 * time.Second), tools: map[string]*Message{}}
+	chat.turn = oldTurn
+	chat.Streaming = true
+	sub := &Subagent{
+		ID: "child", ParentID: "root", State: "completed", Live: true,
+		Listed: true, TrayOnly: true, spawnTurn: oldTurn,
+		StartedAt: time.Now().Add(-5 * time.Second), EndedAt: time.Now().Add(-4 * time.Second),
+	}
+	chat.Subagents = map[string]*Subagent{sub.ID: sub}
+	chat.Messages = append(chat.Messages, &Message{ID: app.nextID(), Role: RoleUser, Text: "跟进"})
+	turn := &turnState{
+		tools:     make(map[string]*Message),
+		number:    1,
+		startedAt: time.Now(),
+	}
+	chat.turn = turn
+	app.applyUpdate(chat, session.Event{
+		Session: s, SessionID: "root", Kind: session.UpdateToolCall,
+		ToolCall: &session.ToolCall{
+			ToolCallID: "call_spawn", Name: "subagent", Status: "completed",
+			RawOutput: json.RawMessage(`{"metadata":{"sessionID":"child","status":"running"}}`),
+		},
+	})
+	if sub.State != "running" || sub.spawnTurn != turn {
+		t.Fatalf("follow-up child = state %q spawnTurn %p, want running on %p", sub.State, sub.spawnTurn, turn)
+	}
+	if !sub.EndedAt.IsZero() {
+		t.Fatalf("revived child kept its old end time: %v", sub.EndedAt)
 	}
 }
 

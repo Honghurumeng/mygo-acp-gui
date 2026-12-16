@@ -1702,6 +1702,7 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	if sub == nil {
 		return
 	}
+	wasTerminal := subagentStateTerminal(sub.State)
 	if update.Live {
 		sub.Live = true
 		markSubagentListed(chat, sub)
@@ -1718,6 +1719,9 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	if update.StateKnown {
 		sub.State = update.State
 		sub.StopReason = update.StopReason
+	}
+	if update.Live && update.StateKnown {
+		a.noteSubagentRun(chat, sub, wasTerminal)
 	}
 	if update.CWDKnown {
 		sub.CWD = update.CWD
@@ -2177,6 +2181,31 @@ func (a *App) finishSubagents(chat *Chat, stopReason string) {
 			a.refreshSubagent(chat, sub)
 		}
 		a.finishSubagentMessages(sub)
+	}
+}
+
+// noteSubagentRun binds an active child run to the parent turn that launched
+// it. OpenCode reuses a child session for follow-ups, turning a previously
+// finished child back into a running one inside a new parent turn. The old
+// spawnTurn would make that turn's prompt result look finished while the
+// follow-up child is still running and write the Took row before the parent
+// reacts. A terminal child that starts again also restarts its row clock and
+// clears the previous run's result fields.
+func (a *App) noteSubagentRun(chat *Chat, sub *Subagent, wasTerminal bool) {
+	if chat == nil || sub == nil || chat.replaying || subagentStateTerminal(sub.State) {
+		return
+	}
+	if chat.turn != nil {
+		sub.spawnTurn = chat.turn
+	}
+	if wasTerminal {
+		sub.EndedAt = time.Time{}
+		sub.Error = ""
+		sub.StopReason = ""
+		sub.StartedAt = time.Now()
+	}
+	if chat.Agent.ID == agent.OpenCodeID && sub.Listed {
+		sub.usageLoaded = false
 	}
 }
 
