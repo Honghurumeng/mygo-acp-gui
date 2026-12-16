@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,14 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 		Version:   "test",
 		Workspace: workspace,
 		Agents:    []agent.LaunchSpec{},
+		LoadSubagentUsage: func(ctx context.Context, s *session.Session, sessionID, cwd string) (session.OpenCodeChildUsage, error) {
+			if s != parentSession || cwd != workspace {
+				t.Errorf("usage loader got session %p cwd %q", s, cwd)
+			}
+			return session.OpenCodeChildUsage{
+				Tokens: 135, InputTokens: 100, OutputTokens: 15, ThoughtTokens: 10, CacheReadTokens: 20,
+			}, nil
+		},
 		LoadSubagentTranscript: func(ctx context.Context, s *session.Session, sessionID, cwd string) (session.Info, []session.Event, error) {
 			loadedChild, loadedCwd = sessionID, cwd
 			if s != parentSession {
@@ -113,6 +122,10 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 	if sub.Model != "opencode/deepseek-v4.1-flash-free" || sub.Thinking != "low" {
 		t.Fatalf("hydrated config = %q / %q", sub.Model, sub.Thinking)
 	}
+	if sub.Tokens != 135 || sub.InputTokens != 100 || sub.OutputTokens != 15 ||
+		sub.ThoughtTokens != 10 || sub.CacheReadTokens != 20 {
+		t.Fatalf("hydrated usage = %+v", sub)
+	}
 	tt.Frame()
 	if !chat.AgentsOpen {
 		t.Fatal("Agents tray did not open for the OpenCode subagent")
@@ -125,7 +138,7 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 	if _, ok := tt.Find(rowLabel); !ok {
 		t.Fatalf("tray row missing; texts: %q", tt.Texts())
 	}
-	if !tt.HasText("Completed") || !tt.HasText("opencode/deepseek-v4.1-flash-free·low") {
+	if !tt.HasText("Completed") || !tt.HasText("opencode/deepseek-v4.1-flash-free·low") || !tt.HasText("135 tok") {
 		t.Errorf("restored subagent row is missing metadata; texts: %q", tt.Texts())
 	}
 	// The conversation flow has no subagent card: only the parent's native
@@ -183,7 +196,14 @@ func TestOpenCodeHistorySubagentReachesTrayAndDetail(t *testing.T) {
 }
 
 func TestOpenCodeLiveSubagentLinksToolCallAndTray(t *testing.T) {
-	app := New(Options{Version: "test", Workspace: t.TempDir(), Agents: []agent.LaunchSpec{}})
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{},
+		LoadSubagentUsage: func(context.Context, *session.Session, string, string) (session.OpenCodeChildUsage, error) {
+			return session.OpenCodeChildUsage{}, nil
+		},
+	})
 	t.Cleanup(func() {
 		app.Shutdown()
 		app.Flush()
@@ -392,5 +412,126 @@ func TestOpenCodeRestoredSubagentStillCompletesWhenHydrationFails(t *testing.T) 
 	tt.Frame()
 	if planAgentState(chat.listedSubagentEntries()[0]) != "completed" {
 		t.Errorf("failed hydration left the row running: %+v", chat.listedSubagentEntries()[0])
+	}
+}
+
+func TestOpenCodeSubagentUsageReachesRowArchiveAndUpdatesOnFollowup(t *testing.T) {
+	workspace := t.TempDir()
+	dataDir := t.TempDir()
+	seedSessionArchive(t, dataDir, archive.Session{
+		AgentID: agent.OpenCodeID, SessionID: "ses_parent", Cwd: workspace,
+		Title: "Parent", UpdatedAt: "2026-12-16T00:00:00Z", Show: true,
+	})
+	var calls atomic.Int32
+	app := New(Options{
+		Version:   "test",
+		Workspace: workspace,
+		DataDir:   dataDir,
+		Agents:    []agent.LaunchSpec{},
+		LoadSubagentUsage: func(ctx context.Context, s *session.Session, sessionID, cwd string) (session.OpenCodeChildUsage, error) {
+			if sessionID != "ses_live" || cwd != workspace {
+				t.Errorf("usage loader got child=%q cwd=%q", sessionID, cwd)
+			}
+			if calls.Add(1) == 1 {
+				return session.OpenCodeChildUsage{
+					Model: "opencode-go/deepseek-v4.1-flash", Thinking: "max",
+					Tokens: 5043, InputTokens: 3597, OutputTokens: 38,
+					ThoughtTokens: 35, CacheReadTokens: 1408,
+				}, nil
+			}
+			return session.OpenCodeChildUsage{
+				Model: "opencode-go/deepseek-v4.1-flash", Thinking: "max",
+				Tokens: 8000, InputTokens: 5000, OutputTokens: 56,
+				ThoughtTokens: 50, CacheReadTokens: 2944,
+			}, nil
+		},
+	})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	tt := mui.NewTester(app.View, 1060, 760)
+	chat := current(app)
+	chat.Agent = agent.LaunchSpec{ID: agent.OpenCodeID, Name: "OpenCode"}
+	chat.Session = &session.Session{}
+	chat.Info.SessionID = "ses_parent"
+	app.addMessage(chat, &Message{ID: app.nextID(), Role: RoleUser, Text: "派个子代理", Done: true})
+
+	title := "审计"
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session, SessionID: "ses_parent", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID: "ses_live", Title: &title, State: "running", StateKnown: true, Live: true,
+		},
+	})
+	sub := chat.subagent("ses_live")
+	if sub == nil {
+		t.Fatal("live subagent missing")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("usage was fetched while the child was still running")
+	}
+
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session, SessionID: "ses_parent", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID: "ses_live", State: "completed", StateKnown: true, Live: true,
+		},
+	})
+	waitFor(t, app, tt, func() bool { return sub.Tokens == 5043 && !sub.usageLoading })
+	if calls.Load() != 1 {
+		t.Fatalf("usage calls = %d, want 1", calls.Load())
+	}
+	if sub.Model != "opencode-go/deepseek-v4.1-flash" || sub.Thinking != "max" ||
+		sub.InputTokens != 3597 || sub.OutputTokens != 38 || sub.ThoughtTokens != 35 ||
+		sub.CacheReadTokens != 1408 {
+		t.Fatalf("subagent usage = %+v", sub)
+	}
+	entries := chat.listedSubagentEntries()
+	if len(entries) != 1 || entries[0].Agent == nil || entries[0].Agent.Tokens != 5043 ||
+		entries[0].Agent.ThoughtTokens != 35 {
+		t.Fatalf("listed entries = %+v", entries)
+	}
+	if tip := planAgentTokenTooltip(entries[0].Agent); tip != "3.6k in · 1.4k cache read · 38 out" {
+		t.Errorf("tooltip = %q", tip)
+	}
+	if !tt.HasText("5k tok") || !tt.HasText("opencode-go/deepseek-v4.1-flash·max") {
+		t.Errorf("tray row missing usage/model; texts: %q", tt.Texts())
+	}
+	record := app.Archived[app.archiveIndex(agent.OpenCodeID, "ses_parent")]
+	if len(record.Subagents) != 1 {
+		t.Fatalf("archived subagents = %+v", record.Subagents)
+	}
+	archived := record.Subagents[0]
+	if archived.ID != "ses_live" || archived.Model != "opencode-go/deepseek-v4.1-flash" ||
+		archived.Status != "completed" || archived.ParentTurn != 1 ||
+		archived.Tokens == nil || archived.Tokens.Total != 5043 ||
+		archived.Tokens.Input != 3597 || archived.Tokens.Output != 38 ||
+		archived.Tokens.Thought != 35 || archived.Tokens.CachedRead != 1408 {
+		t.Fatalf("archived subagent = %+v tokens=%+v", archived, archived.Tokens)
+	}
+
+	// A follow-up to the same OpenCode child runs and finishes again: the row
+	// and archived entry update to the child session's new cumulative totals
+	// instead of creating a second entry.
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session, SessionID: "ses_parent", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID: "ses_live", State: "running", StateKnown: true, Live: true,
+		},
+	})
+	app.applyUpdate(chat, session.Event{
+		Session: chat.Session, SessionID: "ses_parent", Kind: session.UpdateSubagent,
+		Subagent: &session.SubagentUpdate{
+			SessionID: "ses_live", State: "completed", StateKnown: true, Live: true,
+		},
+	})
+	waitFor(t, app, tt, func() bool {
+		return sub.Tokens == 8000 && !sub.usageLoading && calls.Load() == 2
+	})
+	record = app.Archived[app.archiveIndex(agent.OpenCodeID, "ses_parent")]
+	if len(record.Subagents) != 1 || record.Subagents[0].Tokens == nil ||
+		record.Subagents[0].Tokens.Total != 8000 || record.Subagents[0].Tokens.Thought != 50 {
+		t.Fatalf("updated archived subagents = %+v", record.Subagents)
 	}
 }

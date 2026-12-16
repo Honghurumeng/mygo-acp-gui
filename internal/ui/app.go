@@ -87,6 +87,10 @@ type Options struct {
 	// agent process. Nil uses (*session.Session).LoadChildTranscript; tests
 	// inject a deterministic result.
 	LoadSubagentTranscript func(context.Context, *session.Session, string, string) (session.Info, []session.Event, error)
+	// LoadSubagentUsage reads an OpenCode child session's own token usage and
+	// model. Nil uses (*session.Session).LoadOpenCodeChildUsage; tests inject
+	// a deterministic result.
+	LoadSubagentUsage func(context.Context, *session.Session, string, string) (session.OpenCodeChildUsage, error)
 	// OneOffRun makes a direct one-off API request for a UI task such as a
 	// thinking summary. Nil uses oneshot.RunResult; tests inject a fake so no
 	// provider call happens.
@@ -308,13 +312,19 @@ type Subagent struct {
 	// child, shown as the `[N]` prefix in the Agents row.
 	ParentTurn int64
 	// Tokens and the counters behind it mirror the Agents row's usage fields.
-	// OpenCode's ACP stream does not expose child token totals today, so these
-	// stay zero for its rows; the fields keep the row mapping uniform with pi.
+	// pi reports them with the terminal plan record; OpenCode children get
+	// them from the CLI's session export once they reach a terminal state or
+	// finish history hydration.
 	Tokens           int64
 	InputTokens      int64
 	OutputTokens     int64
+	ThoughtTokens    int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
+	// usageLoading and usageLoaded track the one-shot OpenCode child usage
+	// lookup for the current terminal run; a later follow-up resets loaded.
+	usageLoading bool
+	usageLoaded  bool
 	// StartedAt and EndedAt bracket a live child for the Agents row clock and
 	// the final duration. Restored history leaves them zero because replay
 	// carries no wall-clock start.
@@ -615,6 +625,7 @@ type App struct {
 	probeModels            func(context.Context, agent.LaunchSpec, session.ModelProbe) (session.Info, error)
 	checkUpdates           func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
 	loadSubagentTranscript func(context.Context, *session.Session, string, string) (session.Info, []session.Event, error)
+	loadSubagentUsage      func(context.Context, *session.Session, string, string) (session.OpenCodeChildUsage, error)
 	readClipboardImage     func() []byte
 	openImages             func() ([]string, error)
 	fileIndexer            func(string) ([]string, error)
@@ -791,6 +802,15 @@ func New(opts Options) *App {
 				return session.Info{}, nil, context.Canceled
 			}
 			return s.LoadChildTranscript(ctx, sessionID, cwd)
+		}
+	}
+	a.loadSubagentUsage = opts.LoadSubagentUsage
+	if a.loadSubagentUsage == nil {
+		a.loadSubagentUsage = func(ctx context.Context, s *session.Session, sessionID, cwd string) (session.OpenCodeChildUsage, error) {
+			if s == nil {
+				return session.OpenCodeChildUsage{}, context.Canceled
+			}
+			return s.LoadOpenCodeChildUsage(ctx, sessionID, cwd)
 		}
 	}
 	a.oneOffRun = opts.OneOffRun

@@ -1728,10 +1728,14 @@ func (a *App) applySubagentUpdate(chat *Chat, ev session.Event) {
 	if update.Error != "" {
 		sub.Error = update.Error
 	}
+	if chat.Agent.ID == agent.OpenCodeID && sub.Listed && !subagentStateTerminal(sub.State) {
+		sub.usageLoaded = false
+	}
 	a.refreshSubagent(chat, sub)
 	if subagentStateTerminal(sub.State) {
 		a.finishSubagentMessages(sub)
 		a.armDeferredSettle(chat)
+		a.fetchOpenCodeSubagentUsage(chat, sub)
 	}
 }
 

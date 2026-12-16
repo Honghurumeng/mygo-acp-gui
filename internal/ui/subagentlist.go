@@ -94,6 +94,7 @@ func (c *Chat) listedSubagentEntries() []session.PlanEntry {
 			Tokens:           sub.Tokens,
 			InputTokens:      sub.InputTokens,
 			OutputTokens:     sub.OutputTokens,
+			ThoughtTokens:    sub.ThoughtTokens,
 			CacheReadTokens:  sub.CacheReadTokens,
 			CacheWriteTokens: sub.CacheWriteTokens,
 		}

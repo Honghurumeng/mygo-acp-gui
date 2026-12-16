@@ -173,17 +173,29 @@ OpenCode 的子代理不再在对话流里显示状态卡，只出现在 compose
   沿父会话创建时的 `model` / `effort`，历史 hydrate 用 child `session/load` 返回的自身
   `configOptions` 覆盖，`effort=default` 视为未钉住而不显示）；失败状态里的 `error`
   载荷解析成详情弹窗的 Error。OpenCode 的 ACP child 流不携带子代理 token 用量
-  （`usage_update` 只有根会话上下文与总 cost），所以 OpenCode 行暂时没有 `M tok`
-  与 token 明细 tooltip；其余字段与 pi 行同源同布局。
+  （`usage_update` 只有根会话上下文与总 cost）；子代理进入终态（completed/failed/cancelled）
+  或历史 hydrate 时，GUI 在后台用同一 LaunchSpec 的 opencode 命令和环境执行
+  `opencode session export --standalone <childSessionId>`（独立进程组，只解码输出开头的
+  `info` 对象，读完即结束导出进程；使用 `--standalone` 私有 server，不连接后台 service，
+  也不走 HTTP API）。
+  `info.tokens` 归一化为行用量：OpenCode 的 `reasoning` 按本项目约定并入 `output` 并保留
+  `thought` 明细，total = input + (output + reasoning) + cache read + cache write；
+  `info.model` 补全/覆盖 provider/model 与 variant（effort，`default` 视为未钉住）。
+  读取成功后行显示 `M tok` 与明细 tooltip，并把用量写入 `sessions.json` 的 `subagents[]`
+  （见 [usage.md](usage.md)）；读取失败只写 agent 日志，行保持无 token，不阻塞列表。
+  同一 child 会话后续再次 follow-up 进入终态时会重新读取，更新同一行与存档累计值。
+  其余字段与 pi 行同源同布局。
 - 历史回放：`session/load` 只重放父会话消息，不重放 child 更新。父回放里的原生
   `subagent` 工具调用在 `tool_call` 带 `rawInput`、在 `tool_call_update` 带
   `rawOutput.metadata.sessionID`，`internal/ui/opencode_subagent.go` 把这两条事件拼起来，
   建立托盘行（不建对话流卡片）并在后台调用 `(*session.Session).LoadChildTranscript`：
   在同一个 OpenCode 共享进程上用临时 view 执行 `session/load` 重放 child 会话，收集完
-  事件后 `session/close` 该临时 view（不影响父会话）。回放返回的 `configOptions` 更新
-  子代理的模型/推理强度，回放事件进入 child transcript，去掉 OpenCode 自动加的
-  `You are a subagent spawned by another session.` 前缀；末条 assistant 正文作为结果。
-  历史回放没有真实开始时间，行不显示耗时；读取失败只写 agent 日志，行仍按已完成展示。
+  事件后 `session/close` 该临时 view（不影响父会话）；同一轮后台还会并行执行
+  `opencode session export --standalone <childSessionId>` 读取 child 自身用量和模型，
+  回放返回的 `configOptions` 更新子代理的模型/推理强度，回放事件进入 child transcript，
+  去掉 OpenCode 自动加的 `You are a subagent spawned by another session.` 前缀；
+  末条 assistant 正文作为结果。历史回放没有真实开始时间，行不显示耗时；transcript
+  或用量读取失败只写 agent 日志，行仍按已完成展示（用量失败时无 tok）。
 - 历史回放期间会话切换使用 `Chat.replayCwd`（`loadHistory` 在跨 workspace 切换时
   `Chat.Workspace` 要等 load 返回才更新），保证 child 的 `session/load` 用对 cwd。
 - `session/list` 会把 child 会话和顶层会话一起返回，带
@@ -289,6 +301,9 @@ OpenCode 横跨两条 npm 线，所以先看**实际装的是哪个版本**，�
   （四行、坏 pi 不隐藏其它）、`TestResolveEnvironmentLoginShell`（路径与版本）。
 - `internal/ui/discovery_test.go`：四行状态、可连接列表、缺 agent 汇总、更新检测不包含
   opencode、非 ACP/超时分类。
+- `internal/session/opencode_usage_test.go`：`session export` 只读 `info`、token 归一化、
+  参数透传、stderr 报错与超时清理；`internal/ui/opencode_subagent_test.go` 覆盖实时终态
+  拉取用量、托盘 `M tok`/tooltip、写入 `subagents[]` 以及同一 child follow-up 后更新。
 - `internal/ui/agenticons_test.go` 自动要求内置 agent 有图标：`icons/opencode.svg` 取自
   <https://opencode.ai/favicon.svg>，去掉深色背景和灰色填充，改成 `currentColor`。
 

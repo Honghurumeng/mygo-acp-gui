@@ -33,8 +33,9 @@
 
 ### 子代理用量
 
-被父代理派出的子代理（pi 的 `acp_gui_delegate`）也会烧 token。它的用量单独记在
-`session.subagents[]`，理由和字段都在 [pi-subagent.md](pi-subagent.md)；这里只说它怎么进面板：
+被父代理派出的子代理（pi 的 `acp_gui_delegate`、OpenCode 的 child session）也会烧 token。
+它的用量单独记在 `session.subagents[]`，pi 的字段来源见 [pi-subagent.md](pi-subagent.md)，
+OpenCode 的读取方式见下文；这里只说它怎么进面板：
 
 ```json
 {"id": "gui-3f2a…", "parentTurn": 3, "model": "openrouter/anthropic/claude-haiku-4.5",
@@ -47,8 +48,13 @@
 - 面板用 `usage.Tokens.SubagentRuns` 区分：子代理 entry（`usage.Entry.Subagent = true`）只增加
   `SubagentRuns` 和各项 token，**不增加 `Turns`**；用户回合照旧是 `Turns`。所以汇总行可以同时读到
   「12 turns · 3 subagents」。
-- 子代理的模型是它自己实际跑的 `provider/model`（pi 报的值），因此它的数字会自动并进同名模型那一行，
-  价目和分组规则完全不需要改。
+- 子代理的模型是它自己实际跑的 `provider/model`（pi 报的值；OpenCode 取 `session export`
+  的 `info.model`），因此它的数字会自动并进同名模型那一行，价目和分组规则完全不需要改。
+- OpenCode child 的 ACP 流不带 token：子代理终态或历史 hydrate 时后台运行
+  `opencode session export --standalone <childSessionId>` 读回 `info.tokens`/`info.model`，
+  `reasoning` 按本项目约定并入 `output`（`thought` 仍保留为明细），total 与 OpenCode 自己的
+  会话总量一致。`id` 是 child session id；同一 child 后续 follow-up 后再次终态会按同一个
+  `id` 更新该行累计 token，而不是新增一行。导出失败只写 agent 日志，不写入无 token 的空行。
 
 写入点（`internal/ui/archive.go`）：
 
@@ -57,13 +63,15 @@
 | 发送 prompt | `recordUserTurnSent` | `userTurns[].number/sentAt` |
 | 回合结束 | `recordUserTurnUsage` | `userTurns[].model/tokens` |
 | 回合结束 | `recordUserTurnDuration` | `userTurns[].durationMs` |
-| 子代理终态（plan 更新） | `recordSubagentUsages` | `subagents[]` |
+| 子代理终态（plan 更新 / OpenCode child 终态或 hydrate 后） | `recordSubagentUsages` | `subagents[]` |
 | 一次性任务成功 | `recordOneOff` | 顶层 `oneOffs[]` |
 | `usage_update` | `setArchivedUsage` | 会话级 `usage` / `tokens` / `model` |
 
-子代理行的幂等键是 producer 的 `id`：同一份计划更新会实时到达一次、`session/load` 回放历史时再到达一次，
-按 id 去重后只记一次。`startedAt` 的日期按顺序取：`parentTurn` 对应回合的本地 `sentAt` → 本机记录的启动时刻
+子代理行的幂等键是 producer 的 `id`（OpenCode 为 child session id）：同一份计划更新会实时到达一次、
+`session/load` 回放历史时再到达一次，按 id 去重后只记一次；同一 child 后续 follow-up 带来的累计 token
+变化会更新原行而不是新增。`startedAt` 的日期按顺序取：`parentTurn` 对应回合的本地 `sentAt` → 本机记录的启动时刻
 （`Chat.agentStarts`）→ 当前时刻；因为 ACP plan 更新本身不带绝对时间，只有 `durationMs`。
+OpenCode 行在 hydrate 后由 `recordSubagentUsages` 同样写入，`Chat.agentStarts` 缺失时该顺序退回到当前时刻（或父回合发送时间）。
 
 ### 一次性任务用量
 

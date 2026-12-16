@@ -216,6 +216,7 @@ type PlanAgent struct {
 	Tokens           int64 `json:"tokens,omitempty"`
 	InputTokens      int64 `json:"inputTokens,omitempty"`
 	OutputTokens     int64 `json:"outputTokens,omitempty"`
+	ThoughtTokens    int64 `json:"thoughtTokens,omitempty"`
 	CacheReadTokens  int64 `json:"cacheReadTokens,omitempty"`
 	CacheWriteTokens int64 `json:"cacheWriteTokens,omitempty"`
 	ParentTurn       int64 `json:"parentTurn,omitempty"`

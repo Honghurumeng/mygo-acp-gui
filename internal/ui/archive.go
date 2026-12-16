@@ -191,7 +191,11 @@ func (a *App) recordUserTurnUsage(chat *Chat, number int, turn acp.PromptUsage, 
 // call idempotent: the same plan update arrives live and again when
 // session/load replays the history, and only the first one books the run.
 func (a *App) recordSubagentUsages(chat *Chat) {
-	if chat == nil || len(chat.Plan) == 0 {
+	if chat == nil {
+		return
+	}
+	entries := chat.agentEntries()
+	if len(entries) == 0 {
 		return
 	}
 	index := a.archiveIndex(strings.TrimSpace(chat.Agent.ID), strings.TrimSpace(chat.Info.SessionID))
@@ -199,45 +203,75 @@ func (a *App) recordSubagentUsages(chat *Chat) {
 		return
 	}
 	record := &a.Archived[index]
-	known := make(map[string]bool, len(record.Subagents))
-	for _, sub := range record.Subagents {
-		known[sub.ID] = true
+	known := make(map[string]int, len(record.Subagents))
+	for i, sub := range record.Subagents {
+		known[sub.ID] = i
 	}
 	changed := false
-	for _, entry := range chat.Plan {
+	for _, entry := range entries {
 		if !entry.IsAgent() || entry.Agent == nil {
 			continue
 		}
 		status := planAgentState(entry)
 		// A running or queued worker has no final numbers yet; pi reports them
-		// with the terminal record only.
+		// with the terminal record only, and OpenCode children are fetched at
+		// the terminal transition or during history hydration.
 		if status == "in_progress" || entry.Agent.Tokens <= 0 {
 			continue
 		}
 		id := strings.TrimSpace(entry.Agent.ID)
-		if id == "" || known[id] {
+		if id == "" {
 			continue
 		}
 		tokens := subagentTokensArchive(entry.Agent)
 		if tokens == nil {
 			continue
 		}
-		known[id] = true
-		record.Subagents = append(record.Subagents, archive.SubagentTurn{
+		row := archive.SubagentTurn{
 			ID:         id,
 			ParentTurn: int(max(entry.Agent.ParentTurn, 0)),
 			Model:      planAgentModelValue(*entry.Agent),
 			Status:     status,
-			StartedAt:  a.subagentStartedAt(chat, record, entry),
 			DurationMs: max(entry.Agent.DurationMS, 0),
 			Tokens:     tokens,
-		})
+		}
+		if at, ok := known[id]; ok {
+			current := &record.Subagents[at]
+			row.StartedAt = strings.TrimSpace(current.StartedAt)
+			if row.StartedAt == "" {
+				row.StartedAt = a.subagentStartedAt(chat, record, entry)
+			}
+			if subagentTurnEqual(*current, row) {
+				continue
+			}
+			*current = row
+		} else {
+			row.StartedAt = a.subagentStartedAt(chat, record, entry)
+			known[id] = len(record.Subagents)
+			record.Subagents = append(record.Subagents, row)
+		}
 		changed = true
 	}
 	if !changed {
 		return
 	}
 	a.saveArchive()
+}
+
+// subagentTurnEqual compares two archived child rows field by field so an
+// idempotent plan/replay update does not cause a save, while an OpenCode
+// child's later follow-up can refresh its cumulative counters under the same
+// session id.
+func subagentTurnEqual(left, right archive.SubagentTurn) bool {
+	if left.ID != right.ID || left.ParentTurn != right.ParentTurn ||
+		left.Model != right.Model || left.Status != right.Status ||
+		left.StartedAt != right.StartedAt || left.DurationMs != right.DurationMs {
+		return false
+	}
+	if left.Tokens == nil || right.Tokens == nil {
+		return left.Tokens == right.Tokens
+	}
+	return *left.Tokens == *right.Tokens
 }
 
 // subagentStartedAt is the local time a child run counts for: the send time of
@@ -269,13 +303,14 @@ func subagentTokensArchive(agent *session.PlanAgent) *archive.Tokens {
 		Total:       int(max(agent.Tokens, 0)),
 		Input:       int(max(agent.InputTokens, 0)),
 		Output:      int(max(agent.OutputTokens, 0)),
+		Thought:     int(max(agent.ThoughtTokens, 0)),
 		CachedRead:  int(max(agent.CacheReadTokens, 0)),
 		CachedWrite: int(max(agent.CacheWriteTokens, 0)),
 	}
 	if tokens.Total == 0 {
 		tokens.Total = tokens.Input + tokens.Output + tokens.CachedRead + tokens.CachedWrite
 	}
-	if tokens.Total == 0 && tokens.Input == 0 && tokens.Output == 0 &&
+	if tokens.Total == 0 && tokens.Input == 0 && tokens.Output == 0 && tokens.Thought == 0 &&
 		tokens.CachedRead == 0 && tokens.CachedWrite == 0 {
 		return nil
 	}
