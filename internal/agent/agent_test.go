@@ -633,6 +633,91 @@ func TestResolveEnvironmentLoginShell(t *testing.T) {
 	}
 }
 
+// TestResolveEnvironmentPicksNewestCommandCodeInstall covers multiple
+// command-code installs: the official package exposes both "command-code"
+// and "commandcode" bin aliases, and PATH can contain an older copy first.
+// The newest valid version wins, ties keep shell/PATH order, and an explicit
+// override is never replaced.
+func TestResolveEnvironmentPicksNewestCommandCodeInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake executables use a shebang")
+	}
+	shell := filepath.Join(t.TempDir(), "fake-shell")
+	writeExecutable(t, shell, "#!/bin/sh\nexec /bin/sh -c \"$2\"\n")
+
+	resolve := func(t *testing.T, path string, override string) Environment {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		return ResolveEnvironment(ctx, ResolveOptions{
+			Shell:           shell,
+			Env:             []string{"PATH=" + path + ":/usr/bin:/bin", "HOME=" + t.TempDir()},
+			CommandCodePath: override,
+			Timeout:         2 * time.Second,
+		})
+	}
+
+	t.Run("newer alias in later PATH directory wins", func(t *testing.T) {
+		oldBin, newBin := t.TempDir(), t.TempDir()
+		fakeTools(t, oldBin)
+		writeExecutable(t, filepath.Join(oldBin, "command-code"), "#!/bin/sh\necho 1.94.0\n")
+		writeExecutable(t, filepath.Join(newBin, "commandcode"), "#!/bin/sh\necho 1.99.0\n")
+
+		env := resolve(t, oldBin+":"+newBin, "")
+		if env.CommandCodePath != filepath.Join(newBin, "commandcode") {
+			t.Errorf("command-code path = %q, want newer alias; warnings=%v", env.CommandCodePath, env.Warnings)
+		}
+		if env.CommandCodeVersion != "1.99.0" {
+			t.Errorf("command-code version = %q, want 1.99.0", env.CommandCodeVersion)
+		}
+		if len(env.Warnings) != 0 {
+			t.Errorf("warnings = %v, want none", env.Warnings)
+		}
+	})
+
+	t.Run("equal versions keep shell result", func(t *testing.T) {
+		firstBin, secondBin := t.TempDir(), t.TempDir()
+		fakeTools(t, firstBin)
+		writeExecutable(t, filepath.Join(firstBin, "command-code"), "#!/bin/sh\necho 1.99.0\n")
+		writeExecutable(t, filepath.Join(secondBin, "commandcode"), "#!/bin/sh\necho 1.99.0\n")
+
+		env := resolve(t, firstBin+":"+secondBin, "")
+		if env.CommandCodePath != filepath.Join(firstBin, "command-code") {
+			t.Errorf("command-code path = %q, want earlier shell result", env.CommandCodePath)
+		}
+		if env.CommandCodeVersion != "1.99.0" {
+			t.Errorf("command-code version = %q, want 1.99.0", env.CommandCodeVersion)
+		}
+	})
+
+	t.Run("explicit override is not replaced", func(t *testing.T) {
+		oldBin, newBin := t.TempDir(), t.TempDir()
+		fakeTools(t, oldBin)
+		oldPath := filepath.Join(oldBin, "command-code")
+		writeExecutable(t, oldPath, "#!/bin/sh\necho 1.94.0\n")
+		writeExecutable(t, filepath.Join(newBin, "commandcode"), "#!/bin/sh\necho 1.99.0\n")
+
+		env := resolve(t, oldBin+":"+newBin, oldPath)
+		if env.CommandCodePath != oldPath || env.CommandCodeVersion != "1.94.0" {
+			t.Errorf("override = %q @ %q, want %q @ 1.94.0", env.CommandCodePath, env.CommandCodeVersion, oldPath)
+		}
+	})
+}
+
+func TestCommandCodeCandidatePathsIncludeAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake executables use a shebang")
+	}
+	bin := t.TempDir()
+	alias := filepath.Join(bin, "commandcode")
+	writeExecutable(t, alias, "#!/bin/sh\necho 1.99.0\n")
+
+	paths := commandCodeCandidatePaths(Environment{Path: bin}, false)
+	if len(paths) != 1 || paths[0] != alias {
+		t.Errorf("candidates = %v, want [%s]", paths, alias)
+	}
+}
+
 // TestResolveEnvironmentProbesVersionsConcurrently uses a barrier instead of
 // a stopwatch: every fake CLI waits until all five markers exist before it
 // answers. Only concurrent probes can satisfy that; serial probing would let
@@ -754,6 +839,13 @@ func TestResolveEnvironmentVersionWarningsKeepTableOrder(t *testing.T) {
 	if env.CommandCodeVersion != "1.88.5" || env.CodexVersion != "0.169.1" {
 		t.Errorf("codex/command-code lost their version by a failing peer: %q %q",
 			env.CommandCodeVersion, env.CodexVersion)
+	}
+}
+
+func fakeTools(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range []string{"node", "pi", "codex", "opencode", "agy"} {
+		fakeExecutable(t, dir, name)
 	}
 }
 

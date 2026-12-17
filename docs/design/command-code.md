@@ -16,6 +16,8 @@ Command Code 是用户自备的 CLI，应用只定位已有安装，不安装、
 
 路径解析顺序与 pi 共用：交互式登录 shell（`-ilc`，失败或缺失时用 `-lc` 补齐）→ `PATH` → npm 全局 bin / 常见安装目录。启动时把 `command-code` 和 node 所在目录补进子进程 `PATH`，其余环境原样透传。Node 缺失或低于 22 时不把 command-code 列为可启动。
 
+同一台机器有多份 command-code 安装时，会扫描登录 shell `PATH` 中的 `command-code` 与官方包 bin 别名 `commandcode`，并发探测版本并选最高 semver 的候选启动；版本相同保留靠前顺序。显式路径覆盖（`ACP_GUI_COMMAND_CODE` / `settings.json`）优先，仍只使用指定路径。详见 [discovery.md](discovery.md#启动检测)。
+
 `resources/` 不参与 Command Code 启动；它没有 vendored 资源。
 
 ## 已验证的 ACP 流程

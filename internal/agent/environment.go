@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/reed/acp-gui/internal/updatecheck"
 )
 
 const (
@@ -235,6 +237,7 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 			env.PiPath = path
 		}
 	}
+	commandCodePinned := false
 	if opts.CommandCodePath != "" {
 		path, err := absoluteExecutable(opts.CommandCodePath, "command-code")
 		if err != nil {
@@ -245,6 +248,7 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 			env.Warnings = append(env.Warnings, warning)
 		} else {
 			env.CommandCodePath = path
+			commandCodePinned = true
 		}
 	}
 	if opts.CodexPath != "" {
@@ -284,6 +288,8 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 		}
 	}
 
+	commandCodePaths := commandCodeCandidatePaths(env, commandCodePinned)
+
 	env.Env = ensurePath(env.Env, dirsOf(env.NodePath, env.PiPath, env.CommandCodePath, env.CodexPath, env.OpenCodePath, env.AgyPath)...)
 	env.Path = envValue(env.Env, "PATH")
 
@@ -294,60 +300,159 @@ func ResolveEnvironment(ctx context.Context, opts ResolveOptions) Environment {
 	// every probe finished, in table order, so the UI text stays stable.
 	type versionProbe struct {
 		label string
-		path  string
-		apply func(string)
+		paths []string
+		apply func(path, version string)
 	}
 	probes := make([]versionProbe, 0, 6)
 	if env.NodePath != "" {
-		probes = append(probes, versionProbe{"node", env.NodePath, func(version string) {
+		probes = append(probes, versionProbe{"node", []string{env.NodePath}, func(_, version string) {
 			env.NodeVersion = version
 			env.NodeMajor = majorVersion(version)
 		}})
 	}
 	if env.PiPath != "" {
-		probes = append(probes, versionProbe{"pi", env.PiPath, func(version string) {
+		probes = append(probes, versionProbe{"pi", []string{env.PiPath}, func(_, version string) {
 			env.PiVersion = version
 		}})
 	}
-	if env.CommandCodePath != "" {
-		probes = append(probes, versionProbe{"command-code", env.CommandCodePath, func(version string) {
+	if len(commandCodePaths) > 0 {
+		probes = append(probes, versionProbe{"command-code", commandCodePaths, func(path, version string) {
+			env.CommandCodePath = path
 			env.CommandCodeVersion = version
 		}})
 	}
 	if env.CodexPath != "" {
-		probes = append(probes, versionProbe{"codex", env.CodexPath, func(version string) {
+		probes = append(probes, versionProbe{"codex", []string{env.CodexPath}, func(_, version string) {
 			env.CodexVersion = codexVersion(version)
 		}})
 	}
 	if env.OpenCodePath != "" {
-		probes = append(probes, versionProbe{"opencode", env.OpenCodePath, func(version string) {
+		probes = append(probes, versionProbe{"opencode", []string{env.OpenCodePath}, func(_, version string) {
 			env.OpenCodeVersion = openCodeVersion(version)
 		}})
 	}
 	if env.AgyPath != "" {
-		probes = append(probes, versionProbe{"agy", env.AgyPath, func(version string) {
+		probes = append(probes, versionProbe{"agy", []string{env.AgyPath}, func(_, version string) {
 			env.AgyVersion = agyVersion(version)
 		}})
 	}
-	versions := make([]string, len(probes))
-	failures := make([]error, len(probes))
+	outcomes := make([]probeOutcome, len(probes))
 	var wg sync.WaitGroup
 	for i := range probes {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			versions[i], failures[i] = toolVersion(ctx, probes[i].path, env.Env)
+			outcomes[i] = probeVersions(ctx, probes[i].paths, env.Env)
 		}(i)
 	}
 	wg.Wait()
 	for i, probe := range probes {
-		if failures[i] != nil {
-			env.Warnings = append(env.Warnings, probe.label+" --version: "+failures[i].Error())
+		if outcomes[i].err != nil {
+			env.Warnings = append(env.Warnings, probe.label+" --version: "+outcomes[i].err.Error())
 			continue
 		}
-		probe.apply(versions[i])
+		probe.apply(outcomes[i].path, outcomes[i].version)
 	}
 	return env
+}
+
+// commandCodeCandidatePaths returns the command-code executables worth
+// probing. The official package installs both "command-code" and
+// "commandcode" bin aliases, and a machine can have copies in several
+// prefixes (Homebrew, npm/nvm global). Scanning every PATH directory finds
+// them; unique resolved targets and shell/PATH order keep ties stable. An
+// explicit path override is used alone and never replaced.
+func commandCodeCandidatePaths(env Environment, pinned bool) []string {
+	if pinned {
+		if env.CommandCodePath == "" {
+			return nil
+		}
+		return []string{env.CommandCodePath}
+	}
+	var paths []string
+	seen := make(map[string]bool)
+	add := func(candidate string) {
+		if candidate == "" {
+			return
+		}
+		if err := checkExecutable(candidate); err != nil {
+			return
+		}
+		key, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			key = candidate
+		}
+		key = filepath.Clean(key)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		paths = append(paths, filepath.Clean(candidate))
+	}
+	add(env.CommandCodePath)
+	for _, dir := range filepath.SplitList(env.Path) {
+		if dir == "" {
+			continue
+		}
+		for _, name := range []string{"command-code", "commandcode"} {
+			for _, candidate := range executableNames(dir, name) {
+				add(candidate)
+			}
+		}
+	}
+	return paths
+}
+
+// probeOutcome is the version answer for the selected executable path.
+// When several candidates are probed, the highest valid semver wins and the
+// first path keeps the tie for equal or unparseable versions.
+type probeOutcome struct {
+	path    string
+	version string
+	err     error
+}
+
+func probeVersions(ctx context.Context, paths []string, env []string) probeOutcome {
+	if len(paths) == 0 {
+		return probeOutcome{err: errors.New("no executable")}
+	}
+	if len(paths) == 1 {
+		version, err := toolVersion(ctx, paths[0], env)
+		return probeOutcome{path: paths[0], version: version, err: err}
+	}
+	outcomes := make([]probeOutcome, len(paths))
+	var wg sync.WaitGroup
+	for i, path := range paths {
+		wg.Add(1)
+		go func(i int, path string) {
+			defer wg.Done()
+			version, err := toolVersion(ctx, path, env)
+			outcomes[i] = probeOutcome{path: path, version: version, err: err}
+		}(i, path)
+	}
+	wg.Wait()
+	best := -1
+	bestValid := false
+	for i, outcome := range outcomes {
+		if outcome.err != nil {
+			continue
+		}
+		valid := updatecheck.ValidVersion(outcome.version)
+		if best < 0 {
+			best, bestValid = i, valid
+			continue
+		}
+		switch {
+		case valid && !bestValid:
+			best, bestValid = i, true
+		case valid && bestValid && updatecheck.CompareVersions(outcome.version, outcomes[best].version) > 0:
+			best = i
+		}
+	}
+	if best >= 0 {
+		return outcomes[best]
+	}
+	return outcomes[0]
 }
 
 func resolveShell(requested string) (shell, warning string) {

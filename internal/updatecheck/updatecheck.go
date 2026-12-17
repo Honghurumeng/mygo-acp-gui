@@ -216,6 +216,13 @@ func latestVersion(ctx context.Context, client *http.Client, registry, pkg strin
 	return version, nil
 }
 
+// ValidVersion reports whether text is a semantic version that
+// CompareVersions can parse and compare.
+func ValidVersion(text string) bool {
+	_, ok := parseVersion(text)
+	return ok
+}
+
 // CompareVersions compares two semantic versions, returning -1 when a is
 // older, 0 when they are equal and 1 when a is newer. A leading v, a missing
 // patch component and build metadata are accepted. Pre-release identifiers
