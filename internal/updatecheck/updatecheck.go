@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 // DefaultRegistry is the npm registry the update check reads. A Checker can
@@ -86,7 +88,10 @@ func (c Checker) Check(ctx context.Context, targets []Target) map[string]Result 
 	}
 	client := c.Client
 	if client == nil {
-		client = &http.Client{Timeout: requestTimeout}
+		client = &http.Client{
+			Timeout:   requestTimeout,
+			Transport: netproxy.Transport(),
+		}
 	}
 	registry := strings.TrimSpace(c.RegistryURL)
 	if registry == "" {

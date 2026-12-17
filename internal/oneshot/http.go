@@ -8,11 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
-// Share the standard connection pool, but never forward credentials through a
-// redirect, even on the same origin (including custom Anthropic/Gemini headers).
+// Share the standard connection pool, but follow the system proxy settings
+// and never forward credentials through a redirect, even on the same origin
+// (including custom Anthropic/Gemini headers).
 var nativeClient = http.Client{
+	Transport: netproxy.Transport(),
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	},

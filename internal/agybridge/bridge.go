@@ -31,6 +31,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 // Protocol names the endpoint's wire format.
@@ -188,7 +190,13 @@ func normalizeConfig(config Config) (Config, error) {
 	config.Models = normalizeModels(config.Models)
 	config.Reasoning = normalizeReasoning(config.Reasoning)
 	if config.HTTPClient == nil {
-		config.HTTPClient = &http.Client{Timeout: requestTimeout}
+		// Follow the system proxy (PAC or manual settings on macOS, including
+		// Clash and similar local proxies) like the app's web view does;
+		// proxy environment variables and loopback bypass still apply.
+		config.HTTPClient = &http.Client{
+			Timeout:   requestTimeout,
+			Transport: netproxy.Transport(),
+		}
 	}
 	if config.KeepAliveInterval <= 0 {
 		config.KeepAliveInterval = defaultKeepAlive

@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 // PostTimeout bounds one webhook post. A slow endpoint must not queue the
@@ -218,7 +220,8 @@ func Send(ctx context.Context, client *http.Client, address, secret string, msg 
 		// A webhook address never redirects; following one would post the
 		// message (and the signature) to wherever it points.
 		client = &http.Client{
-			Timeout: PostTimeout,
+			Timeout:   PostTimeout,
+			Transport: netproxy.Transport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

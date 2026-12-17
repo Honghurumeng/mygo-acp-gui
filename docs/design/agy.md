@@ -152,6 +152,14 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   请求持有独立的配置快照，正在执行的请求继续完成，后续请求使用新配置。关闭供应商只改变
   新进程的启动参数，保留这一个监听供已有进程使用；切换协议或清空模型列表仍使用同一个桥，退出时统一关闭。
   agy 进程的 env 变量与 `agy-provider.env` 都写桥地址，两条路径一致。
+- **系统代理**：桥和 **Fetch models** 的默认 HTTP 客户端使用 MyGo 的
+  `netproxy.Transport()`：设置了 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` /
+  `NO_PROXY`（大小写均可）时按环境变量，否则按系统代理设置（macOS 通过 CFNetwork
+  读取手动 HTTP/HTTPS/SOCKS 代理、PAC 和绕过列表），回环地址直连，系统代理答案缓存
+  5 秒。这样 Clash 等只配置了系统代理/PAC 的环境下，获取模型列表和桥的上游请求
+  不会再绕过代理直连（例如可避免 DNS 返回失效 IP 时的 `remote error: tls:
+  handshake failure`）。应用自己的其余出站请求（一次性任务、更新检查、飞书 Webhook）
+  也使用同一 transport。
 - **请求侧清洗**：agy 每次都发 `labels`（`client`、`goog-originating-*`）和
   `generationConfig.thinkingConfig`，翻译库 strict 模式会直接报
   `unsupported field ...`；桥只保留 `contents` / `systemInstruction` / `generationConfig` /

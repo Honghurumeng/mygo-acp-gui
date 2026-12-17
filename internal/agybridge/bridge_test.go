@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 // fakeEndpoint is an OpenAI-compatible endpoint the tests point the bridge at.
@@ -979,6 +981,20 @@ func TestListModelsReadsEndpointCatalog(t *testing.T) {
 	}
 	if len(models) != 2 || models[0] != "alpha" || models[1] != "zeta" {
 		t.Fatalf("models = %v", models)
+	}
+}
+
+// The default upstream client must follow the system's proxy settings (and
+// proxy environment overrides), as the app's web view does. Otherwise model
+// list fetches and bridged turns bypass a local proxy and fail on endpoints
+// whose DNS or TLS only work through it.
+func TestDefaultHTTPClientUsesSystemProxy(t *testing.T) {
+	config, err := normalizeConfig(Config{Protocol: ProtocolGemini, BaseURL: "https://example.test/v1beta"})
+	if err != nil {
+		t.Fatalf("normalizeConfig: %v", err)
+	}
+	if config.HTTPClient == nil || config.HTTPClient.Transport != netproxy.Transport() {
+		t.Fatalf("default client transport must be netproxy.Transport()")
 	}
 }
 
