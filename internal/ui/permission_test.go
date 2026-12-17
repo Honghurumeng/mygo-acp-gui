@@ -128,6 +128,8 @@ func TestAutoApproveOption(t *testing.T) {
 	agyOff := &Chat{Agent: agent.LaunchSpec{ID: agent.AgyID}, AutoApprove: false}
 	openCodeOn := &Chat{Agent: agent.LaunchSpec{ID: agent.OpenCodeID}, AutoApprove: true}
 	openCodeOff := &Chat{Agent: agent.LaunchSpec{ID: agent.OpenCodeID}, AutoApprove: false}
+	commandCodeOn := &Chat{Agent: agent.LaunchSpec{ID: agent.CommandCodeID}, AutoApprove: true}
+	commandCodeOff := &Chat{Agent: agent.LaunchSpec{ID: agent.CommandCodeID}, AutoApprove: false}
 	piOn := &Chat{Agent: agent.LaunchSpec{ID: agent.PiID}, AutoApprove: true}
 
 	t.Run("prefers allow_once over allow_always", func(t *testing.T) {
@@ -138,7 +140,7 @@ func TestAutoApproveOption(t *testing.T) {
 				{OptionID: "reject", Name: "Reject", Kind: "reject_once"},
 			},
 		}
-		for _, chat := range []*Chat{agyOn, openCodeOn} {
+		for _, chat := range []*Chat{agyOn, openCodeOn, commandCodeOn} {
 			if got, ok := autoApproveOption(chat, req); !ok || got != "once" {
 				t.Fatalf("%s autoApproveOption = (%q, %v), want (once, true)", chat.Agent.ID, got, ok)
 			}
@@ -190,7 +192,7 @@ func TestAutoApproveOption(t *testing.T) {
 				{OptionID: "once", Name: "Allow once", Kind: "allow_once"},
 			},
 		}
-		for _, chat := range []*Chat{agyOff, openCodeOff} {
+		for _, chat := range []*Chat{agyOff, openCodeOff, commandCodeOff} {
 			if got, ok := autoApproveOption(chat, req); ok || got != "" {
 				t.Fatalf("disabled %s auto-approved: (%q, %v)", chat.Agent.ID, got, ok)
 			}
@@ -227,17 +229,32 @@ func TestAutoApproveChipForSupportedAgents(t *testing.T) {
 		t.Fatalf("auto-approve switch shown for pi; texts: %q", tt.Texts())
 	}
 
-	// Command Code and Codex still hide it.
-	for _, index := range []int{1, 2} {
-		current(app).Agent = app.Agents[index]
-		tt.Frame()
-		if tt.HasText("Auto-approve") {
-			t.Fatalf("auto-approve switch shown for %s; texts: %q", app.Agents[index].ID, tt.Texts())
-		}
+	// Codex still hides it.
+	current(app).Agent = app.Agents[2]
+	tt.Frame()
+	if tt.HasText("Auto-approve") {
+		t.Fatalf("auto-approve switch shown for %s; texts: %q", app.Agents[2].ID, tt.Texts())
+	}
+
+	// Command Code shows it too, with its own remembered value.
+	commandCodeChat := current(app)
+	commandCodeChat.Agent = app.Agents[1]
+	tt.Frame()
+	if _, ok := tt.Find("Auto-approve permissions: Off"); !ok {
+		t.Fatalf("auto-approve switch missing for command-code; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !commandCodeChat.AutoApprove || !app.lastSelections[agent.CommandCodeID].AutoApprove {
+		t.Fatal("command-code auto-approve was not enabled or remembered")
 	}
 
 	// Antigravity shows it, off by default, aligned with composerControlHeight.
-	current(app).Agent = app.Agents[3]
+	chat := current(app)
+	chat.Agent = app.Agents[3]
+	chat.AutoApprove = false
 	tt.Frame()
 	chip, ok := tt.Find("Auto-approve permissions: Off")
 	if !ok {
@@ -260,7 +277,7 @@ func TestAutoApproveChipForSupportedAgents(t *testing.T) {
 	}
 
 	// OpenCode shows the switch too, with its own remembered value.
-	chat := current(app)
+	chat = current(app)
 	chat.Agent = app.Agents[4]
 	chat.AutoApprove = false
 	tt.Frame()
@@ -277,6 +294,9 @@ func TestAutoApproveChipForSupportedAgents(t *testing.T) {
 	if !app.lastSelections[agent.AgyID].AutoApprove {
 		t.Fatal("enabling opencode auto-approve cleared the agy selection")
 	}
+	if !app.lastSelections[agent.CommandCodeID].AutoApprove {
+		t.Fatal("enabling opencode auto-approve cleared the command-code selection")
+	}
 
 	// Chinese UI shows localized label.
 	i18n.Set(i18n.Chinese)
@@ -289,63 +309,71 @@ func TestAutoApproveChipForSupportedAgents(t *testing.T) {
 	}
 }
 
-func TestAgyAutoApproveSettlesPermissionWithoutDialog(t *testing.T) {
-	app, tt := newFakeApp(t)
-	notes := recordNotifications(app)
-	app.Agents[0].ID = agent.AgyID
-	app.Agents[0].Name = "Antigravity"
-	chat := current(app)
-	chat.Agent = app.Agents[0]
-	tt.Frame()
+func TestAutoApproveSettlesPermissionWithoutDialog(t *testing.T) {
+	for _, spec := range []agent.LaunchSpec{
+		{ID: agent.AgyID, Name: "Antigravity"},
+		{ID: agent.CommandCodeID, Name: "Command Code"},
+	} {
+		spec := spec
+		t.Run(spec.ID, func(t *testing.T) {
+			app, tt := newFakeApp(t)
+			notes := recordNotifications(app)
+			app.Agents[0].ID = spec.ID
+			app.Agents[0].Name = spec.Name
+			chat := current(app)
+			chat.Agent = app.Agents[0]
+			tt.Frame()
 
-	// Enable auto-approve through the composer switch.
-	if err := tt.Click("Auto-approve permissions: Off"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !chat.AutoApprove {
-		t.Fatal("AutoApprove not enabled")
-	}
+			// Enable auto-approve through the composer switch.
+			if err := tt.Click("Auto-approve permissions: Off"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if !chat.AutoApprove {
+				t.Fatal("AutoApprove not enabled")
+			}
 
-	// Trigger a permission request: it must settle automatically with allow_once.
-	chat.Input = "/permission"
-	tt.Frame()
-	if err := tt.Click("Send"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, app, tt, func() bool {
-		return !chat.Streaming && lastAssistantHas(app, "permission granted")
-	})
-	if app.Permission != nil || app.PermissionOpen {
-		t.Fatalf("permission dialog stayed open: %+v", app.Permission)
-	}
-	if chat.Attention {
-		t.Error("auto-approved permission set attention flag")
-	}
-	for _, note := range *notes {
-		if note.Kind == notificationPermission {
-			t.Errorf("auto-approved permission sent a permission notification: %+v", note)
-		}
-	}
+			// Trigger a permission request: it must settle automatically with allow_once.
+			chat.Input = "/permission"
+			tt.Frame()
+			if err := tt.Click("Send"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, app, tt, func() bool {
+				return !chat.Streaming && lastAssistantHas(app, "permission granted")
+			})
+			if app.Permission != nil || app.PermissionOpen {
+				t.Fatalf("permission dialog stayed open: %+v", app.Permission)
+			}
+			if chat.Attention {
+				t.Error("auto-approved permission set attention flag")
+			}
+			for _, note := range *notes {
+				if note.Kind == notificationPermission {
+					t.Errorf("auto-approved permission sent a permission notification: %+v", note)
+				}
+			}
 
-	// Turn auto-approve back off: the next permission request opens the dialog again.
-	if err := tt.Click("Auto-approve permissions: On"); err != nil {
-		t.Fatal(err)
+			// Turn auto-approve back off: the next permission request opens the dialog again.
+			if err := tt.Click("Auto-approve permissions: On"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			chat.Input = "/permission"
+			tt.Frame()
+			if err := tt.Click("Send"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, app, tt, func() bool { return app.Permission != nil && app.PermissionOpen })
+			tt.Frame()
+			if err := tt.Click("Allow once"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, app, tt, func() bool {
+				return !chat.Streaming && app.Permission == nil
+			})
+		})
 	}
-	tt.Frame()
-	chat.Input = "/permission"
-	tt.Frame()
-	if err := tt.Click("Send"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, app, tt, func() bool { return app.Permission != nil && app.PermissionOpen })
-	tt.Frame()
-	if err := tt.Click("Allow once"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, app, tt, func() bool {
-		return !chat.Streaming && app.Permission == nil
-	})
 }
 
 func TestAgyAutoApproveSettlesQueuedPermissionWhenEnabled(t *testing.T) {
@@ -390,6 +418,7 @@ func TestAutoApprovePersistsAcrossRestart(t *testing.T) {
 	for _, spec := range []agent.LaunchSpec{
 		{ID: agent.AgyID, Name: "Antigravity"},
 		{ID: agent.OpenCodeID, Name: "OpenCode"},
+		{ID: agent.CommandCodeID, Name: "Command Code"},
 	} {
 		spec := spec
 		t.Run(spec.ID, func(t *testing.T) {

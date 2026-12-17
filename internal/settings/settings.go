@@ -206,7 +206,8 @@ type Selection struct {
 	SubagentModel    string `json:"subagentModel,omitempty"`
 	SubagentThinking string `json:"subagentThinking,omitempty"`
 	// AutoApprove automatically approves permission requests for Antigravity
-	// (agy) and OpenCode chats instead of opening the permission dialog.
+	// (agy), OpenCode and Command Code chats instead of opening the permission
+	// dialog.
 	AutoApprove bool `json:"autoApprove,omitempty"`
 }
 

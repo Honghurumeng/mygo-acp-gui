@@ -142,7 +142,8 @@ type Chat struct {
 	SubagentProvider string
 
 	// AutoApprove automatically approves permission requests for an
-	// Antigravity or OpenCode chat instead of opening the permission dialog.
+	// Antigravity, OpenCode or Command Code chat instead of opening the
+	// permission dialog.
 	AutoApprove bool
 
 	// PendingConfig holds config choices made while this chat is still a

@@ -327,11 +327,11 @@ func toolTitleAddsInfo(title, description string) bool {
 }
 
 // autoApproveSupported reports whether an agent's composer offers the
-// client-side auto-approve switch. Antigravity and OpenCode send permission
-// requests over ACP without a session mode that already grants everything, so
-// the switch can answer those requests for the user.
+// client-side auto-approve switch. Antigravity, OpenCode and Command Code
+// send permission requests over ACP and keep the switch answer purely on the
+// client, so turning it off restores prompts immediately.
 func autoApproveSupported(agentID string) bool {
-	return agentID == agent.AgyID || agentID == agent.OpenCodeID
+	return agentID == agent.AgyID || agentID == agent.OpenCodeID || agentID == agent.CommandCodeID
 }
 
 // autoApproveOption returns the permission option to pick automatically when

@@ -77,6 +77,20 @@ Command Code 是用户自备的 CLI，应用只定位已有安装，不安装、
 
 `toolCall.rawInput.description`（如 `shell_command` 的 5–10 词说明）作为弹窗主标题；`title`（`Shell: <command>`）降为次行，完整入参仍在 JSON 块中。
 
+### 权限与自动确认
+
+Command Code 和 Antigravity、OpenCode 共用客户端侧的「自动确认 / Auto-approve」开关：
+
+- 选中 Command Code 时，composer 操作行显示同一紧凑开关；选择记入
+  `lastSelections.command-code.autoApprove`，切换会话或重启后保留。
+- 开启后，权限请求在进入弹窗队列前自动回 `allow_once`；没有 `allow_once` 时退回
+  第一个其它 `allow` 选项。不弹窗、不发权限通知、不点亮侧栏 `!`。
+- 没有 allow 选项的请求仍然手动处理；`ask_user_question` 永不自动确认，继续走
+  composer 上方的独立问答面板。
+- 开启时已经排队的权限请求会立即结算；关闭后下一条请求恢复手动确认。
+- 只改变客户端的应答方式，不修改 Command Code 的 mode（如 `auto-accept` / `bypass`）
+  或 agent 侧 always-allow 规则，所以关闭开关后不会留下永久放行。
+
 ### stderr
 
 Command Code 会向 stderr 写 `[acp] ...` 日志，也会打印它自己看到的请求/响应 JSON。应用单独收集 stderr，不把它当协议输出；只有 stdout 的 NDJSON 是 ACP。stderr 同时写入 `logs/command-code.log`（1 MiB 滚动）。
