@@ -172,26 +172,29 @@ function splitModel(label: string): ChildModel {
 }
 
 /**
- * The model and reasoning effort the ACP GUI pinned for child runs, as pi's
- * `provider/id` pattern and a pi thinking level. The file is re-read on every
+ * The model and reasoning effort the ACP GUI chose for child runs, as pi's
+ * `provider/id` pattern and a pi thinking level. `bound` says the GUI handed
+ * this conversation a state file path: from then on the composer's choice is
+ * the user's decision, and "inherit" is a decision too (the child must follow
+ * the parent model, not the model argument). The file is re-read on every
  * call because the user can change the pick while the conversation runs; a
- * missing, unreadable or malformed file means the child inherits both, as it
- * did before the picker existed.
+ * missing, unreadable or malformed file still means inherit.
  */
-function pinnedState(): { model: string; thinking: string } {
-	const empty = { model: "", thinking: "" };
+function pinnedState(): { bound: boolean; model: string; thinking: string } {
 	const path = (process.env[STATE_ENV] ?? "").trim();
-	if (!path) return empty;
+	if (!path) return { bound: false, model: "", thinking: "" };
+	const inherit = { bound: true, model: "", thinking: "" };
 	try {
 		const raw = readFileSync(path, "utf-8");
-		if (raw.length > MAX_STATE_CHARS) return empty;
+		if (raw.length > MAX_STATE_CHARS) return inherit;
 		const state = JSON.parse(raw) as { model?: unknown; thinking?: unknown };
 		return {
+			bound: true,
 			model: typeof state.model === "string" ? state.model.trim() : "",
 			thinking: typeof state.thinking === "string" ? state.thinking.trim() : "",
 		};
 	} catch {
-		return empty;
+		return inherit;
 	}
 }
 
@@ -343,7 +346,7 @@ export default function (pi: ExtensionAPI): void {
 			"Use it for long, independent work that would otherwise fill the parent context,",
 			"or to get a second pass from a fresh context. The child cannot ask questions,",
 			"so the task must contain everything it needs: goal, scope, constraints, done criteria.",
-			"ACP GUI may pin the child's model and reasoning effort in its composer; those picks win over the model argument.",
+			"ACP GUI sets the child's model and reasoning effort in its composer: inherit follows the parent's current model and effort, a pick overrides it, and either choice wins over the model argument.",
 		].join(" "),
 		promptSnippet:
 			"Delegate a self-contained task to an isolated child pi and receive its summary",
@@ -364,7 +367,7 @@ export default function (pi: ExtensionAPI): void {
 			model: Type.Optional(
 				Type.String({
 					description:
-						"Model pattern for the child. Default: the parent's active model, unless ACP GUI pinned one in its composer.",
+						"Model pattern for the child. Default: the parent's active model. Under ACP GUI the composer's setting (inherit or a pinned model) is the user's choice and always wins, so this argument is ignored there.",
 				}),
 			),
 		}),
@@ -381,15 +384,19 @@ export default function (pi: ExtensionAPI): void {
 			const id = AGENT_ID_PREFIX + randomUUID();
 			const startedAt = Date.now();
 			// The child inherits the parent's thinking level and model unless the
-			// caller asks for another model; report what it actually runs with so
-			// the panel can show the child's provider, model and effort. A model or
-			// effort pinned in the GUI wins over both: they are the user's settings
-			// for every child, and letting a call override them would make the pick
-			// unreliable.
+			// GUI composer chose otherwise; report what it actually runs with so
+			// the panel can show the child's provider, model and effort. In a GUI
+			// conversation the composer's choice is the user's decision, and
+			// "inherit" is one of the choices: the child follows the parent model
+			// and the model argument must not override it. Only when no GUI state
+			// is bound (another ACP client, an older GUI) may a call ask for a
+			// different model.
 			const pinned = pinnedState();
 			const thinking = pinned.thinking || (typeof ctx.thinkingLevel === "string" ? ctx.thinkingLevel : "");
-			const requestedModel =
-				pinned.model || input.model?.trim() || (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
+			const parentModel = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+			const requestedModel = pinned.bound
+				? pinned.model || parentModel
+				: input.model?.trim() || parentModel;
 			const childModelInfo = (label: string): ChildModel => ({ thinking, ...splitModel(label) });
 			// Which parent round dispatched this worker, so the Agents row can
 			// say where in the conversation it came from.

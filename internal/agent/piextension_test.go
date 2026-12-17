@@ -222,15 +222,11 @@ func TestWritePiSubagentState(t *testing.T) {
 	}
 }
 
-// The extension used to cap the parent result at 40k chars and the panel
-// task/result at 8k. Run the real extension against a fake child pi NDJSON
-// stream and verify the whole task and >40k result reach both the parent and
-// the panel records while live progress stays bounded.
-func TestPiSubagentExtensionPassesLongContentWhole(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed")
-	}
+// prepareSubagentHarness writes the installed extension and a stub typebox
+// module into a temp dir, so the Node harness can import the real extension
+// without a full pi install.
+func prepareSubagentHarness(t *testing.T) (string, string) {
+	t.Helper()
 	dir := t.TempDir()
 	extension := filepath.Join(dir, piSubagentFileName)
 	if err := os.WriteFile(extension, piSubagentSource, 0o644); err != nil {
@@ -246,31 +242,152 @@ func TestPiSubagentExtensionPassesLongContentWhole(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(typeboxDir, "index.js"), []byte(`export const Type = { Object: (s) => s, String: (o) => o, Optional: (o) => o };`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return dir, extension
+}
 
+func runNodeHarness(t *testing.T, dir string, env []string, name string) []byte {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
 	}
-	harness := filepath.Join(filepath.Dir(file), "testdata", "pi_subagent_harness.mjs")
+	harness := filepath.Join(filepath.Dir(file), "testdata", name)
 	if _, err := os.Stat(harness); err != nil {
-		t.Fatalf("subagent harness: %v", err)
+		t.Fatalf("harness %s: %v", name, err)
 	}
 	cmd := exec.Command(node, harness)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"PI_SUBAGENT_TEST_EXTENSION="+extension,
-		"PI_SUBAGENT_TEST_RESULT_CHARS=45000",
-	)
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 77 {
 			t.Skipf("node cannot load TypeScript extensions: %s", out)
 		}
-		t.Fatalf("subagent extension harness failed: %v\n%s", err, out)
+		t.Fatalf("harness %s failed: %v\n%s", name, err, out)
 	}
 	if !strings.Contains(string(out), `"ok":true`) {
-		t.Fatalf("subagent extension harness did not report success:\n%s", out)
+		t.Fatalf("harness %s did not report success:\n%s", name, out)
 	}
+	return out
+}
+
+// The extension used to cap the parent result at 40k chars and the panel
+// task/result at 8k. Run the real extension against a fake child pi NDJSON
+// stream and verify the whole task and >40k result reach both the parent and
+// the panel records while live progress stays bounded.
+func TestPiSubagentExtensionPassesLongContentWhole(t *testing.T) {
+	dir, extension := prepareSubagentHarness(t)
+	runNodeHarness(t, dir, []string{
+		"PI_SUBAGENT_TEST_EXTENSION=" + extension,
+		"PI_SUBAGENT_TEST_RESULT_CHARS=45000",
+	}, "pi_subagent_harness.mjs")
+}
+
+// Inherit is one of the composer's choices, not "no choice": once the GUI
+// bound a state file the child must follow the parent's current model and the
+// model argument must not override it. Only without a bound state file (other
+// ACP clients, an older GUI) does the model argument remain a fallback.
+func TestPiSubagentModelChoicePrecedence(t *testing.T) {
+	cases := []struct {
+		name      string
+		bound     bool
+		state     string
+		modelArg  string
+		wantModel string
+		wantThink string
+	}{
+		{
+			name:      "inherit bound ignores model argument",
+			bound:     true,
+			modelArg:  "override/x",
+			wantModel: "fake/parent",
+			wantThink: "low",
+		},
+		{
+			name:      "pinned model and thinking",
+			bound:     true,
+			state:     `{"model":"demo/large","thinking":"high"}`,
+			modelArg:  "override/x",
+			wantModel: "demo/large",
+			wantThink: "high",
+		},
+		{
+			name:      "pinned model inherits thinking",
+			bound:     true,
+			state:     `{"model":"demo/large"}`,
+			modelArg:  "override/x",
+			wantModel: "demo/large",
+			wantThink: "low",
+		},
+		{
+			name:      "malformed state still inherits",
+			bound:     true,
+			state:     `{broken`,
+			modelArg:  "override/x",
+			wantModel: "fake/parent",
+			wantThink: "low",
+		},
+		{
+			name:      "unbound falls back to model argument",
+			modelArg:  "override/x",
+			wantModel: "override/x",
+			wantThink: "low",
+		},
+		{
+			name:      "unbound without argument inherits",
+			wantModel: "fake/parent",
+			wantThink: "low",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, extension := prepareSubagentHarness(t)
+			argsFile := filepath.Join(dir, "args.json")
+			statePath := filepath.Join(dir, "state.json")
+			if tc.bound && tc.state != "" {
+				if err := os.WriteFile(statePath, []byte(tc.state), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			boundPath := ""
+			if tc.bound {
+				boundPath = statePath
+			}
+			out := runNodeHarness(t, dir, []string{
+				"PI_SUBAGENT_TEST_EXTENSION=" + extension,
+				"PI_SUBAGENT_TEST_ARGS_FILE=" + argsFile,
+				"PI_SUBAGENT_TEST_STATE_PATH=" + boundPath,
+				"PI_SUBAGENT_TEST_MODEL_ARG=" + tc.modelArg,
+			}, "pi_subagent_model_harness.mjs")
+
+			lines := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
+			var parsed struct {
+				Args []string `json:"args"`
+			}
+			if err := json.Unmarshal(lines[len(lines)-1], &parsed); err != nil {
+				t.Fatalf("parse harness output: %v\n%s", err, out)
+			}
+			if got := flagValue(parsed.Args, "--model"); got != tc.wantModel {
+				t.Errorf("--model = %q, want %q (args: %v)", got, tc.wantModel, parsed.Args)
+			}
+			if got := flagValue(parsed.Args, "--thinking"); got != tc.wantThink {
+				t.Errorf("--thinking = %q, want %q (args: %v)", got, tc.wantThink, parsed.Args)
+			}
+		})
+	}
+}
+
+func flagValue(args []string, flag string) string {
+	for i, arg := range args {
+		if arg == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 func TestInstallPiTPSExtensionWritesManagedFile(t *testing.T) {

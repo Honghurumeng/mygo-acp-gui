@@ -52,7 +52,7 @@ if (process.env.PI_ACP !== "1") return;
 | `task` | 是 | 完整任务：目标、范围、约束、完成标准。子进程看不到父会话上下文 |
 | `title` | 否 | Agents 面板里的短标签，默认取任务首行 |
 | `tools` | 否 | 子进程工具子集，默认 `read,grep,find,ls,bash`；白名单另含 `edit,write` |
-| `model` | 否 | 子进程模型 pattern；默认继承父会话的 `provider/id`，但 composer 里钉住子代理模型/推理强度时以那个选择为准（见下文「子代理模型选择器」） |
+| `model` | 否 | 子进程模型 pattern；仅在未绑定 GUI 状态文件（其他 ACP 客户端或旧版 GUI）时生效。ACP GUI 会话以 composer 的选择为准：继承父会话当前 `provider/id` 或使用钉住的模型，这个参数一律忽略（见下文「子代理模型选择器」） |
 
 子进程命令：
 
@@ -88,16 +88,16 @@ pi --mode json -p --no-session -ne --tools <list> [--model provider/id] [--think
 
 1. Connect 时（`internal/ui/session.go`）把 `<temp>/acp-gui-subagent-*/chat-<chatID>.json` 写一份，并把 `PI_ACP_SUBAGENT_STATE=<path>` 追加进本会话 pi 进程的 `LaunchSpec.Env`（复制切片，不改发现缓存的 spec）。
 2. pi-acp 用 `{...process.env, PI_ACP: '1'}` 启动 pi（`src/pi-rpc/process.ts`），环境变量自然继承到跑扩展的那一层。
-3. 扩展在每次 `execute` 里读这个文件（`pinnedState()`，上限 4k 字符），读到 `{"model":"provider/id","thinking":"high"}` 就把有值的字段用作 `--model` / `--thinking`（两半可以只写一个）。
+3. 扩展在每次 `execute` 里读这个文件（`pinnedState()`，上限 4k 字符），读到 `{"model":"provider/id","thinking":"high"}` 就把有值的字段用作 `--model` / `--thinking`（两半可以只写一个）。**只要环境变量 `PI_ACP_SUBAGENT_STATE` 存在（哪怕状态文件不存在）就视为 GUI 已作出选择**：`inherit` 也是用户选择，子进程必须跟随父会话当前模型与强度，工具 `model` 参数被忽略。
 
 文件按会话隔离（每个 chat 一个路径），所以两个 pi 会话可以同时用不同的子代理模型；OpenCode 那种共享进程不涉及（pi 每会话独立进程）。
 
-**优先级**：模型是 composer 选择 > 工具 `model` 参数 > 父会话当前 `provider/id`；推理强度是 composer 选择 > 父会话的 `ctx.thinkingLevel`。composer 的选择是用户的成本/质量设置，允许模型自己覆盖会让它变得不可靠，所以钉住时工具参数被忽略（工具描述里也写明了）。两半独立继承，可以只钉模型、只钉强度，或都钉。
+**优先级**：ACP GUI 会话里 composer 的选择就是用户的决定，**继承（`inherit`）和钉住具体模型一样是用户选择**，工具 `model` 参数不能覆盖：模型在钉住时用 `provider/id`，未钉住时用父会话调用那一刻的 `ctx.model`（`provider/id`）；推理强度在钉住时用所选档位，未钉住时跟随父会话的 `ctx.thinkingLevel`。扩展根据 `PI_ACP_SUBAGENT_STATE` 是否已设置判断 GUI 是否绑定了状态通道——已设置时缺失/损坏的状态文件一律按继承处理且仍压过工具参数；未设置时（其他 ACP 客户端或旧版 GUI）才退回 工具 `model` 参数 > 父会话当前 `provider/id`。两半独立继承，可以只钉模型、只钉强度，或都钉。
 
 **生命周期与失败处理**：
 
 - 状态文件只是运行时数据，目录用 `os.MkdirTemp` 建一次，应用退出时整目录删除，关闭标签时删掉自己的文件；选择本身存在 `settings.json` 的 `lastSelections.pi.subagentModel` / `subagentThinking`（见 `docs/design/features.md` 的持久化段落），重启后新草稿沿用它。
-- 写入是同目录临时文件 + rename，工具调用不会读到半个 JSON；文件缺失、内容损坏、超过上限或环境变量不存在都按「继承父模型」处理，所以终端里的 pi、旧版本、临时目录不可写都不会坏掉功能，只是没有钉住。
+- 写入是同目录临时文件 + rename，工具调用不会读到半个 JSON；文件缺失、内容损坏或超过上限按「继承父模型」处理。环境变量不存在（旧版 GUI 或别的 ACP 客户端）同样继承，但这时不锁定选择，工具 `model` 参数仍是回退（终端里的 pi 由 `PI_ACP` 门禁挡住、根本不加载扩展）。所以临时目录不可写只会退化成继承，不会坏掉功能。
 - 钉住的模型如果已被移除（取消订阅、改配置），GUI 不自动换模型也不清除选择：子进程的 `--model` 会失败，错误出现在 Agents 行与详情弹窗里，重新选一个即可。只在列表里才生效会让“先选好、后登录”这类用法静默失效。
 - 写失败只写 pi 的 agent 日志（`[subagent] …`），不阻塞连接。
 - 切换 agent 时 `clearDraftConfig` 清掉内存里的选择，再由新 agent 的上次选择填回；非 pi 的 agent 不会写入这个字段。
@@ -113,7 +113,7 @@ pi-acp 未安装的情况下没有 `src/pi-extension.ts` 那个桥，所以扩�
 | `acp:subagents` | `{id, type, description, status, task, provider?, model?, thinking?, parentTurn?, tokens?, inputTokens?, …}`，状态 `started` / `completed` / `failed` / `aborted` | 开始、结束；token 只在结束那条带 |
 | `subagents:record` | `{id, type, description, status, task, result?, error?, startedAt, completedAt, provider?, model?, thinking?, parentTurn?, tokens?, …}` | 结束（供详情弹窗、耗时与用量） |
 
-`provider` / `model` / `thinking` 是子进程实际使用的供应商、模型 id 和推理强度：模型取 composer 里钉住的选择，没有时取 `model` 参数，再退回父会话当前 `provider/model`；`thinking` 取 composer 钉住的强度，没有时继承父会话的 `ctx.thinkingLevel`（这时子进程和父进程用同一个 `--thinking`）。子进程 `message_end` 里报出真实模型时再覆盖，任一为空就不写进 entry。
+`provider` / `model` / `thinking` 是子进程实际使用的供应商、模型 id 和推理强度：模型取 composer 里钉住的选择，没有时用父会话当前 `provider/model`（GUI 已绑定状态通道时忽略 `model` 参数，未绑定时才退回 `model` 参数）；`thinking` 取 composer 钉住的强度，没有时继承父会话的 `ctx.thinkingLevel`（这时子进程和父进程用同一个 `--thinking`）。子进程 `message_end` 里报出真实模型时再覆盖，任一为空就不写进 entry。
 
 `tokens` 是子进程整次运行的累计总量，其余是拆开的计数器；计数器只在大于 0 时写入，行上就只画有值的段。累计来自子进程 stdout 的每条 assistant `message_end` 的 `usage`（`totalTokens` 优先，回退 `input+output+cacheRead+cacheWrite`，与 pi-ai / pi-acp 的口径一致），但**只在结束那条 entry 里上报**——运行中的行不显示用量，避免因个别 provider 的 usage 延迟归零而跳动（工具卡片里的 `onUpdate` 仍逐条流式显示子代理文本）。pi-acp 的 `mergeSubagent` 对「后来的记录缺这个字段」做保留。
 
@@ -175,7 +175,7 @@ GUI 侧：`internal/session/events.go` 把 `subagent` 解析成 `PlanAgent`；Ag
 
 ## 测试
 
-- 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历；`TestPiSubagentExtensionPassesLongContentWhole` 用 `testdata/pi_subagent_harness.mjs` 跑真实扩展和假子进程 NDJSON 流，断言 >40k 结果原样返回父模型、面板 `acp:subagents`/`subagents:record` 保留完整 task/result，运行中进度仍是 2k 预览。
+- 单元测试（`internal/agent/piextension_test.go`）：安装路径、`PI_CODING_AGENT_DIR` 覆盖、幂等（mtime 不变）、拒绝覆盖非本应用文件、清理旧命名与临时文件、单文件自包含与 `PI_ACP` 门禁、子进程留在 agent 进程组（`detached: false`）且取消走子孙遍历；`TestPiSubagentExtensionPassesLongContentWhole` 用 `testdata/pi_subagent_harness.mjs` 跑真实扩展和假子进程 NDJSON 流，断言 >40k 结果原样返回父模型、面板 `acp:subagents`/`subagents:record` 保留完整 task/result，运行中进度仍是 2k 预览；`TestPiSubagentModelChoicePrecedence` 用 `testdata/pi_subagent_model_harness.mjs` 断言 GUI 绑定状态后的 inherit 压过 `model` 参数、钉住的模型/强度生效、损坏状态仍按 inherit，以及未绑定状态时 `model` 参数回退。
 - 加载冒烟：`PI_ACP=1 pi -ne -e <file> --mode rpc < /dev/null`，要求退出码 0 且 stderr 为空。
 - pi-acp 组件测试（`pi-acp-main/test/component/session-load-subagents.test.ts`）：`session/load` 只恢复当前分支的子代理与计划、忽略历史里的 clear、丢弃旁支条目、把只有 started 的子代理恢复成 `aborted`，且 `get_entries` 失败时加载会话不受影响。
 - 单元测试（`internal/ui/plan_test.go`）：`TestAgentRowShowsProviderModelAndThinking` 钉住行内的 `provider/model·thinking`、`turn N`、`M tok` 与 hover 后的 token 明细 tooltip，`TestAgentRowCountsUpWhileRunning` 断言运行中自动走表并在结束后换成 `durationMs`，`TestTrackAgentStarts` / `TestPlanAgentModelLabel` / `TestPlanAgentMetaOrder` 覆盖计时表与尾巴字段；`TestAgentsTrayCapsItsHeightAndScrolls` 断言两个子代理不出现滚动、24 个时托盘不高于封顶 + 外壳内边距，且滚轮能把尾部行滚到窗口内；`TestAgentListMaxHeight` 钉住上限/下限。

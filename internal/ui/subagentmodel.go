@@ -12,8 +12,10 @@ import (
 )
 
 // subagentModelChip pins the model and reasoning effort pi's acp_gui_delegate
-// tool starts its child pi with. Only pi installs that tool, so other agents
-// never show the chip.
+// tool starts its child pi with. Inherit is a choice too: the bound state
+// channel makes the composer's pick (including inherit) win over the tool's
+// model argument. Only pi installs that tool, so other agents never show the
+// chip.
 //
 // The pick is per conversation, not per app: two pi chats can run children on
 // different models. It travels to the installed extension through a state file
