@@ -293,7 +293,7 @@ func TestInstallPiTPSExtensionWritesManagedFile(t *testing.T) {
 	if !bytes.Contains(data, []byte(piExtensionMarker)) {
 		t.Error("installed file has no managed marker")
 	}
-	for _, needle := range []string{"process.env.PI_ACP", "acp-gui-tps", "setStatus", "elapsedMs", "tokens", "agent_settled"} {
+	for _, needle := range []string{"process.env.PI_ACP", "acp-gui-tps", "setStatus", "message_start", "elapsedMs", "tokens", "agent_settled"} {
 		if !bytes.Contains(data, []byte(needle)) {
 			t.Errorf("installed file is missing %q", needle)
 		}

@@ -12,9 +12,10 @@ import (
 
 // piTPSReport is the JSON document the bundled acp-gui-tps extension writes
 // through ctx.ui.setStatus. State is "running" or "settled"; a cleared status
-// has an empty Text instead. Tokens and ElapsedMs are the extension's own
-// counters and stay in the payload for diagnostics even though the GUI draws
-// the speed beside its own elapsed clock.
+// has an empty Text instead. Tokens and ElapsedMs describe the cumulative
+// assistant-message generation windows the extension counted (ElapsedMs is
+// not the turn's wall clock) and stay in the payload for diagnostics even
+// though the GUI draws the speed beside its own elapsed clock.
 type piTPSReport struct {
 	State     string  `json:"state"`
 	TPS       float64 `json:"tps"`
