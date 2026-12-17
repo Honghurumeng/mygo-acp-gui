@@ -384,11 +384,37 @@ func (a *App) recordUserTurnDuration(chat *Chat, number int, elapsed time.Durati
 	}
 }
 
+// recordUserTurnTPS stores the final output-token speed pi's extension
+// reported for one user prompt. It updates the same archive row as the
+// runtime, so the Took row keeps its speed after a restart or session/load.
+func (a *App) recordUserTurnTPS(chat *Chat, number int, tps float64) {
+	if chat == nil || number <= 0 || !validTPS(tps) || tps <= 0 {
+		return
+	}
+	index := a.archiveIndex(strings.TrimSpace(chat.Agent.ID), strings.TrimSpace(chat.Info.SessionID))
+	if index < 0 {
+		return
+	}
+	record := &a.Archived[index]
+	for i := range record.UserTurns {
+		if record.UserTurns[i].Number != number {
+			continue
+		}
+		if record.UserTurns[i].TPS == tps {
+			return
+		}
+		record.UserTurns[i].TPS = tps
+		a.saveArchive()
+		return
+	}
+}
+
 // replayTurn is the locally known timing of one user turn, used to restore
 // timestamps and runtime captions after session/load replays the history.
 type replayTurn struct {
 	sentAt  time.Time
 	elapsed time.Duration
+	tps     float64
 }
 
 // applyReplayTimes attaches locally recorded send times and runtimes to
@@ -423,7 +449,10 @@ func (a *App) applyReplayTimes(chat *Chat) map[int]replayTurn {
 		if turn.DurationMs > 0 {
 			parsed.elapsed = time.Duration(turn.DurationMs) * time.Millisecond
 		}
-		if parsed.sentAt.IsZero() && parsed.elapsed <= 0 {
+		if validTPS(turn.TPS) && turn.TPS > 0 {
+			parsed.tps = turn.TPS
+		}
+		if parsed.sentAt.IsZero() && parsed.elapsed <= 0 && parsed.tps <= 0 {
 			continue
 		}
 		turns[turn.Number] = parsed
@@ -482,7 +511,7 @@ func (a *App) applyReplayDurations(chat *Chat, runtimes map[int]replayTurn) {
 		if !ok {
 			return nil
 		}
-		return a.newTurnSummary(turn.elapsed, replayDoneAt(turn))
+		return a.newTurnSummary(turn.elapsed, replayDoneAt(turn), turn.tps)
 	}
 	out := make([]*Message, 0, len(chat.Messages)+len(runtimes))
 	number := 0

@@ -84,12 +84,12 @@ func TestLoadMissingFileIsEmpty(t *testing.T) {
 func TestLoadCleansUserTurns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	data := `{"version":1,"sessions":[{"agentId":"pi","sessionId":"s1","userTurns":[
-		{"number":1,"sentAt":" 2026-01-01T09:41:00Z ","durationMs":83000},
+		{"number":1,"sentAt":" 2026-01-01T09:41:00Z ","durationMs":83000,"tps":38.2},
 		{"number":0,"sentAt":"2026-01-01T09:42:00Z"},
 		{"number":-2,"sentAt":"2026-01-01T09:43:00Z"},
 		{"number":2},
 		{"number":1,"sentAt":"2026-01-01T09:44:00Z"},
-		{"number":3,"sentAt":"2026-01-01T09:45:00Z","durationMs":-5}
+		{"number":3,"sentAt":"2026-01-01T09:45:00Z","durationMs":-5,"tps":-3}
 	]}]}`
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestLoadCleansUserTurns(t *testing.T) {
 	if len(turns) != 2 {
 		t.Fatalf("user turns = %+v, want 2 valid entries", turns)
 	}
-	if turns[0] != (UserTurn{Number: 1, SentAt: "2026-01-01T09:41:00Z", DurationMs: 83000}) ||
+	if turns[0] != (UserTurn{Number: 1, SentAt: "2026-01-01T09:41:00Z", DurationMs: 83000, TPS: 38.2}) ||
 		turns[1] != (UserTurn{Number: 3, SentAt: "2026-01-01T09:45:00Z"}) {
 		t.Errorf("user turns = %+v", turns)
 	}

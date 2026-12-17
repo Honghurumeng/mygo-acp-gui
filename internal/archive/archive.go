@@ -86,6 +86,11 @@ type UserTurn struct {
 	// usage block leaves both empty.
 	Tokens *Tokens `json:"tokens,omitempty"`
 	Model  string  `json:"model,omitempty"`
+	// TPS is the output-token speed pi's bundled acp-gui-tps extension reported
+	// for this turn (tokens per second). Zero means the agent did not report a
+	// speed; the archive keeps it so the Took row can restore the value after
+	// a restart or session/load.
+	TPS float64 `json:"tps,omitempty"`
 }
 
 // SubagentTurn is the usage of one delegated child run. It is its own row so
@@ -344,12 +349,17 @@ func cleanUserTurns(turns []UserTurn) []UserTurn {
 		if duration < 0 {
 			duration = 0
 		}
+		tps := turn.TPS
+		if tps < 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
+			tps = 0
+		}
 		out = append(out, UserTurn{
 			Number:     turn.Number,
 			SentAt:     at,
 			DurationMs: duration,
 			Tokens:     cleanTokens(turn.Tokens),
 			Model:      strings.TrimSpace(turn.Model),
+			TPS:        tps,
 		})
 	}
 	if len(out) == 0 {

@@ -59,6 +59,30 @@ func TestParseEventPiAcpMeta(t *testing.T) {
 	}
 }
 
+func TestParseEventPiAcpStatusMeta(t *testing.T) {
+	ev := parseEvent(nil, json.RawMessage(`{"sessionId":"s","update":`+
+		`{"sessionUpdate":"session_info_update","_meta":{"piAcp":{"status":`+
+		`{"key":" acp-gui-tps ","text":"{\"state\":\"running\",\"tps\":38.2}"}}}}}`))
+	if ev == nil || ev.Status == nil {
+		t.Fatalf("status meta not parsed: %+v", ev)
+	}
+	if ev.Status.Key != "acp-gui-tps" || ev.Status.Text != `{"state":"running","tps":38.2}` {
+		t.Errorf("status = %+v", ev.Status)
+	}
+
+	cleared := parseEvent(nil, json.RawMessage(`{"sessionId":"s","update":`+
+		`{"sessionUpdate":"session_info_update","_meta":{"piAcp":{"status":`+
+		`{"key":"acp-gui-tps","text":null}}}}}`))
+	if cleared == nil || cleared.Status == nil || cleared.Status.Key != "acp-gui-tps" || cleared.Status.Text != "" {
+		t.Fatalf("cleared status = %+v", cleared)
+	}
+
+	if other := parseEvent(nil, json.RawMessage(`{"sessionId":"s","update":`+
+		`{"sessionUpdate":"session_info_update","_meta":{"piAcp":{}}}}`)); other == nil || other.Status != nil {
+		t.Fatalf("absent status = %+v", other)
+	}
+}
+
 func TestParseEventReplayMeta(t *testing.T) {
 	update := `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"},` +
 		`"_meta":{"piAcp":{"replay":{"key":"replay-3","timestamp":1700000000000}}}}`

@@ -35,7 +35,7 @@ func TestInstallPiSubagentExtensionWritesManagedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read installed file: %v", err)
 	}
-	if !bytes.Contains(data, []byte(piSubagentMarker)) {
+	if !bytes.Contains(data, []byte(piExtensionMarker)) {
 		t.Error("installed file has no managed marker")
 	}
 	for _, needle := range []string{"PI_ACP", "acp_gui_delegate", "acp:subagents", "subagents:record", "childModelInfo(requestedModel)", "PI_ACP_SUBAGENT_STATE", "pinnedState()"} {
@@ -139,7 +139,7 @@ func TestInstallPiSubagentExtensionRemovesStaleManagedFiles(t *testing.T) {
 	dir := filepath.Dir(path)
 
 	stale := filepath.Join(dir, "acp-gui-subagent-0.4.0.ts")
-	if err := os.WriteFile(stale, []byte("// "+piSubagentMarker+" v0.4.0\n"), 0o644); err != nil {
+	if err := os.WriteFile(stale, []byte("// "+piExtensionMarker+" v0.4.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	foreignPrefixed := filepath.Join(dir, "acp-gui-subagent-user.ts")
@@ -270,6 +270,100 @@ func TestPiSubagentExtensionPassesLongContentWhole(t *testing.T) {
 	}
 	if !strings.Contains(string(out), `"ok":true`) {
 		t.Fatalf("subagent extension harness did not report success:\n%s", out)
+	}
+}
+
+func TestInstallPiTPSExtensionWritesManagedFile(t *testing.T) {
+	env := testHomeEnv(t)
+	path, changed, err := InstallPiTPSExtension(env)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if !changed {
+		t.Fatal("first install did not report a change")
+	}
+	want := filepath.Join(envValue(env.Env, "HOME"), ".pi", "agent", "extensions", piTPSFileName)
+	if path != want {
+		t.Fatalf("path = %q, want %q", path, want)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read installed file: %v", err)
+	}
+	if !bytes.Contains(data, []byte(piExtensionMarker)) {
+		t.Error("installed file has no managed marker")
+	}
+	for _, needle := range []string{"process.env.PI_ACP", "acp-gui-tps", "setStatus", "elapsedMs", "tokens", "agent_settled"} {
+		if !bytes.Contains(data, []byte(needle)) {
+			t.Errorf("installed file is missing %q", needle)
+		}
+	}
+
+	// It coexists with the subagent extension and with a user's own extension.
+	if _, _, err := InstallPiSubagentExtension(env); err != nil {
+		t.Fatalf("install subagent: %v", err)
+	}
+	user := filepath.Join(filepath.Dir(path), "tokens-per-second.ts")
+	if err := os.WriteFile(user, []byte("// user extension\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := InstallPiTPSExtension(env); err != nil || changed {
+		t.Fatalf("reinstall changed=%v err=%v", changed, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), piSubagentFileName)); err != nil {
+		t.Errorf("subagent extension disappeared: %v", err)
+	}
+	if data, err := os.ReadFile(user); err != nil || string(data) != "// user extension\n" {
+		t.Errorf("user extension was touched: %q, %v", data, err)
+	}
+}
+
+func TestPiTPSExtensionHarness(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	harness := filepath.Join(filepath.Dir(file), "testdata", "pi_tps_harness.mjs")
+	if _, err := os.Stat(harness); err != nil {
+		t.Fatalf("tps harness: %v", err)
+	}
+	dir := t.TempDir()
+	extension := filepath.Join(dir, piTPSFileName)
+	if err := os.WriteFile(extension, piTPSSource, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, harness)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PI_TPS_TEST_EXTENSION="+extension)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 77 {
+			t.Skipf("node cannot load TypeScript extensions: %s", out)
+		}
+		t.Fatalf("tps extension harness failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), `"ok":true`) {
+		t.Fatalf("tps extension harness did not report success:\n%s", out)
+	}
+}
+
+func TestPiTPSSourceIsSingleFile(t *testing.T) {
+	source := string(piTPSSource)
+	if strings.Contains(source, "from \"./") || strings.Contains(source, "from './") {
+		t.Error("extension imports a sibling file; -e/discovery loads only this module")
+	}
+	if !strings.Contains(source, "process.env.PI_ACP") {
+		t.Error("extension does not gate on PI_ACP, so a terminal pi would double-load it")
+	}
+	if !strings.Contains(source, `STATUS_KEY = "`+PiTPSStatusKey+`"`) {
+		t.Errorf("extension status key no longer matches PiTPSStatusKey %q", PiTPSStatusKey)
+	}
+	if strings.Contains(source, `setStatus("tps"`) {
+		t.Error("extension uses the shared tps key, colliding with a user's tokens-per-second.ts")
 	}
 }
 

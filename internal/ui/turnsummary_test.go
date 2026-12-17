@@ -36,4 +36,13 @@ func TestTurnSummaryText(t *testing.T) {
 	if want := "Took 10s · " + old.Format(TS("2006年1月2日 15:04", "Jan 2, 2006 15:04")); label != want {
 		t.Errorf("label for another year = %q, want %q", label, want)
 	}
+
+	// A reported output speed sits between the runtime and the clock time.
+	label, tooltip = turnSummaryText(&Message{Elapsed: 83 * time.Second, DoneAt: done, TPS: 42.1}, now)
+	if want := "Took 1m 23s · ⚡ 42.1 tok/s · 14:32"; label != want {
+		t.Errorf("label with tps = %q, want %q", label, want)
+	}
+	if !strings.Contains(tooltip, "⚡ 42.1 tok/s") {
+		t.Errorf("tooltip with tps = %q", tooltip)
+	}
 }

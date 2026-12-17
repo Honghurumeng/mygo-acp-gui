@@ -41,9 +41,10 @@ func (a *App) forceStopChat(chat *Chat) {
 	if s == nil && !chat.Connecting {
 		return
 	}
-	interrupted := chat.Streaming || (chat.turn != nil && !chat.turn.startedAt.IsZero())
+	turn := chat.turn
+	interrupted := chat.Streaming || (turn != nil && !turn.startedAt.IsZero())
 	chat.cancelConnect()
-	elapsed := a.finishTurnRuntime(chat, chat.turn)
+	elapsed := a.finishTurnRuntime(chat, turn)
 	chat.deferredTurn = nil
 	chat.deferredSettleAt = time.Time{}
 	chat.deferredStopReason = ""
@@ -52,7 +53,12 @@ func (a *App) forceStopChat(chat *Chat) {
 		// Close or remove the eager assistant row before the notice lands.
 		a.addNotice(chat, T("Stopped by user."), &session.Notice{Kind: "force_stop", Level: "warning"})
 	}
-	chat.turn.finishAssistants()
+	if turn != nil {
+		turn.finishAssistants()
+		if summary := a.addTurnSummary(chat, elapsed, turn.tps); summary != nil {
+			turn.summary = summary
+		}
+	}
 	chat.turn = nil
 	chat.Streaming = false
 	chat.Cancelling = false
@@ -70,9 +76,6 @@ func (a *App) forceStopChat(chat *Chat) {
 	a.cancelPermissionsFor(chat)
 	chat.Session = nil
 	chat.clearPendingSession()
-	if interrupted {
-		a.addTurnSummary(chat, elapsed)
-	}
 	if s != nil {
 		a.closeInBackground(chat, s)
 	}

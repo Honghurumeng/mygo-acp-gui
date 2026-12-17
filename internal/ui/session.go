@@ -37,21 +37,30 @@ func (a *App) startDiscovery() {
 	}()
 }
 
-// installPiSubagentExtension writes the bundled pi extension into pi's user
+// installPiExtensions writes the bundled pi extensions into pi's user
 // extensions directory, so the pi processes the vendored adapter starts expose
-// the delegate tool. The file stays inert outside ACP (it checks PI_ACP), and
-// a failure only costs the feature: discovery still runs every agent.
-func (a *App) installPiSubagentExtension(ctx context.Context, env agent.Environment) {
+// the delegate tool and report the live token rate. Both files stay inert
+// outside ACP (they check PI_ACP), and a failure only costs that feature:
+// discovery still runs every agent.
+func (a *App) installPiExtensions(ctx context.Context, env agent.Environment) {
 	if env.PiPath == "" || ctx.Err() != nil {
 		return
 	}
-	path, changed, err := agent.InstallPiSubagentExtension(env)
-	if err != nil {
-		a.appendAgentLog(agent.PiID, []byte("[subagent] "+err.Error()+"\n"))
-		return
-	}
-	if changed {
-		a.appendAgentLog(agent.PiID, []byte("[subagent] installed "+path+"\n"))
+	for _, ext := range []struct {
+		name    string
+		install func(agent.Environment) (string, bool, error)
+	}{
+		{"subagent", agent.InstallPiSubagentExtension},
+		{"tps", agent.InstallPiTPSExtension},
+	} {
+		path, changed, err := ext.install(env)
+		if err != nil {
+			a.appendAgentLog(agent.PiID, []byte("["+ext.name+"] "+err.Error()+"\n"))
+			continue
+		}
+		if changed {
+			a.appendAgentLog(agent.PiID, []byte("["+ext.name+"] installed "+path+"\n"))
+		}
 	}
 }
 
@@ -67,7 +76,7 @@ func (a *App) cancelDiscovery() {
 
 func (a *App) discover(ctx context.Context) {
 	env := agent.ResolveEnvironment(ctx, a.resolveOpts)
-	a.installPiSubagentExtension(ctx, env)
+	a.installPiExtensions(ctx, env)
 	results := agent.BuiltinLaunchResults(a.Resources, env, a.agyProvider())
 	statuses := make([]AgentStatus, len(results))
 
@@ -1318,6 +1327,9 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 		a.applySessionMessage(chat, ev)
 		return
 	}
+	if ev.Status != nil {
+		a.applyPiStatus(chat, ev.Status)
+	}
 	// OpenCode multiplexes a child session's tool calls onto the parent
 	// envelope and identifies the child only in _meta. Route them into that
 	// child's transcript instead of letting a child tool close the parent's
@@ -2333,7 +2345,7 @@ func (a *App) flushDeferredTurn(chat *Chat) {
 	chat.deferredErr = nil
 	elapsed := a.finishTurnRuntime(chat, turn)
 	turn.finishAssistants()
-	a.addTurnSummary(chat, elapsed)
+	turn.summary = a.addTurnSummary(chat, elapsed, turn.tps)
 	// Sending a new prompt flushes early; do not announce completion while a
 	// child of that turn is still running.
 	if !chat.hasLiveSubagentsFor(turn) {
@@ -2506,7 +2518,7 @@ func (a *App) applyPromptResult(chat *Chat, turn *turnState, res acp.PromptResul
 		}
 	} else {
 		elapsed = a.finishTurnRuntime(chat, turn)
-		a.addTurnSummary(chat, elapsed)
+		turn.summary = a.addTurnSummary(chat, elapsed, turn.tps)
 	}
 	chat.Streaming = false
 	chat.Cancelling = false
@@ -2559,6 +2571,9 @@ func (a *App) finishTurnRuntime(chat *Chat, turn *turnState) time.Duration {
 		return 0
 	}
 	a.recordUserTurnDuration(chat, turn.number, elapsed)
+	if turn.tps > 0 {
+		a.recordUserTurnTPS(chat, turn.number, turn.tps)
+	}
 	return elapsed
 }
 
@@ -2566,7 +2581,8 @@ func (a *App) applyExit(chat *Chat, exit session.Exit) {
 	if chat == nil || chat.Closed || chat.Session != exit.Session {
 		return
 	}
-	elapsed := a.finishTurnRuntime(chat, chat.turn)
+	turn := chat.turn
+	elapsed := a.finishTurnRuntime(chat, turn)
 	chat.deferredTurn = nil
 	chat.deferredSettleAt = time.Time{}
 	chat.deferredStopReason = ""
@@ -2588,12 +2604,14 @@ func (a *App) applyExit(chat *Chat, exit session.Exit) {
 		}
 		a.finishSubagentMessages(sub)
 	}
-	if chat.turn != nil {
-		chat.turn.finishAssistants()
-		chat.turn = nil
+	if turn != nil {
+		turn.finishAssistants()
+		if summary := a.addTurnSummary(chat, elapsed, turn.tps); summary != nil {
+			turn.summary = summary
+		}
 	}
+	chat.turn = nil
 	a.cancelPermissionsFor(chat)
-	a.addTurnSummary(chat, elapsed)
 	if !exit.Expected {
 		msg := T("Agent exited unexpectedly.")
 		if exit.Err != nil {

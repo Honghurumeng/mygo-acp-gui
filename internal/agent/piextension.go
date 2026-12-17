@@ -11,24 +11,43 @@ import (
 	"time"
 )
 
-// The pi subagent extension ships inside the binary and is written to pi's
-// user extensions directory, where pi's normal discovery finds it. That keeps
+// The pi extensions ship inside the binary and are written to pi's user
+// extensions directory, where pi's normal discovery finds them. That keeps
 // the vendored pi-acp bundle unpatched: every `pi --mode rpc` it starts loads
-// the file without an `-e` argument. The extension is inert outside the
+// the files without an `-e` argument. Both extensions are inert outside the
 // adapter because pi-acp exports PI_ACP=1 and a terminal pi does not.
 //
 //go:embed piextension/acp-gui-subagent.ts
 var piSubagentSource []byte
 
+//go:embed piextension/acp-gui-tps.ts
+var piTPSSource []byte
+
 const (
-	// piSubagentFileName is the managed file. The prefix keeps it apart from
-	// user extensions, and the marker keeps us from overwriting anything the
-	// user wrote at the same path.
+	// The managed file names. The prefixes keep them apart from user
+	// extensions, and the marker keeps us from overwriting anything the user
+	// wrote at the same path.
 	piSubagentFileName = "acp-gui-subagent.ts"
-	piSubagentMarker   = "managed by ACP GUI"
 	piSubagentPrefix   = "acp-gui-subagent"
-	piSubagentExt      = ".ts"
+	piTPSFileName      = "acp-gui-tps.ts"
+	piTPSPrefix        = "acp-gui-tps"
+	piExtensionMarker  = "managed by ACP GUI"
+	piExtensionExt     = ".ts"
 )
+
+// PiTPSStatusKey is the ctx.ui.setStatus key the bundled tokens-per-second
+// extension reports through. pi-acp forwards it as the private
+// `_meta.piAcp.status` update; the GUI only reads this key. The extension's
+// payload is a JSON document described in docs/design/pi-tps.md.
+const PiTPSStatusKey = "acp-gui-tps"
+
+// piExtension describes one bundled extension installed into pi's user
+// extensions directory.
+type piExtension struct {
+	fileName string
+	prefix   string
+	source   []byte
+}
 
 // PiSubagentStateEnv names the environment variable that points the installed
 // extension at the file holding the composer's subagent model pick. The GUI
@@ -126,12 +145,32 @@ func PiAgentDir(env Environment) (string, error) {
 	return filepath.Join(home, ".pi", "agent"), nil
 }
 
-// InstallPiSubagentExtension writes the embedded extension into pi's
+// InstallPiSubagentExtension writes the bundled subagent extension into pi's
 // extensions directory and returns its path and whether the installed file
 // changed. It is idempotent: an identical file is left untouched, and files
 // this app wrote under an older name are removed. A file at the target path
 // that we did not write is never replaced.
 func InstallPiSubagentExtension(env Environment) (string, bool, error) {
+	return installPiExtension(env, piExtension{
+		fileName: piSubagentFileName,
+		prefix:   piSubagentPrefix,
+		source:   piSubagentSource,
+	})
+}
+
+// InstallPiTPSExtension writes the bundled tokens-per-second extension into
+// pi's extensions directory. Its idempotency, ownership and stale-file rules
+// are the same as InstallPiSubagentExtension; each extension only cleans up
+// files under its own prefix.
+func InstallPiTPSExtension(env Environment) (string, bool, error) {
+	return installPiExtension(env, piExtension{
+		fileName: piTPSFileName,
+		prefix:   piTPSPrefix,
+		source:   piTPSSource,
+	})
+}
+
+func installPiExtension(env Environment, ext piExtension) (string, bool, error) {
 	agentDir, err := PiAgentDir(env)
 	if err != nil {
 		return "", false, err
@@ -141,20 +180,20 @@ func InstallPiSubagentExtension(env Environment) (string, bool, error) {
 		return "", false, fmt.Errorf("pi extensions dir: %w", err)
 	}
 
-	target := filepath.Join(extDir, piSubagentFileName)
+	target := filepath.Join(extDir, ext.fileName)
 	if existing, readErr := os.ReadFile(target); readErr == nil {
-		if bytes.Equal(existing, piSubagentSource) {
-			removeStalePiSubagentExtensions(extDir, target)
+		if bytes.Equal(existing, ext.source) {
+			removeStalePiExtensions(extDir, target, ext.prefix)
 			return target, false, nil
 		}
-		if !bytes.Contains(existing, []byte(piSubagentMarker)) {
+		if !bytes.Contains(existing, []byte(piExtensionMarker)) {
 			return "", false, fmt.Errorf("pi extensions: %s exists and is not managed by ACP GUI; leaving it alone", target)
 		}
 	}
 
 	// Write in the same directory and rename, so pi never loads a half-written
 	// module when a session starts while the app is updating the file.
-	tmp, err := os.CreateTemp(extDir, "."+piSubagentPrefix+"-*.ts")
+	tmp, err := os.CreateTemp(extDir, "."+ext.prefix+"-*.ts")
 	if err != nil {
 		return "", false, fmt.Errorf("pi extensions dir: %w", err)
 	}
@@ -163,7 +202,7 @@ func InstallPiSubagentExtension(env Environment) (string, bool, error) {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 	}
-	if _, err := tmp.Write(piSubagentSource); err != nil {
+	if _, err := tmp.Write(ext.source); err != nil {
 		cleanup()
 		return "", false, fmt.Errorf("write %s: %w", target, err)
 	}
@@ -180,14 +219,15 @@ func InstallPiSubagentExtension(env Environment) (string, bool, error) {
 		return "", false, fmt.Errorf("install %s: %w", target, err)
 	}
 
-	removeStalePiSubagentExtensions(extDir, target)
+	removeStalePiExtensions(extDir, target, ext.prefix)
 	return target, true, nil
 }
 
-// removeStalePiSubagentExtensions deletes files this app wrote under an older
-// versioned name. Foreign files, even ones that match the prefix, stay: two
-// loaded modules would register the same tool twice.
-func removeStalePiSubagentExtensions(extDir, keep string) {
+// removeStalePiExtensions deletes files this app wrote under an older
+// versioned name for one extension prefix. Foreign files, even ones that
+// match the prefix, stay: two loaded modules would register the same tool
+// twice.
+func removeStalePiExtensions(extDir, keep, prefix string) {
 	entries, err := os.ReadDir(extDir)
 	if err != nil {
 		return
@@ -200,13 +240,13 @@ func removeStalePiSubagentExtensions(extDir, keep string) {
 		// A leftover atomic-write temp file from a crash is ours too. Only
 		// remove an old one: a concurrent install may be between CreateTemp
 		// and Rename, and deleting its file would make that install fail.
-		if strings.HasPrefix(name, "."+piSubagentPrefix) && strings.HasSuffix(name, piSubagentExt) {
+		if strings.HasPrefix(name, "."+prefix) && strings.HasSuffix(name, piExtensionExt) {
 			if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
 				_ = os.Remove(filepath.Join(extDir, name))
 			}
 			continue
 		}
-		if !strings.HasPrefix(name, piSubagentPrefix) || !strings.HasSuffix(name, piSubagentExt) {
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, piExtensionExt) {
 			continue
 		}
 		path := filepath.Join(extDir, name)
@@ -214,7 +254,7 @@ func removeStalePiSubagentExtensions(extDir, keep string) {
 			continue
 		}
 		data, err := os.ReadFile(path)
-		if err != nil || !bytes.Contains(data, []byte(piSubagentMarker)) {
+		if err != nil || !bytes.Contains(data, []byte(piExtensionMarker)) {
 			continue
 		}
 		_ = os.Remove(path)

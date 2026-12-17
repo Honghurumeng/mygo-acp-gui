@@ -337,6 +337,63 @@ test('PiAcpSession: cancels unsupported input and editor extension UI requests w
   assert.match((conn.updates[1]!.update as any).content.text, /editor UI request is not supported/)
 })
 
+test('PiAcpSession: forwards ctx.ui.setStatus as private session_info_update metadata', async () => {
+  const conn = new FakeAgentSideConnection()
+  const proc = new FakePiRpcProcess()
+
+  new PiAcpSession({
+    sessionId: 's1',
+    cwd: process.cwd(),
+    mcpServers: [],
+    proc: proc as any,
+    conn: asAgentConn(conn),
+    fileCommands: []
+  })
+
+  proc.emit({
+    type: 'extension_ui_request',
+    id: 'ui-status-1',
+    method: 'setStatus',
+    statusKey: 'acp-gui-tps',
+    statusText: '{"state":"running","tps":38.2,"tokens":1200,"elapsedMs":3100}'
+  })
+  proc.emit({
+    type: 'extension_ui_request',
+    id: 'ui-status-2',
+    method: 'setStatus',
+    statusKey: 'acp-gui-tps',
+    statusText: undefined
+  })
+  proc.emit({
+    type: 'extension_ui_request',
+    id: 'ui-status-3',
+    method: 'setStatus',
+    statusKey: 'tps',
+    statusText: '⚡ 99.0 tok/s'
+  })
+
+  await new Promise(r => setTimeout(r, 0))
+
+  assert.equal(conn.updates.length, 2)
+  assert.deepEqual(conn.updates[0]!.update, {
+    sessionUpdate: 'session_info_update',
+    _meta: {
+      piAcp: {
+        status: {
+          key: 'acp-gui-tps',
+          text: '{"state":"running","tps":38.2,"tokens":1200,"elapsedMs":3100}'
+        }
+      }
+    }
+  })
+  assert.deepEqual(conn.updates[1]!.update, {
+    sessionUpdate: 'session_info_update',
+    _meta: { piAcp: { status: { key: 'acp-gui-tps', text: null } } }
+  })
+  // setStatus is fire-and-forget: pi sends no dialog id to answer.
+  assert.equal(proc.extensionUiResponses.length, 0)
+})
+
 test('PiAcpSession: emits agent_message_chunk for auto_retry_start with attempt/maxAttempts and rounded delay', async () => {
   const conn = new FakeAgentSideConnection()
   const proc = new FakePiRpcProcess()

@@ -1,11 +1,11 @@
 # pi-acp fork 修改清单
 
-目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在实时与历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法，同时修好扩展命令（`disposition: handled`）、prompt 失败和排队/cancel 的回合结算。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
+目标：fork `https://github.com/georgeharker/pi-acp`（vendored 0.4.0 的来源），让 pi 通过 ACP 发出上下文用量、整轮 prompt 用量（含工具循环的多个 assistant 响应），正确暴露当前模型的推理强度，在实时与历史回放里保留 thinking、图片、失败轮次和消息边界/时间，让工具调用标题带上具体目标，把子代理的 id/描述/任务/结果/耗时/供应商/模型/推理强度透传到 plan `_meta`，把扩展的 `ctx.ui.setStatus` 透传到 `session_info_update._meta`，并把 pi 的 `new_session` / `fork` / `clone` 暴露成私有会话控制方法，同时修好扩展命令（`disposition: handled`）、prompt 失败和排队/cancel 的回合结算。客户端仍然只运行 vendored bundle，不引入运行时 npm/npx。
 
 状态：已实施。源码在仓库根目录的 `pi-acp-main/`（随主仓库提交；`node_modules/`、`dist/` 不提交），产物已重新打包到 `resources/agents/pi-acp/`。
 
-- bundle sha256：`af7726e40ee419cba7a4b14db02156d3bed8d3532710c4f904e52dd07154eb53`
-- 体积：478 KiB（489,755 B）
+- bundle sha256：`4668b484bb692d2b3c234af38f7e6255655ee2dcf24a81fdf184c530ee04aab0`
+- 体积：478 KiB（489,687 B）
 - 上游基线：`@geohar/pi-acp@0.4.0`
 
 ## 1. fork 源码
@@ -249,6 +249,7 @@ pi-acp 会自己生成一些状态文本，它们不是模型回答：
 - startup prelude（pi 版本、Extensions、Skills、Prompts 等）仍通过 `agent_message_chunk` 发给不认识 `_meta` 的客户端，但带上 `_meta.piAcp.startupInfo: true`。
 - 重试、自动压缩、排队、未支持的扩展 UI 请求和实时失败轮次统一走 `emitNotice()`，带 `_meta.piAcp.notice: { kind, level }`。`auto_retry` / `auto_compaction` / `queue` 的开始和结束使用同一 kind，但每个事件各自追加一行，不再原地覆盖上一行。
 - 扩展 `ctx.ui.notify` 继续带 `_meta.piAcp.notify.level`；GUI 也把它当系统提示。
+- 扩展 `ctx.ui.setStatus`（`extension_ui_request` method=setStatus）不进对话流：fork 在 `handleExtensionUiRequest` 里只对 `acp-gui-` 前缀的 `statusKey` 发一条只带私有 metadata 的 `session_info_update`（第三方 key 如用户自己扩展的 `tps` 被丢弃，避免消息洪泛），`_meta.piAcp.status = {key, text: string|null}`（清空时 `text: null`），fire-and-forget 不回 `extension_ui_response`。GUI 只消费 `acp-gui-tps` 的结构化 JSON；其他 key 和用户自己 `tokens-per-second.ts` 的 `tps` 被忽略（见 [pi-tps.md](pi-tps.md)）。测试在 `test/component/session-events.test.ts`。
 
 GUI 侧丢弃 `startupInfo`（状态栏已有 pi 版本），把 notice 画成居中的系统行；notice 会关闭当前 assistant 行，后续文本另起一行，避免状态文字混进回答。这样 pi 的“Retrying…”和真正的回复不会粘在一起。所有 `RoleSystem` notice（重试、自动压缩、排队、未支持 UI 请求、`turn_error`、`force_stop`、扩展 `notify`、fork 提示）都按状态通知和思考、工具调用一起折进该回合的计数条（`RoleDetails`，计入 `1 status notice` / `%d status notices`），默认不占对话流；展开后按到达顺序显示原文和原 level 颜色（error 红 / warning 黄 / info 灰）。本地 `RoleError` 告警仍然始终可见。
 

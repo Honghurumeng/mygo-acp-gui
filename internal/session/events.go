@@ -68,6 +68,10 @@ type Event struct {
 	// Notice marks adapter status text (retry, compaction, queue, extension
 	// notification) that must not be appended to the assistant message.
 	Notice *Notice
+	// Status is a transient extension status forwarded through pi-acp's
+	// private _meta.piAcp.status field (ctx.ui.setStatus). Empty Text clears
+	// the key. The GUI only consumes its own extension's key.
+	Status *Status
 	// Replay identifies one persisted message during session/load. Chunks of
 	// the same message share Key; a different Key starts a new row even when
 	// the previous persisted message produced no visible chunk (for example a
@@ -140,6 +144,14 @@ type SessionMessage struct {
 type Notice struct {
 	Kind  string
 	Level string
+}
+
+// Status is one transient ctx.ui.setStatus entry forwarded by pi-acp. Key is
+// the extension-provided status slot and Text is its display payload; an
+// empty Text means the extension cleared the key.
+type Status struct {
+	Key  string
+	Text string
 }
 
 // Replay is the per-message metadata pi-acp attaches to session/load chunks.
@@ -365,6 +377,10 @@ func parseUpdate(s *Session, sessionID string, update json.RawMessage) *Event {
 				Notify *struct {
 					Level string `json:"level"`
 				} `json:"notify"`
+				Status *struct {
+					Key  string  `json:"key"`
+					Text *string `json:"text"`
+				} `json:"status"`
 				Replay *struct {
 					Key       string          `json:"key"`
 					Timestamp json.RawMessage `json:"timestamp"`
@@ -386,6 +402,13 @@ func parseUpdate(s *Session, sessionID string, update json.RawMessage) *Event {
 			ev.Notice = &Notice{Kind: pi.Notice.Kind, Level: pi.Notice.Level}
 		} else if pi.Notify != nil {
 			ev.Notice = &Notice{Kind: "extension", Level: pi.Notify.Level}
+		}
+		if pi.Status != nil && strings.TrimSpace(pi.Status.Key) != "" {
+			status := &Status{Key: strings.TrimSpace(pi.Status.Key)}
+			if pi.Status.Text != nil {
+				status.Text = *pi.Status.Text
+			}
+			ev.Status = status
 		}
 		if pi.Rekey != nil && strings.TrimSpace(pi.Rekey.SessionID) != "" {
 			ev.Rekey = &Rekey{

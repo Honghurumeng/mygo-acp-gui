@@ -27,9 +27,9 @@ resources/agents/pi-acp/
 | esbuild（仅构建期） | `0.28.2` | — |
 
 `pi-acp.bundle.mjs` 的 sha256：
-`af7726e40ee419cba7a4b14db02156d3bed8d3532710c4f904e52dd07154eb53`（489,755 B）
+`4668b484bb692d2b3c234af38f7e6255655ee2dcf24a81fdf184c530ee04aab0`（489,687 B）
 
-当前 bundle 来自本地 fork（`pi-acp-main`，上游 0.4.0 + usage/推理强度/thinking/图片/原始分支历史与失败部分输出/实时与回放失败轮次/消息时间/会话标题/工具标题/子代理详情/模型/回合与 token 用量/会话恢复时的计划与子代理回放/私有会话控制/每轮 user entry id 补丁），不是 npm 上的原版 0.4.0；差异和重打步骤见 [pi-fork.md](pi-fork.md)。
+当前 bundle 来自本地 fork（`pi-acp-main`，上游 0.4.0 + usage/推理强度/thinking/图片/原始分支历史与失败部分输出/实时与回放失败轮次/消息时间/会话标题/工具标题/扩展 setStatus 状态转发/子代理详情/模型/回合与 token 用量/会话恢复时的计划与子代理回放/私有会话控制/每轮 user entry id 补丁），不是 npm 上的原版 0.4.0；差异和重打步骤见 [pi-fork.md](pi-fork.md)。
 
 应用启动时直接执行这个文件：
 
@@ -40,6 +40,15 @@ cmd := exec.Command(nodePath, bundle)
 ```
 
 **不要在启动时 `npm install` / `npx` / 重新 bundle。** 只有升级 pi-acp 时才跑 vendor 脚本。
+
+## 内置扩展
+
+发现流程找到 pi 时，应用会把两个内置扩展写进 pi 的用户扩展目录 `<agent-dir>/extensions/`：
+
+- `acp-gui-subagent.ts`：`acp_gui_delegate` 子代理工具及 Agents 面板记录，见 [pi-subagent.md](pi-subagent.md)。
+- `acp-gui-tps.ts`：token 速度扩展，通过 `ctx.ui.setStatus` + pi-acp fork 的 `_meta.piAcp.status` 把速度报给 GUI，见 [pi-tps.md](pi-tps.md)。
+
+两个扩展都自带 `PI_ACP` 门禁，终端 pi 不会加载；安装是幂等的，只清理本应用写过并带标记的旧文件。
 
 ## 为什么用单文件
 

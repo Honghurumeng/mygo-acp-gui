@@ -36,6 +36,9 @@ func (a *App) turnTimer(c *mui.Context, chat *Chat) {
 		IgnoreInput(true)
 	pill.Children(func() {
 		mui.Text(c, Tf("Working %s", formatElapsed(elapsed))).FontSize(a.chatFont(10)).TextColor(t.Text)
+		if tps := formatTPS(chat.turn.tps); tps != "" {
+			mui.Text(c, "· "+tps).FontSize(a.chatFont(10)).TextColor(t.TextMuted)
+		}
 	})
 	c.After(100 * time.Millisecond)
 }

@@ -1567,6 +1567,21 @@ export class PiAcpSession {
       return
     }
 
+    if (method === 'setStatus') {
+      // Fire-and-forget status from ctx.ui.setStatus. Forward only the
+      // app-managed "acp-gui-*" keys as private metadata on
+      // session_info_update; third-party extensions (for example a user's own
+      // tokens-per-second.ts on key "tps") would otherwise flood the RPC.
+      const key = stringProp(ev, 'statusKey')
+      if (key && key.startsWith('acp-gui-')) {
+        this.emit({
+          sessionUpdate: 'session_info_update',
+          _meta: { piAcp: { status: { key, text: stringProp(ev, 'statusText') ?? null } } }
+        })
+      }
+      return
+    }
+
     await this.proc.sendExtensionUiResponse({ id, cancelled: true })
   }
 

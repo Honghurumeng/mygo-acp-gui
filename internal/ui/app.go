@@ -188,6 +188,9 @@ type Message struct {
 	// Elapsed is the runtime shown in a RoleTurn summary row. It is kept as
 	// a duration rather than text so the label can be formatted at draw time.
 	Elapsed time.Duration
+	// TPS is the turn's final output-token speed (tokens per second) when pi's
+	// bundled acp-gui-tps extension reported one for this turn; zero hides it.
+	TPS float64
 	// DoneAt is the local clock time that row's turn closed, so the caption
 	// can show when it ended next to how long it ran. It stays zero for
 	// replayed turns whose archive has no send time.
@@ -277,6 +280,12 @@ type turnState struct {
 	// books a turn under it, not under whatever the agent later selected, so a
 	// report that arrives after a switch still lands on the model that ran.
 	model string
+	// tps is the latest tokens-per-second report pi's bundled extension sent
+	// for this turn (zero when none arrived). summary points at the Took row
+	// this turn wrote, so a settled report racing the prompt result can stamp
+	// the row after it appears.
+	tps     float64
+	summary *Message
 }
 
 // Subagent is one child session announced by the agent. Its output shares the
@@ -2266,20 +2275,21 @@ func (a *App) addMessage(chat *Chat, m *Message) *Message {
 }
 
 // newTurnSummary builds the muted runtime row that closes one turn. doneAt is
-// the clock time the turn closed, zero when only the runtime is known. It is a
-// real message so replay can place it at the same boundary as a live turn.
-func (a *App) newTurnSummary(elapsed time.Duration, doneAt time.Time) *Message {
+// the clock time the turn closed, zero when only the runtime is known. tps is
+// the final speed pi's extension reported (zero for agents without one). It is
+// a real message so replay can place it at the same boundary as a live turn.
+func (a *App) newTurnSummary(elapsed time.Duration, doneAt time.Time, tps float64) *Message {
 	if elapsed <= 0 {
 		return nil
 	}
-	return &Message{ID: a.nextID(), Role: RoleTurn, Elapsed: elapsed, DoneAt: doneAt, Done: true}
+	return &Message{ID: a.nextID(), Role: RoleTurn, Elapsed: elapsed, DoneAt: doneAt, Done: true, TPS: tps}
 }
 
 // addTurnSummary appends the row closing a turn that just ended. The row keeps
 // the local clock time it closed, so the caption shows both the runtime and
 // when that happened.
-func (a *App) addTurnSummary(chat *Chat, elapsed time.Duration) *Message {
-	message := a.newTurnSummary(elapsed, time.Now())
+func (a *App) addTurnSummary(chat *Chat, elapsed time.Duration, tps float64) *Message {
+	message := a.newTurnSummary(elapsed, time.Now(), tps)
 	if message == nil {
 		return nil
 	}
@@ -2293,6 +2303,11 @@ func (a *App) addTurnSummary(chat *Chat, elapsed time.Duration) *Message {
 func turnSummaryText(m *Message, now time.Time) (label, tooltip string) {
 	label = "Took " + formatElapsed(m.Elapsed)
 	tooltip = T("Runtime of this turn")
+	tps := formatTPS(m.TPS)
+	if tps != "" {
+		label += " · " + tps
+		tooltip += " · " + tps
+	}
 	if m.DoneAt.IsZero() {
 		return label, tooltip
 	}
@@ -2300,7 +2315,11 @@ func turnSummaryText(m *Message, now time.Time) (label, tooltip string) {
 	done := m.DoneAt.Local()
 	start := done.Add(-m.Elapsed)
 	label += " · " + formatJumpTime(done, now)
-	return label, Tf("Runtime of this turn · %s – %s", start.Format(stamp), done.Format(stamp))
+	tooltip = Tf("Runtime of this turn · %s – %s", start.Format(stamp), done.Format(stamp))
+	if tps != "" {
+		tooltip += " · " + tps
+	}
+	return label, tooltip
 }
 
 func (a *App) addError(chat *Chat, err error) {
