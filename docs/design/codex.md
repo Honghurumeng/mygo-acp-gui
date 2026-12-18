@@ -89,7 +89,7 @@ bundle 的 AIR 私有扩展、steering、goal 等能力没有在 GUI 里实现�
 
 ## 日志
 
-Codex CLI / 适配器的 stderr 由会话收集，写入 `<data>/logs/codex.log`（1 MiB 滚动）。连接时的命令、`CODEX_PATH` 和 bundle 路径也记录在日志里（当前没有查看面板）。
+Codex CLI / 适配器的 stderr 由会话收集，写入 `<data>/logs/codex.log`（1 MiB 滚动）。连接时的命令行（node + bundle 路径）也记录在日志里；`CODEX_PATH` 通过环境变量传入，不写入日志（当前没有查看面板）。
 
 ## 构建 / 升级
 

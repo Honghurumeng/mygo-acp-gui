@@ -41,12 +41,12 @@ ACP 客户端折叠工具卡片时只显示 `title`，`rawInput` 要展开才看
 fork 改动（`src/acp/translate/pi-tools.ts`、`src/acp/session.ts`）：
 
 - 新增 `toToolCallTitle(toolName, args)`：
-  - `read` / `write` / `edit` → `read <path>`（兼容 `file_path`）；
+  - `read` / `write` / `edit` → `<工具名> <path>`（如 `write notes/todo.md`，兼容 `file_path`）；
   - `grep` → `grep <pattern>`，带 `path` 时 `grep "<pattern>" in <path>`（pattern 含空白时加引号）；
   - `find` → `find <pattern>` / `find <pattern> in <path>`；
   - `ls` → `ls <path>`，缺省 `ls .`；
   - 其他工具（MCP、扩展自定义）返回 `undefined`，沿用工具名。
-- 参数未流完时返回 `undefined`，首次 `tool_call` 仍用工具名；`toolcall_delta` / `tool_execution_start` 的既有工具调用更新会补发 title，把卡片标题升级成带目标的版本（之前只在首次 `tool_call` 设 title，之后不再更新）。
+- 参数未流完时（`read`/`write`/`edit`/`grep`/`find`）返回 `undefined`，首次 `tool_call` 仍用工具名（`ls` 例外，缺省即 `ls .`）；`toolcall_delta` / `tool_execution_start` 的既有工具调用更新会补发 title，把卡片标题升级成带目标的版本（之前只在首次 `tool_call` 设 title，之后不再更新）。
 - `loadSession` 回放同样带目标：pi 把参数存在 assistant 的 `toolCall` 块上，`toolResult` 里没有；回放前按 `toolCallId` 建参数索引，历史卡片用 `bashCommand(args)` / `toToolCallTitle(toolName, args)`，并把 `rawInput` 设为原始参数（之前是 `null`，非 bash 标题只有工具名）。
 - 测试：`test/unit/tool-call-titles.test.ts`（纯函数映射 + 流式参数补齐 title 的会话级验证）、`test/component/session-load-toolresult.test.ts`（历史回放 title/rawInput）。
 
@@ -237,10 +237,10 @@ fork 改动（`src/pi-rpc/process.ts`、`src/acp/session.ts`）：
 - **每个 prompt 的 user entry id**：pi 的 `prompt` 响应不带 entry id，pi 也没有 user message 事件，所以适配器自己查：`PiAcpSession` 记一个 `lastEntryId` 游标（`hydrateFromHistory` 用最后一条 entry 播种），每次 turn 结算后调一次 `get_entries(since: cursor)`，取新增条目里第一条 `message.role === "user"` 的 id，游标停在 `found ?? newest`（找到 user 消息就停在它，否则停在新条目的最后一条）。结果按 `session/prompt` 响应顺序进入 `settledUserEntries` 队列（与 usage 队列同一段续体入队），由 `agent.ts` 的 `prompt()` 以 `_meta.piAcp.entryId` 返回；`session/load` 回放的 `user_message_chunk` 也带同一个字段（值来自 replay key 的 `entry-<id>`）。扩展命令/input hook 吞掉的 handled 回合和 cancel 掉、从未开始的排队回合都不写 user 消息，因此返回空且不移动游标；handled 回合抢下一轮 entry 的竞态已由 `QueuedTurn.handled` 标记消除。开销是每轮一次只含新增条目的 RPC，会话再长也不重读整个文件；`get_entries` 失败或 `seedEntryCursor` 失败会把游标标记为丢失（`cursorLost`），下一次结算先做一次全量 `get_entries` 补种并返回空（本轮 fork 不可用，但不会把会话首条 user 消息错当本轮），再下一轮恢复正常；`hydrateFromHistory` / `piAcp/session/{fork,clone}` 后的播种和 `piAcp/session/new` 切到新文件都会清掉该标记。测试在 `test/component/session-turn-entry.test.ts`、`test/component/session-prompt-disposition.test.ts`。
 - **fork 点的语义**：`fork(entryId)` 是 `position: "before"`（pi RPC 固定），只接受 user message，新会话只保留该消息之前的分支；`clone` 是 `position: "at"` + 当前 leaf。所以“turn N 之后 fork” = 用 turn N+1 的 user entry id 调 fork（保留 1..N），“最后一个 turn 之后 fork” = clone。turn 内部的任意 entry 需要 pi 给 RPC `fork` 加可选 `position`（SDK 已支持，RPC 没有），当前不做。
 - **会话文件落在哪个目录（pi CLI 1.8.0 起的语义）**：`SessionManager.open(path)` 不传 `sessionDir` 时，`/new`、`/fork`、`/clone` 写进「该会话 cwd 的默认目录」，不再写进「打开文件所在目录」；`usesDefaultSessionDir()` 的语义也改成「是否传了自定义目录」。对当前项目无影响，原因有三：
-  - pi-acp 只执行 `pi --mode rpc --no-themes --session <abs path>`，从不传 `--session-dir`，`usesDefaultSessionDir()` 在 bundle 里 0 引用；
+  - pi-acp 只执行 `pi --mode rpc --no-themes`（可选 `--session <abs path>`，MCP 配置或额外工作区目录时再追加 `--mcp-config` / `--append-system-prompt`），从不传 `--session-dir`，`usesDefaultSessionDir()` 在 bundle 里 0 引用；
   - `session/load` 传的 cwd 就是 workspace，而会话文件本身来自 `settings.sessionDir ?? $PI_CODING_AGENT_DIR/sessions` 下按 cwd 编码的子目录，新旧语义指向同一个目录；
-  - GUI 还没调用这三个私有方法。
-  接入 fork/clone UI 后这条差异反而是想要的：workspace 改名/移动后用新 cwd 恢复旧会话时，新会话写进当前 workspace 的目录，正是 `session/list` 会扫到的位置，不会出现「fork 出来的会话列表里看不见」。已知缺口与此无关：pi-acp 的 `getPiSessionsDir()` 只读 `settings.json`，不认 `PI_CODING_AGENT_SESSION_DIR`。
+  - GUI 已调用 `piAcp/session/fork` / `clone`（回合分叉），但不调用 `piAcp/session/new` / `fork-messages`。
+  fork/clone 时这条差异反而是想要的：workspace 改名/移动后用新 cwd 恢复旧会话时，新会话写进当前 workspace 的目录，正是 `session/list` 会扫到的位置，不会出现「fork 出来的会话列表里看不见」。已知缺口与此无关：pi-acp 的 `getPiSessionsDir()` 只读 `settings.json`，不认 `PI_CODING_AGENT_SESSION_DIR`。
 
 ### ACP 状态文本
 

@@ -8,7 +8,7 @@
 
 1. 在临时工作区 spawn agent。
 2. 只发 `initialize`，5 秒超时。
-3. 成功 → `ready`；超时/崩溃 → `error`；stdout 非 JSON / 握手失败 → `installed-not-acp`；路径/Node 缺失 → `not-installed`。
+3. 成功 → `ready`；超时 → `error`；stdout 非 JSON / 握手失败 / 进程立即退出 → `installed-not-acp`；路径/Node 缺失 → `not-installed`。
 4. probe 进程总是关闭并清理进程组。
 
 只有 `ready` 的 spec 进入 Agent 列表；侧栏底部显示所有内置 agent 及失败详情。`session/new` 要求登录时，该 agent 状态改为 `needs-auth`，只展示 `authMethods` + `loginHint`。
@@ -28,7 +28,7 @@
 - `App` 只保存全局状态（内置 agent、发现结果、工作区列表、会话列表、当前会话）和 `[]*Chat`。
 - session 回调在创建时捕获所属 `*Chat`，按 session 指针路由，不读取“当前会话”，所以后台会话的 `session/update`、退出和权限都能落到正确位置。
 - 左侧工作区栏按 `Chat.Workspace` 分组：打开会话与该目录的已保存会话合并成一张列表，按最后对话时间倒序（`Chat.createdAt` 与存档 `updatedAt` 取较新者），新建会话因此排在最前；发送消息和回合结束都会刷新存档时间把会话提到顶部，时间相同时打开会话优先、同组内 ID 大者在前。打开会话的状态用行背景表达（`internal/ui/chatstatus.go`）：流式中是自左向右移动的绿色斜线，其他会话结束/报错是绿色底，当前会话结束是蓝色选区底，等待权限是蓝/白（深色主题为蓝/背景色）交替闪烁。两者合并计算，默认只显示前 5 条，超过时显示 `Show N more` 展开全部，展开后可 `Show less` 收回；展开状态只存在内存里，下次启动恢复为默认折叠。
-- 会话名前的内联图标是 agent 标记：pi 用 `pi.dev` 的方块 mark，Command Code 用其扩展里的 `#` 徽标，Codex 用终端 mark（`internal/ui/icons/*.svg`，`//go:embed` 进二进制）。`mui.Icon` 以文字颜色绘制，所以跟随主题；未知 agent（如测试的 fake）不画图标。已保存会话按存档 `agentId` 画图标，标题栏也显示当前会话的 agent 图标，hover 提示 “pi agent” / “Command Code agent” / “Codex agent” / “Antigravity agent”。
+- 会话名前的内联图标是 agent 标记：pi 用 `pi.dev` 的方块 mark，Command Code 用其扩展里的 `#` 徽标，Codex 用终端 mark，OpenCode 用其 favicon 方框 mark，Antigravity 用其 favicon mark（`internal/ui/agenticons.go` 嵌入 `internal/ui/icons/*.svg`）。`mui.Icon` 以文字颜色绘制，所以跟随主题；未知 agent（如测试的 fake）不画图标。已保存会话按存档 `agentId` 画图标，标题栏也显示当前会话的 agent 图标，hover 提示 “pi agent” / “Command Code agent” / “Codex agent” / “OpenCode agent” / “Antigravity agent”。
 - 工作区头部右侧 `⋯` 提供 `Remove workspace`：软删除只隐藏该分组，已打开会话、已保存会话和目录本身都不动，记录仍在 `workspaces` 里。移除后侧栏出现 “Show removed (N)”，展开后分组显示为 `[removed]`，同一菜单可 `Restore workspace`；重新通过 `＋` 添加或打开该目录下的存档也会恢复。
 - 会话右侧 `⋯` 打开复制 ID/重命名/删除；`Force stop` 只在会话 live 时可用：弹确认框，关闭该会话（共享进程的 agent 只 detach 自己的 ACP session）并中断当前回合，但保留 transcript、session id、配置和输入，标签页进入休眠状态（行首 `◷`），下次发送用 `session/load` 恢复；它不会把标签页重置成新草稿。删除会关闭该会话的进程，并把对应存档记录标为 `show=false`。工作区上的 `＋` 在该目录下新建独立会话，并先丢弃该目录里未使用的空草稿（没有进程、会话、消息、输入、附件、重命名或连接错误），避免反复新建后堆积空标签。
 - 打开会话和已保存会话（含软删除项）的 `⋯` 菜单都提供 `Copy ID` / `复制 ID`：复制单行 `agentId:sessionId`，不带字段名、括号、空格或 workspace，不截断 ID，成功后关闭菜单。取菜单所属会话的 agent 和 session，不使用当前选中的会话；历史项无需连接 agent。打开会话优先使用 `Info.SessionID`，尚在加载历史时可用 `pendingSessionID`；任一 ID 为空时禁用（新草稿尚无 ACP session ID）。
@@ -48,7 +48,7 @@ ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagen
 - 关闭窗口只是关闭窗口：应用留在后台，所有会话（包括流式中的回复）继续运行；macOS 再点 Dock 图标会按当前状态重新开窗。只有退出（⌘Q / Quit）才取消连接并关闭进程组。
 - 应用退出时取消所有正在连接的会话，并关闭所有已登记 session 的进程组。
 
-权限弹窗只显示当前会话的请求：后台会话请求权限时只排队并点亮侧栏 `!`，不会切换会话或弹窗；用户主动打开该会话后才显示，切走时弹窗隐藏并保留请求。回答按 `Chat` 路由。弹窗只能通过自身按钮作答，点遮罩或按 Esc 不会关闭，也不会回 `cancelled`。Antigravity、OpenCode 与 Command Code 会话可打开 composer 操作行的「自动确认」开关，由客户端自动回 `allow_once`（缺省时退回其它 allow 选项）；开关按 agent 持久化，切换会话或重启后保留。
+权限弹窗只显示当前会话的请求：后台会话请求权限时只排队，并让侧栏该会话行蓝/白闪烁提醒，不会切换会话或弹窗；用户主动打开该会话后才显示，切走时弹窗隐藏并保留请求。回答按 `Chat` 路由。弹窗只能通过自身按钮作答，点遮罩或按 Esc 不会关闭，也不会回 `cancelled`。Antigravity、OpenCode 与 Command Code 会话可打开 composer 操作行的「自动确认」开关，由客户端自动回 `allow_once`（缺省时退回其它 allow 选项）；开关按 agent 持久化，切换会话或重启后保留。
 
 Command Code 的 `ask_user_question` 被适配器桥接成权限请求，但使用 composer 上方的独立面板而不是权限弹窗：面板与输入框同宽、问题与选项自动换行，只列 agent 给出的选项和 `Skip`（回 `cancelled`），不展示传输 JSON；当前 ACP 桥没有自由文本答案通道，组件细节见 [components.md](components.md)。
 
@@ -102,12 +102,12 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `Merge same model names` 从总览移到 assignments：默认按裸名合并未分组模型，关闭时只将它们按供应商完整值拆开；自定义分组在两种模式下始终合并。
 - `usage.json.prices` 继续保留已有完整模型值、裸模型名和组名 key 的每百万 token 输入/输出/缓存读取/缓存写入价格与货币；移除价格标签不删除历史价格数据，UI 只编辑组价。实际优先级是**完整值 → 分组 → 裸名**，合并行内每个完整值各自取价再相加；不同货币分列求和、不换算，无正花费时显示 `—`。`thought` 已含在 output，只作明细，不重复进合计或收费。
 - 分组与价格共用旧 key 命名空间，UI 拒绝创建/改名到被独立价格占用的组名；费率必须有限、非负。组的可选价格全部空/0 时移除价格但保留组（已有独立模型价格仍可适用）；负数/NaN/Inf 拒绝，名称和费率先整体校验再提交。
-- `usage.json` v2 只保存 prices/groups/modelGroups/Merge/period；旧时间范围及缺省值迁移为 month，旧 days 不导入。缓存包含本地月/年期首，archive/用量设置保存前显式失效，所以修改既有回合、nil store 或保存错误也能刷新内存图表，不以行数变化为条件。
+- `usage.json` v2 只保存 prices/groups/modelGroups/mergeModels/period；旧时间范围及缺省值迁移为 month，旧 days 不导入。缓存包含本地月/年期首，archive/用量设置保存前显式失效，所以修改既有回合、nil store 或保存错误也能刷新内存图表，不以行数变化为条件。
 - 已删除的会话**仍然计入其有效日期所在的日历期**：`show=false` 只是侧栏软删除，花掉的 token 不因隐藏会话退回；一次性任务从不参与会话可见性过滤。用量设置只写 usage.json，不改日期/token 账本；详见 [usage.md](usage.md)。
 
 ## 设置面板
 
-- 侧栏左下角齿轮 `Settings` 按钮打开应用设置，也可以从代码调用 `openSettings`；其下 `Usage` 按钮只打开上述用量图，独立用量设置从图表标题行进入。应用设置左侧是分类列表，右侧是选中分类的内容，当前有 `Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
+- 侧栏左下角齿轮 `Settings` 按钮打开应用设置，也可以从代码调用 `openSettings`；其下 `Usage` 按钮只打开上述用量图，独立用量设置从图表标题行进入。应用设置左侧是分类列表，右侧是选中分类的内容，当前有 `Language`、`Appearance`、`Fonts`、`Notifications`、`One-off tasks`、`Quick messages` 和 `Antigravity provider`，后续分类在同一 `SettingsSection` 切换。
 - `Appearance` 分类提供 `System`/`Light`/`Dark` 外观和 `Default`/`Nord`/`Solarized`/`Catppuccin`/`Claude`/`Green`/`Green Soft`/`VS Code`/`Everforest`/`One Dark`/`Tokyo Night` 配色，改动立即生效并写入 `settings.json`；详见 [themes.md](themes.md)。
 - `Notifications` 分类除了系统通知和 Dock 角标开关，还有 `Feishu webhook`：开关、Webhook 地址、`Signature secret`（签名校验用，可留空）、`Permission requests` / `Finished turns` 事件复选框和 `Send test message`；地址不合法时在输入框下方警告，测试结果也显示在同一处（见 [webhook.md](webhook.md)）。
 - `Fonts` 分类分别缩放 workspace 列表、对话流、输入框和 Git 面板，范围 80%–150%，改动立即生效并持久化；详见 [fonts.md](fonts.md)。
@@ -145,7 +145,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 - `usage`：最近一次 `usage_update` 的上下文报告 `{used, size, cost:{amount, currency}}`。agent 在 `session/load` 时通常不重放 usage，重启或打开存档后先用这份本地快照显示 composer 的上下文环；新的 `usage_update` 到达后覆盖。读取时负值归零，`used`/`size` 都为 0 且没有费用的报告直接丢弃。
 - `tokens`：会话 token 总量 `{total, input, output, thought, cachedRead, cachedWrite}`。pi 在 `usage_update._meta.piAcp.sessionTokens` 里报告权威总量时整体覆盖（包含应用外继续的轮次）；agent 不报告时退回把每轮 `PromptResponse.usage` 相加。`session/load` 不重放这些报告，所以重启后先用它恢复 composer 上下文环上的会话 token 合计与 hover panel 的明细。读取时负值归零，全零报告丢弃。
 
-记录结构：`{agentId, sessionId, cwd, title, showName, createdAt, updatedAt, userTurns, subagents, usage, tokens, show}`，外加顶层 `oneOffs`；`userTurns` 条目为 `{number, sentAt, durationMs, tokens, model, tps}`；`subagents` 条目为 `{id, parentTurn, model, status, startedAt, durationMs, tokens}`（子代理终态的用量，按 `id` 幂等，见 [usage.md](usage.md)）；`oneOffs` 条目为 `{id, kind, agentId, model, startedAt, durationMs, tokens}`（不属于任何会话的一次性任务用量，按本次运行的 `id` 幂等，见 [one-off.md](one-off.md)）；`(agentId, sessionId)` 唯一，这样不同 agent 的相同 session ID 不会互相覆盖。
+记录结构：`{agentId, sessionId, cwd, title, showName, createdAt, updatedAt, userTurns, subagents, usage, tokens, model, show}`，外加顶层 `oneOffs`；`userTurns` 条目为 `{number, sentAt, durationMs, tokens, model, tps}`；`subagents` 条目为 `{id, parentTurn, model, status, startedAt, durationMs, tokens}`（子代理终态的用量，按 `id` 幂等，见 [usage.md](usage.md)）；`oneOffs` 条目为 `{id, kind, agentId, model, startedAt, durationMs, tokens}`（不属于任何会话的一次性任务用量，按本次运行的 `id` 幂等，见 [one-off.md](one-off.md)）；`(agentId, sessionId)` 唯一，这样不同 agent 的相同 session ID 不会互相覆盖。
 
 - 标题清洗：agent 常拿首条 user 消息当兜底标题；带图片的 prompt 会以图片临时路径开头（例如 `/var/folders/.../pi-clipboard-....png`）。`internal/ui/title.go` 先去掉开头的绝对路径（或 `~/`）、保留后面的正文，只有路径时显示 `[Image]`，再把标题截到 **15 个 rune**（含 `…`，按 rune 切分保证 UTF-8 合法）；截断是幂等的，`session/list` 再次同步不会继续变短。读存档、合并 `session/list`、接收 `session_info_update`、打开存档和重命名时都会清洗；旧存档里的路径标题和超长 `title`/`showName` 在启动时改写回 `sessions.json`。pi-acp 自己的兜底标题上限是 80 rune，GUI 收到后同样收口到 15。
 
@@ -312,7 +312,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 ```bash
 go test ./... -race
-go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestDeleteSaved|TestDeleteOpen|TestCloseChat|TestSendImage|TestPasteImage|TestPasteText|TestImagePreview|Test.*Mention|TestPromptUsageFallback|TestMultipleChats|TestBackgroundChat|TestPermissionFrom|TestCloseTab|TestFirstMessage|TestWorkspaceConversation|TestRename|TestGit|TestGitPanel|TestComposerHeight|TestRemoveWorkspace|TestRemovedWorkspace|TestAgentIcon|TestAgentBadges|TestDockBadge|TestBackgroundTurn|TestActiveChatIsUnread|TestUserMessage' -v
+go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestDeleteSaved|TestDeleteOpen|TestCloseChat|TestSendImage|TestPasteImage|TestPasteText|TestImagePreview|Test.*Mention|TestSessionUsage|TestMultipleChats|TestBackgroundChat|TestPermissionFrom|TestCloseTab|TestFirstMessage|TestWorkspaceConversation|TestRename|TestGit|TestGitPanel|TestComposerHeight|TestRemoveWorkspace|TestRemovedWorkspace|TestAgentIcon|TestAgentBadges|TestDockBadge|TestBackgroundTurn|TestActiveChatIsUnread|TestUserMessage' -v
 go test ./internal/archive -v
 go test ./internal/git -v
 go test ./internal/settings -v

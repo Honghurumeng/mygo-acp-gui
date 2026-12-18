@@ -8,7 +8,7 @@
 - `buttoncolors.go`：按钮的宿主色合成、三态派生色与线性 sRGB 对比度修正；详见 [button-contrast.md](button-contrast.md)。
 - `components.go`：带跨帧状态或动画的组件，才用 `mui.Local`、`mui.Key`、`mui.Keyframes`。
 
-`go.mod` 直接依赖 MyGo、streameraid 和 go-mermaid（纯 Go Mermaid→SVG，见 [mermaid.md](mermaid.md)）；图标是 `internal/ui/icons/` 里的 SVG 子集，没有图标库。
+`go.mod` 直接依赖 MyGo、streameraid、go-mermaid（纯 Go Mermaid→SVG，见 [mermaid.md](mermaid.md)）和 llm-protocol-translator（agy 桥协议翻译）；图标是 `internal/ui/icons/` 里的 SVG 子集，没有图标库。
 
 ## 图标
 
@@ -76,7 +76,7 @@
 - `squareIconButton(c, label, glyph)`：面只有一个图标的安静按钮，按「图标 + 四周同一内边距」取正方面积，
   替换掉文字按钮更宽的横向 padding；零 padding、`Shrink(0)`、`Center()`，字号缩放时仍保持方正。
   用户消息复制和回合分叉用它；图标 `Shrink(0)`，需要时 `AccessHidden(true)` 让 label 承担朗读。
-- `primaryButton(c, label)`：`Send`、`Save`、`Apply`、`Commit` 的强调色三态填充，分别保障文字对比；
+- `primaryButton(c, label)`：`Send`、`Save`、`Commit` 的强调色三态填充，分别保障文字对比；
   窗口非激活时按 MyGo 的 inactive accent 判定退回有轮廓的中性按钮，不再变成裸 Surface。
 - `choiceButton(c, label, selected)`：分段选择按钮，未选中为 quiet，选中为修正后的强调色三态；
   非激活窗口也保留选中强调色，`Role` / `AccessSelected` 由调用方设置，不与主操作的 inactive 行为混用。

@@ -54,7 +54,7 @@ cmd := exec.Command(nodePath, bundle)
 
 - 只拷 `dist/index.js` 不够：它仍 `import "@agentclientprotocol/sdk"`，而 SDK 依赖 `zod`；完整依赖树约 7.1 MB。
 - 不走 npx：npx 需要联网、版本漂移、启动慢，且从 Finder 启动时 PATH 不可靠。
-- 单文件 bundle：离线可用、启动确定、体积小（475 KiB）；代价只是升级时要跑一次脚本，已自动化。
+- 单文件 bundle：离线可用、启动确定、体积小（约 478 KiB）；代价只是升级时要跑一次脚本，已自动化。
 
 ## 构建 / 升级
 
@@ -172,7 +172,7 @@ ACP 没有独立的 provider 可用性接口。pi-acp 的 model `configOptions` 
 
 `session/new` 失败且带 `authMethods` 时只做展示：
 
-- 列出每个 method 的 `name` / `description`；`terminal` 类型把 `args` 拼成可复制的命令行，例如：
+- 列出每个 method 的 `name` / `description`，并展示固定的登录命令提示（`LaunchSpec.LoginHint`，不读取 `authMethods` 里的 `args`），例如：
 
 ```bash
 node <resources>/agents/pi-acp/pi-acp.bundle.mjs --terminal-login
@@ -190,7 +190,7 @@ node <resources>/agents/pi-acp/pi-acp.bundle.mjs --terminal-login
 
 ## 常见错误
 
-- `agentInfo.name` 显示成 `acp-pi-gui`：bundle 旁的 `package.json` 丢了。
+- `agentInfo.name` 显示成 `pi-acp`（或上层目录的包名）：bundle 旁的 `package.json` 丢了（找不到时向上找最近的 `package.json`，最终退回 `pi-acp`）。
 - `ERR_MODULE_NOT_FOUND: @agentclientprotocol/sdk`：不是 bundle 启动，或 bundle 被手改 / 没打全；重跑 vendor 脚本。
 - `spawn pi ENOENT`：GUI 的 PATH 没解析到 pi；用登录 shell 或设置绝对路径。
 - `-32000` / `authMethods`：pi 没有可用凭据；应用只展示 `authMethods` 和命令，由用户自行在终端登录后重连。

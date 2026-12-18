@@ -83,7 +83,7 @@ Command Code 的协议细节见 [command-code.md](command-code.md)，Codex 见 [
 Feature tests:
 
 ```bash
-go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestCloseChat|TestSendImage|TestPromptUsageFallback|TestGitPanel' -v
+go test ./internal/ui -run 'TestSessionConfig|TestSaved|TestCloseChat|TestSendImage|TestSessionUsage|TestGitPanel' -v
 go test ./internal/git -v
 go test ./internal/settings -v
 go test ./internal/logs -v
@@ -100,11 +100,10 @@ go test ./internal/ui -run 'TestSettings|TestShutdownPersists|TestCorruptSetting
 5. 用 fixture 模拟同名非 ACP 命令：Connect 失败并显示 stderr，该 agent 状态显示 `installed-not-acp`。
 6. 界面只列出 pi、command-code、codex、opencode、agy，不出现 registry 里的其他 agent。
 7. pi：离线（断网）启动，仍能连接（vendored pi-acp），且能聊天。
-8. 权限弹窗、取消、关闭窗口：无残留 `pi` / `command-code` / `codex` / `opencode acp` 进程。
+8. 权限弹窗、取消、退出应用：无残留 `pi` / `command-code` / `codex` / `opencode acp` 进程；关闭窗口仅销毁窗口，会话与 agent 进程在后台继续运行，重开窗口仍在。
 9. 退出再启动：上次 agent / 工作区恢复。
 10. pi 未登录：只显示 `authMethods` / 登录命令，应用不尝试登录、不打开内嵌终端。
 10b. codex：已装 Codex CLI 时应出现在列表；`codex login` 后能 Connect、流式回复、取消；未登录时只显示 `authMethods` + `codex login`，不代登录。向 Codex 请求一个可并行的任务时，child session 状态、任务、工具和回复应出现在父聊天，子权限弹窗标注 Subagent。
-10c. codex 自定义供应商：设置里填 Base URL、key 和模型，勾选推理档位，保存后新会话的模型面板出现这些模型且 Thinking 列出现勾选的档位；切换模型/档位后 `session/prompt` 使用新值；标题生成使用设置里的标题模型（空则跟随当前模型）；关闭供应商后 provider 路由回到 Codex 自己的配置，但模型/推理档位/标题覆盖仍生效；清空模型列表后模型目录才回到 Codex 自己的目录；非法 URL/模型 id 或一个档位都没勾选时不保存并显示错误。
 11. 多会话：在侧栏开两个会话分别发 `/slow` 和普通消息，切换会话时后台继续流式；后台会话请求权限时弹窗标明会话，回答不影响另一个会话。
 12. 已保存会话：重启后在对应 workspace 下直接从 `sessions.json` 看到历史会话，不等 agent；点击按存档的 agent + sessionId 用 `session/load` 重放历史。重命名后重启仍显示 `showName`；删除后自动同步/重启都不再出现，可从 “Show deleted” 恢复。
 12b. 工作区软删除：工作区 `⋯` → `Remove workspace` 后分组隐藏但存档/会话不变，重启仍不出现；“Show removed (N)” → `Restore workspace` 恢复。

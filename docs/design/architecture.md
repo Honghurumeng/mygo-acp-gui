@@ -69,7 +69,7 @@ MyGo 原生窗口 (Go + ui)
 ## 工程与构建
 
 - `go.mod`：module `github.com/reed/acp-gui`，Go 1.27.3（`GOTOOLCHAIN=auto` 会自动拉取）。
-- 直接依赖：MyGo（UI/编辑器/Markdown）、`github.com/momaek/streameraid`（flowchart/sequenceDiagram 纯 Go 布局与 SVG）和 `github.com/zkrebbekx/go-mermaid`（其他 Mermaid 类型），见 [mermaid.md](mermaid.md)；其余是间接依赖。
+- 直接依赖：MyGo（UI/编辑器/Markdown）、`github.com/momaek/streameraid`（flowchart/sequenceDiagram 纯 Go 布局与 SVG）、`github.com/zkrebbekx/go-mermaid`（其他 Mermaid 类型，见 [mermaid.md](mermaid.md)）和 `github.com/Token-360/llm-protocol-translator`（agy 桥协议翻译，见 [agy.md](agy.md)）；其余是间接依赖。
 - MyGo CLI 通过 `tool github.com/egoist/mygo/cmd/mygo` 固定在 `go.mod`，统一用 `go tool mygo`。
 - 无前端构建：原生 UI，入口 `main.go`，配置在 `mygo.json`。
 - App：name `ACP GUI`、slug `acp-gui`、identifier `dev.reed.acp-gui`、version `0.8.0`。
@@ -158,7 +158,7 @@ ClientCapabilities{
 
 `fs: false` / `terminal: false` 仍表示客户端不代读文件、不提供终端。`subagents: {}` 在当前 draft 中声明客户端理解 child association、work-state、session-directed messages/chunks 和受限会话语义；当前实现只覆盖了一部分（没有 `session_message_chunk`、没有 upsert、`null` 清除未实现），完整差异见 [acp-conformance.md](acp-conformance.md)。pi 自己的工具在工作区内读写执行；客户端只负责展示和审批。
 
-pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`fork`/`clone`）（SDK 的 `Agent.extMethod`）：在同一个 pi 子进程内切换会话，返回新的 `sessionId`，并用旧 id 上的 `_meta.piAcp.rekey` 通知客户端 rekey。它们不是 ACP 标准，当前客户端尚未调用；语义与错误码见 [pi-fork.md](pi-fork.md) 与 [acp-conformance.md](acp-conformance.md)。
+pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`fork`/`clone`）（SDK 的 `Agent.extMethod`）：在同一个 pi 子进程内切换会话，返回新的 `sessionId`，并用旧 id 上的 `_meta.piAcp.rekey` 通知客户端 rekey。它们不是 ACP 标准；GUI 已通过回合分叉调用 `fork` / `clone`，不调用 `new` / `fork-messages`。语义与错误码见 [pi-fork.md](pi-fork.md) 与 [acp-conformance.md](acp-conformance.md)。
 
 ## 进程管理
 
@@ -183,7 +183,7 @@ pi-acp fork 另有私有扩展方法 `piAcp/session/*`（`new`/`fork-messages`/`
 - 配置：模型面板按 agent → provider → model → thinking 选择；模型/思考来自 `configOptions`（切换模型时由响应/`config_option_update` 整组替换），mode 来自真实 `modes`，不硬编码。Antigravity 也可在设置里配置网关，应用用 agy 的 gateway 模式启动：注入 `AGY_LLM_GATEWAY_*`、在 initialize 后调用 ACP `authenticate("gateway")`，模型列表由设置里的 `modelEntries`（id + 每模型手动输入的 `reasoning`）决定，为空时才读端点 `/v1beta/models`，并生成 `<data>/agy-provider.env`；所有自定义供应商都使用同一个 loopback 桥，包括 Models 为空的 Gemini；Gemini Always 改调非流式并回放原生 JSON 为 SSE，Auto 兼容 JSON 响应且实时 Flush 真正的 SSE，不改变原生工具策略。桥在每次请求中按模型覆盖 agy 自带的推理参数；保存时在同一监听地址原子更新配置，在途请求继续完成，后续请求使用新值。不补本地 Thinking 选择器，也不创建会话独立桥（见 [agy.md](agy.md)）。pi-acp v1 把 thinking levels 同时放进 `modes` 的兼容块会被过滤。agent 只在会话开始前可选；未连接的草稿用发现阶段的配置探测缓存显示模型、thinking 和 mode，选择在 Connect 后补发。每个 agent 的 model/thinking/mode 存入 `settings.json` 的 `lastSelections`，新建草稿和切换 agent 时恢复，Connect 时用 agent 返回的列表校验。ACP 只报告当前模型的档位，所以配置探测会在同一个临时进程里把未缓存模型逐个切换并存入 `<data>/model-config.json`（`internal/modelconfig`）；下次启动用模型列表对照该文件，只扫新模型。草稿切到已缓存的 model 直接显示其档位，未缓存时才隐藏并等 Connect 后由 agent 给出。
 - 输入：`ui.TextAreaBase` 嵌在可拖动高度的 composer 卡片中；Enter 发送、Shift+Enter 换行；流式期间 Send 切换为 Stop；支持图片附件。
 - 多会话：左侧栏按 workspace 分组（右缘可拖动改宽度，双击恢复默认），先显示打开会话，再显示该目录的已保存会话；打开会话的状态用行背景表达：流式为移动的绿色斜线，其他会话结束/报错为绿底，当前会话结束为蓝底，权限请求为蓝/白闪烁。两类会话合并后默认只列前 5 条，`Show N more` / `Show less` 展开收起，展开状态不落盘（启动时默认折叠）。会话名前的内联图标标明 agent（pi 的方块 mark、Command Code 的 # 徽标、Codex 的终端 mark、OpenCode 的方框 mark，`internal/ui/agenticons.go`，随主题变色）；已保存会话用存档里的 `agentId` 画同一个图标，标题栏也用同一图标标当前会话，模型 chip 左侧也用它标当前 agent。工作区头部 `⋯` 可移除该分组（软删除，只隐藏不删记录/会话），移除项通过 “Show removed (N)” 查看并从同一菜单恢复。工作区的 `＋` 新建独立进程；连接在首条消息或打开存档时自动发生。打开会话的 `⋯` 菜单还可 `Force stop`：确认后关闭该会话的 agent 进程并中断当前回合，保留 transcript/session id/配置/输入，标签页进入休眠；没有已连接或连接中的进程时该项置灰。`＋` 在同一目录新建前会丢弃未使用的空草稿。空闲会话 15 分钟后由后台 sleeper 自动关闭进程，但保留 transcript、session id 和输入，行继续用 `◷` 图标标记；发送时用 `session/load` 唤醒，见 [features.md](features.md)。
-- 权限：模态只显示当前会话的请求并标注 `Chat: …`；后台请求只排队，由侧栏 `!` 提醒，用户切到该会话时才显示，切走时隐藏但保留；回答按所属 `Chat` 路由；遮罩/Esc 不关闭。
+- 权限：模态只显示当前会话的请求并标注 `Chat: …`；后台请求只排队，由侧栏该会话行的蓝/白闪烁提醒，用户切到该会话时才显示，切走时隐藏但保留；回答按所属 `Chat` 路由；遮罩/Esc 不关闭。
 - 历史：启动直接从 `sessions.json` 展示；点击存档行按记录的 agent + sessionId 执行 `session/load` 重放历史。已打开会话不重复显示，当前会话已有消息或流式时在新标签页打开。`⋯` 可复制完整的 `agentId:sessionId`、重命名（showName）或软删除（show=false），删除项通过 “Show deleted” 恢复。
 - MCP：尚未提供配置 UI；`session/new` / `session/load` 仍按 ACP 要求发送空 `mcpServers` 数组。输入 `/` 时 composer 上方出现命令面板，解析 `available_commands_update`。
 - Git 面板：右侧可折叠、宽度可拖动（默认 300 DIP，见 [layout.md](layout.md)），跟随当前会话 workspace；`internal/git` 异步执行 status/log 与 stage/commit/fetch/pull/push，无 git 或非仓库时只显示安装/`git init` 提示（见 [git.md](git.md)）。

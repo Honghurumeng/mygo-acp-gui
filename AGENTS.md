@@ -45,6 +45,6 @@
 - 退出清理 agent 进程组；initialize 探测 5 秒超时，配置探测异步执行，失败不阻塞启动。
 - 不做 registry 全量发现/在线目录/自动安装；只支持内置表，新 agent 走代码 + 发版。
 - pi / codex 不走 npx；直接用 `resources/agents/{pi-acp,codex-acp}/*.bundle.mjs`，不在启动时打包；pi 重打走 `scripts/vendor-pi-acp-local.sh` 或 `scripts/vendor-pi-acp.sh`，codex 重打走 `scripts/vendor-codex-acp-local.sh`（本地源码，`CODEX_PATH` 指向系统 codex）。
-- opencode / agy 直接用用户安装的 `opencode acp` / `agy acp`（不捆绑、不需要 Node）；OpenCode 的会话共享一个 agent 进程（`session.Shared`，按 sessionId 路由与 detach），agy 每会话独立进程，更新检查读官方纯文本 manifest（失败在侧栏提示）；OpenCode 自己的 `opencode serve --service` 后台守护进程不由本应用启动或清理。
+- opencode / agy 直接用用户安装的 `opencode acp` / `agy acp`（不捆绑、不需要 Node）；OpenCode 的会话共享一个 agent 进程（`session.Shared`，按 sessionId 路由与 detach），agy 每会话独立进程；更新检查 OpenCode 按已安装 major 查 npm（失败静默）、agy 读官方纯文本 manifest（失败在侧栏提示）；OpenCode 自己的 `opencode serve --service` 后台守护进程不由本应用启动或清理。
 - 每次打包发版前先升级 `mygo.json` 的 `version`（semver，当前从 0.4.0 起），并同步 `docs/design/architecture.md` 的版本号，再执行 `go tool mygo build`。
 - 对页面UI进行修改时，需要同步修改i18n。

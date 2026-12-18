@@ -211,4 +211,4 @@ replay 仍用 `Event.Replay`（pi 私有 `_meta`）判断新行；codex-acp 使�
 - `internal/ui/subagent_test.go`：`TestLiveSubagentKeepsTurnOpenUntilItFinishes` 用一个父回合先结束的真实假 agent 覆盖计时、终态和工具收尾。
 - `internal/acp/usage_test.go`：`PromptResponse.usage` 解析。
 - `internal/ui/replay_test.go`：replay 行合并（目前主要覆盖 pi `_meta` 路径）。
-- `internal/session/real_agy_test.go`：opt-in 验证 Antigravity 的 initialize / session/new / configOptions / set_mode / list / load（不发 prompt）。
+- `internal/session/real_agy_test.go`：opt-in 验证 Antigravity 的 initialize / session/new / configOptions / set_mode / list / load（`TestRealAgyProtocol` 不发 prompt；同文件 `TestRealAgyGateway` 会发 prompt 并断言 usage）。

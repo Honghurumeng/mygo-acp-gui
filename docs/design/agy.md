@@ -13,7 +13,7 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 | --- | --- |
 | agent id | `agy` |
 | 显示名 | Antigravity |
-| 启动 | `<agy> acp`；供应商开启时用 gateway 模式（`AGY_ACP_ENABLE_GATEWAY_AUTH` + `AGY_LLM_GATEWAY_*`，可选 `--env-file`）；非 Gemini 协议时 `AGY_LLM_GATEWAY_URL` 指向本地回环桥 |
+| 启动 | `<agy> acp`；供应商开启时用 gateway 模式（`AGY_ACP_ENABLE_GATEWAY_AUTH` + `AGY_LLM_GATEWAY_*`，可选 `--env-file`）；供应商开启时（含纯 Gemini）`AGY_LLM_GATEWAY_URL` 指向本地回环桥 |
 | 登录 | `agy acp --login`（只展示，不代登录）；供应商开启时改用 ACP `authenticate("gateway")` |
 | Node | 不需要（自带安装器发布的独立二进制） |
 | 更新检测 | 读官方 auto-updater 的纯文本 manifest（非 npm；失败在侧栏提示，见“版本与更新”） |
@@ -59,7 +59,7 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 - `promptCapabilities.image` / `embeddedContext`：支持图片和嵌入上下文，走通用 composer。
 - `_meta.antigravity` 是 Antigravity 私有扩展（`tier`、可追加 system prompt 的提示），
   本应用不解析，也不发送对应能力。
-- `auth` 只有 `logout`；本应用不调用 `authenticate`，登录由用户在自己的终端完成。
+- `auth` 只有 `logout`；未开启供应商时本应用不调用 `authenticate`，登录由用户在自己的终端完成（开启供应商时按上文调用 `authenticate("gateway")`）。
 
 ## 登录与认证
 

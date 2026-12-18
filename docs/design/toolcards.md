@@ -145,13 +145,13 @@ type ToolImage struct {
 - diff 下方的平铺文本只在 `failed` / `cancelled` 时显示（`toolDetailUnderDiff`）：command-code 的完成文案是
   `Edited <path>` 加一段新内容片段，与已渲染的 diff 重复，完成态不再打印。
 - `editor.DiffState` 缓存为 `Message` 的非导出字段（diffs 或字体变化时重建），构造与 `viewerDiff`
-  （viewer.go:292）一致：`Wrap: true`、`LineHeight: 1.4`、`Font: {Size: chatFont(11)}`、
+  （viewer.go:293）一致：`Wrap: true`、`LineHeight: 1.4`、`Font: {Size: chatFont(11)}`、
   `editor.LanguageFor(path)`。
 - 整文件块：`ContextLines: 3`、显示行号；hunk 块：`ContextLines: -1`、`NoLineNumbers: true`。
 - 高度：总行数 ≤ 400 时 `FitContent`；更大的 diff 固定 280 DIP 高、在卡片内滚动；多文件叠加时再受
   展开态 320 DIP 的正文上限约束。
 - 多文件 patch 每个文件先画一行文件头（图标 + 路径），再画自己的 diff。
-- 移动显示 `旧路径 → 新路径`（`Operation = move`），两侧语言按新路径；删除的 new 为空。
+- 移动按 `Operation = move` 归类（`OldPath` 只用于推断操作），卡片头仍只显示新路径，两侧语言按新路径；删除的 new 为空。
 
 ### execute
 
@@ -195,7 +195,7 @@ type ToolImage struct {
 ### other / MCP
 
 - MCP 标题形如 `MCP <tool> on <server>`，暂时原样显示，未拆 chip。
-- 正文是 JSON 时用 `codeLines` 高亮（全文，不做 `compactJSON` 的 240 字符截断）；否则 muted 文本。
+- 没有工具输出时保留 `rawInput` 的紧凑 JSON（`compactJSON` 超过 240 字符截断）；显示正文若仍是合法 JSON 就用 `codeLines` 高亮，否则 muted 文本；平铺正文超过 2000 rune 先截断，可用 `Show all` 展开全文。
 - codex 的 image generation 是 `kind: "other"`：展开后先画返回的图片（ACP image block 的 base64），
   再显示 `Revised prompt` 等文本；没有图片时保持原样。
 

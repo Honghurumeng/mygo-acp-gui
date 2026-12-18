@@ -13,7 +13,7 @@ OpenCode 支持 ACP。`opencode acp` 是一个 ACP v1 server（`protocolVersion:
 | 启动 | `<opencode> acp` |
 | 登录 | `opencode auth login`（只展示，不代登录） |
 | Node | 不需要（见下文“安装形态”） |
-| npm 更新检测 | 不做（见下文“更新检测”） |
+| npm 更新检测 | 按已安装 major 选包比较 npm latest（1.x → `opencode-ai`，2.x+ → `@opencode/core`；只在侧栏提示，见下文“更新检测”） |
 
 ## initialize 实测
 
@@ -48,7 +48,8 @@ OpenCode 支持 ACP。`opencode acp` 是一个 ACP v1 server（`protocolVersion:
   休眠/唤醒和会话存档导入都走通用路径。
 - `promptCapabilities.image` / `embeddedContext`：支持图片和嵌入上下文，走通用 composer。
 - `sessionCapabilities` 的 `list` / `fork` / `resume` / `delete` / `close` / `additionalDirectories`
-  是 v1 会话管理能力；本应用暂不调用（与 codex 相同），不影响连接。
+  是 v1 会话管理能力；本应用已调用 `list`（侧栏存档同步，过滤 child）和 `close`（detach 时关闭会话），
+  `load` 走通用重放路径；没有 `fork` / `resume` / `delete` / `additionalDirectories` 的专用 UI。
 - 顶层 `_meta.steering` 与 `agentCapabilities._meta["opencode/child-session-updates"]` 都是
   OpenCode 私有扩展（2.4.3 起新增 `steering`）；前者不解析，后者表示 agent 支持私有
   child 通道。客户端实际启用靠 initialize 里的 `clientCapabilities._meta` 同名标志，
@@ -232,7 +233,7 @@ OpenCode 通过 ACP `session/request_permission` 请求工具权限，选项是�
 - 选中 OpenCode 时，composer 操作行显示与 agy 相同的紧凑开关；选择记入
   `lastSelections.opencode.autoApprove`，和该 agent 的模型/mode 选择一起持久化。
 - 开启后，权限请求在进入弹窗队列前自动回 `allow_once`；没有 `allow_once` 时退回
-  第一个其它 `allow` 选项。不弹窗、不发权限通知、不点亮侧栏 `!`。
+  第一个其它 `allow` 选项。不弹窗、不发权限通知，也不让侧栏该会话行闪烁。
 - 没有 allow 选项的请求仍然手动处理；`ask_user_question` 永不自动确认（OpenCode
   当前不产生该形状）。
 - 开启时已经排队的权限请求会立即结算；关闭后下一条请求恢复手动确认。
@@ -304,8 +305,8 @@ OpenCode 横跨两条 npm 线，所以先看**实际装的是哪个版本**，�
 - `internal/agent/agent_test.go`：`TestOpenCodeLaunchSpec`（无 Node 也能构建 spec、args、
   login hint、PATH 注入、缺失报错）、`TestBuiltinLaunchResultsKeepsAvailableAgents`
   （四行、坏 pi 不隐藏其它）、`TestResolveEnvironmentLoginShell`（路径与版本）。
-- `internal/ui/discovery_test.go`：四行状态、可连接列表、缺 agent 汇总、更新检测不包含
-  opencode、非 ACP/超时分类。
+- `internal/ui/discovery_test.go`：四行状态、可连接列表、缺 agent 汇总、更新检测按已安装
+  major 选包（`TestDiscoveryChecksOpenCodePackageForInstalledMajor`）、非 ACP/超时分类。
 - `internal/session/opencode_usage_test.go`：`session export` 只读 `info`、token 归一化、
   参数透传、stderr 报错与超时清理；`internal/ui/opencode_subagent_test.go` 覆盖实时终态
   拉取用量、托盘 `M tok`/tooltip、写入 `subagents[]` 以及同一 child follow-up 后更新。
@@ -336,4 +337,4 @@ opencode auth login
 - 不实现 OpenCode 的 `session/list` / `fork` / `resume` / `delete` 专用 UI；`session/list` 只用于通用侧栏同步，并过滤带 `_meta["opencode/child-session"]` 的 child 行。
 - 只解析 `_meta.opencode/child-session`、`opencode/session/child_update`（子代理流与状态）、原生 `subagent` 工具调用的 `rawInput`/`rawOutput.metadata.sessionID` 和 chunk `messageId`；其它 `_meta` 私有字段不解析，不接 `opencode serve` 的 HTTP API。
 - 不代登录、不捆绑 OpenCode、不自动安装或升级。
-- 不做 npm 更新提示（理由见上）。
+- 不做 npm 更新下载/安装；只按上文“更新检测”在侧栏提示新版本。

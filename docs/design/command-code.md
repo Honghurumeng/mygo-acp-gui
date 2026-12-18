@@ -8,7 +8,7 @@ Command Code 是用户自备的 CLI，应用只定位已有安装，不安装、
 | --- | --- |
 | 内置 id | `command-code` |
 | 启动命令 | `<绝对路径>/command-code acp` |
-| 版本探测 | `command-code --version`（5 秒超时；失败只影响版本显示） |
+| 版本探测 | `command-code --version`（3 秒超时；失败只影响版本显示） |
 | 更新检测 | 比较本机版本与 npm 包 `command-code` 的 `latest`；只在侧栏提示，不自动更新（见 [discovery.md](discovery.md#更新检测只提示)） |
 | 显式覆盖 | `ACP_GUI_COMMAND_CODE=/absolute/path` |
 | 运行时 | Node.js 22+（command-code 的 bin 通过 `env node` 启动） |
@@ -84,7 +84,7 @@ Command Code 和 Antigravity、OpenCode 共用客户端侧的「自动确认 / A
 - 选中 Command Code 时，composer 操作行显示同一紧凑开关；选择记入
   `lastSelections.command-code.autoApprove`，切换会话或重启后保留。
 - 开启后，权限请求在进入弹窗队列前自动回 `allow_once`；没有 `allow_once` 时退回
-  第一个其它 `allow` 选项。不弹窗、不发权限通知、不点亮侧栏 `!`。
+  第一个其它 `allow` 选项。不弹窗、不发权限通知，也不让侧栏该会话行闪烁。
 - 没有 allow 选项的请求仍然手动处理；`ask_user_question` 永不自动确认，继续走
   composer 上方的独立问答面板。
 - 开启时已经排队的权限请求会立即结算；关闭后下一条请求恢复手动确认。

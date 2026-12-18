@@ -121,9 +121,9 @@ ACP 没有独立的 provider 可用性查询；`session/new` 返回的 model `co
 | `needs-auth` | `initialize` 成功，但 `session/new` 要求认证 | 展示 `authMethods`/命令，用户自行在终端登录后重连 |
 | `installed-not-acp` | 命令存在但握手失败 | 显示 stderr，提示不是 ACP |
 | `not-installed` | 内置表有，但本机没找到 | 显示安装提示 |
-| `error` | 超时/崩溃/协议错误 | 重试、查看日志 |
+| `error` | `initialize` 探测超时（连接阶段非认证失败也会置为 error） | 重试、查看日志 |
 
-实现：`ready` 通过 initialize 探测；路径解析失败为 `not-installed`；握手失败/非 JSON 为 `installed-not-acp`；超时/崩溃为 `error`；`needs-auth` 在用户点 Connect 后由 `session/new` 触发，并更新该 agent 状态。只有 `ready` 的 agent 进入可连接下拉框。`AgentStatus.LatestVersion` 只是侧栏的更新提示，不属于状态机，不影响可连接列表和 `AgentStatus.Status`。
+实现：`ready` 通过 initialize 探测；路径解析失败为 `not-installed`；握手失败/非 JSON/进程立即退出为 `installed-not-acp`；探测超时为 `error`；`needs-auth` 在用户点 Connect 后由 `session/new` 触发，并更新该 agent 状态。只有 `ready` 的 agent 进入可连接下拉框。`AgentStatus.LatestVersion` 只是侧栏的更新提示，不属于状态机，不影响可连接列表和 `AgentStatus.Status`。
 
 自动测试：`internal/ui/discovery_test.go` 用注入的 probe 和 update checker 断言每个状态、缺 agent 不阻塞、draft 补选、保存 agent 回退、Refresh agents 和更新提示；`internal/updatecheck` 用 httptest 覆盖并发查询、semver 比较、HTTP 错误和 context 取消；`internal/session/probe_errors_test.go` 用 POSIX shell 覆盖非 JSON stdout、立即退出、stderr tail、上下文超时；`TestStartReportsAuthRequired` + fake agent `FAKE_AGENT_NO_SESSION` 覆盖 `-32000`/`authMethods`；UI 连接失败路径断言状态变为 `needs-auth`。
 

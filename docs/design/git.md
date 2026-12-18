@@ -10,7 +10,7 @@
 - 有仓库时从上到下：带边框的 commit message 输入框、Commit 按钮、错误/成功提示、暂存/更改列表、Git 图表和功能按钮；输入框和按钮之间不再放常驻状态条。
   commit message 输入框的正文与 Staged/Changes 行同为 10 DIP 基准，只受 Git 面板字号设置缩放。
   输入框随内容长到最多 4 行，提示行在出错或有 Notice 时出现；两者都在分割线的上半区之内，见下条。
-- 标题行右侧显示未提交统计：`N files` 加绿色 `+新增`、红色 `−删除`，零变化或读取中不显示。
+- 标题行右侧显示未提交统计：`N files` 加绿色 `+新增`、红色 `−删除`，零变化不显示（刷新期间保留上一次结果，切到非仓库或不可用时清空）。
   数字由 `git diff --numstat -z HEAD` 得到（首个提交前用空树 hash），未跟踪文件按整文件新增行数计入；
   二进制或超过 512 KB 的未跟踪文件只计文件数。统计是装饰性的，失败只清空数字，不阻塞面板。
 - 标题行在 `behind > 0` 时显示 warning 色的 `↓N` 芯片，提示还有已 fetch 未 pull 的提交
@@ -51,7 +51,7 @@
 - 点文件名打开 diff 卡片后，对应文件行保持主题 `Selection` 选中底色（同路径的 staged / unstaged
   两侧分别判断），指针移开也不消失；关闭卡片、打开另一个文件或切换 workspace 时清除。
   hover 不会覆盖选中底色，pressed 仍保留按下反馈。
-- 列表内容右侧留 10 DIP 内边距：滚动条是覆盖在内容上的 overlay，不占布局宽度，留白保证 `＋`/`－`
+- 列表内容右侧留 12 DIP 内边距：滚动条是覆盖在内容上的 overlay，不占布局宽度，留白保证 `＋`/`－`
   和 Stage all / Unstage all 不被滚动条盖住。
 - 图表用 `git log --topo-order --all -n <limit+1> --pretty=format:%H%x1f%P%x1f%an%x1f%s%x1f%D%x1f%cI` 读一页（`internal/git.CommitPageSize` = 80；`limit` 是当前要读的条数，多读 1 条用于判断还有没有更旧的提交），解析成 `internal/git.LogCommit`（hash、parents、author、subject、refs、committer time），由 `internal/git` 计算 lane，界面由 `internal/ui/gitgraph.go` 自绘泳道、分支/标签芯片和提交行。
   不用通用提交图组件：它的行高固定、行不可点，没法缩间距或插入文件列表。
@@ -92,7 +92,7 @@
   `git rev-list --max-count=<已加载条数> HEAD..@{upstream}`（无 upstream、detached HEAD 或执行失败时静默跳过），
   命中的提交记 `LogCommit.Incoming`。`Incoming` 提交的泳道线画成虚线（`Path.Dash(0, 3, 3)`）并降低透明度，
   圆点画成空心环；其余提交保持实线和实心圆点。`HEAD` 所在提交由 `%D` 里的 `HEAD` / `HEAD ->` 标记得到，
-  只有它的 ref 芯片使用泳道色的实底强调芯片；远端跟踪分支、其他本地分支和 tag 都用灰色文字的描边芯片。
+  只有它的 ref 芯片使用泳道色 16% 透明底的强调芯片；远端跟踪分支、其他本地分支和 tag 都用灰色文字的描边芯片。
   因此 fetch 后顶部是描边的 `origin/main`、当前分支芯片在下面的提交上；pull 后 HEAD 移到顶部，
   芯片变成泳道色，线条和圆点恢复实线。
 - 区分“已 push”和“未 push”：再执行一次 `git rev-list --max-count=<已加载条数> @{upstream}..HEAD`，命中的提交记
@@ -140,7 +140,7 @@
   在输入框下显示 git 错误，可改名重试。分支名同样走 `check-ref-format`。
 - composer 的分支芯片在草稿（`session/new` 之前）可点，打开的也是同一选择器，用来在会话开始前
   选定分支；已有 session 时芯片只显示当前分支并提示新开聊天再切换，不再响应点击。切换成功后
-  清空该 chat 的分支缓存，并让同一 workspace 的其他草稿和 Git / Files 面板按各自 generation 刷新。
+  保留该 chat 的缓存，只把新分支名写回（避免清空后选择器重置、丢掉暂存提示），并让同一 workspace 的其他草稿和 Git / Files 面板按各自 generation 刷新。
 - 新建分支不自动设置 upstream；第一次 Push 会设置（见下节），之后 Pull 才可用。
 
 ## 操作
@@ -178,7 +178,7 @@
   操作自增 generation 让读取结果作废（并清掉 `Loading`），完成后重新读取。确认框按钮同理，不因读取而禁用。
 - 反过来，切 tab 回来、窗口获得焦点、一轮对话结束等刷新都跳过正在进行的操作；操作完成自己重读，
   避免新 generation 丢掉操作的完成回调、让 `Busy` 永久卡住。
-- 状态/图表超时 10 秒，普通操作（含分支读取/创建/切换）15 秒，Commit 与 Discard unstaged 30 秒，Fetch/Pull/Push 60 秒；应用退出时由 `lifeCtx` 取消。
+- 状态/图表/分支读取超时 10 秒，写操作（分支创建/切换等）15 秒，Commit 与 Discard unstaged 30 秒，Fetch/Pull/Push 60 秒；应用退出时由 `lifeCtx` 取消。
 - 环境固定 `GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat`、`LC_ALL=C`；不弹出隐藏的凭据输入，不内嵌终端。
 - 不改写用户仓库之外的内容；面板只操作当前 workspace 所在仓库。
 
