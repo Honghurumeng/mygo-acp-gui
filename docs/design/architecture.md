@@ -11,7 +11,7 @@
 ```
 MyGo 原生窗口 (Go + ui)
   ├─ 左侧工作区/会话栏（宽度可拖动，默认 292 DIP；每个会话一个 ACP session，OpenCode 共享一个 agent 进程，agy 每会话独立进程）
-  ├─ 顶部会话标题栏：标题 + 侧栏开关，连接中显示 Cancel
+  ├─ 顶部会话标题栏：侧栏开关 + 标题 + 终端继续按钮（内置 agent 且有 session id 时），连接中显示 Cancel
   ├─ 消息区 + 可拖动高度的 composer
   ├─ composer 底栏：附件、Jump、git 分支、mode、上下文环、agent/model/thinking、发送
   ├─ @ 文件面板：workspace 索引 → 只把 @相对路径 文本写进 prompt（agent 自读）
@@ -44,6 +44,7 @@ MyGo 原生窗口 (Go + ui)
   internal/agyprovider/    Antigravity 供应商（自定义 Gemini 端点）：校验、KEY=VALUE 解析、0600 env 文件原子生成
   internal/session/        进程组 + ACP 会话生命周期 + update/permission 分发；Shared 单进程多会话视图（OpenCode，见 multi-session.md）
   internal/settings/       settings.json 读写、容错与原子落盘（已实现）
+  internal/terminal/       打开系统终端窗口运行一条命令（临时 .command 脚本、平台终端选择）
   internal/archive/        sessions.json 本地会话存档（agent/session 关系、show/showName、最近上下文用量、累计 token、每回合 token 与模型、子代理运行、不属于任何会话的一次性任务用量）
   internal/oneshot/        一次性任务直接请求 OpenAI / Anthropic / Gemini 原生 HTTP API（无 agent / ACP / 协议转换；正文与 usage、显式模型列表和问答测试，见 one-off.md）
   internal/usage/          用量数据层：只读 archive 的用户回合/子代理/一次性 token，构建完整月/年日历 Series、分组/模型合并与估算花费；usage.json v2 只存价格/分组/显式 modelGroups/显示设置（见 usage.md）

@@ -31,6 +31,7 @@ import (
 	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/session"
 	"github.com/reed/acp-gui/internal/settings"
+	"github.com/reed/acp-gui/internal/terminal"
 	"github.com/reed/acp-gui/internal/updatecheck"
 	"github.com/reed/acp-gui/internal/usage"
 )
@@ -70,6 +71,10 @@ type Options struct {
 	// RevealItem shows a file or folder in the system file manager. Nil uses
 	// mygo.Shell.ShowItemInFolder; tests replace it to capture the path.
 	RevealItem func(string)
+	// OpenTerminal runs a command in a new terminal window. Nil uses
+	// terminal.Open; tests replace it to capture the request without opening
+	// a window.
+	OpenTerminal func(terminal.Request) error
 	// PreferredLanguages are the languages the user reads, most preferred
 	// first, which the System language setting picks from. Nil means English,
 	// so tests and portable runs are deterministic.
@@ -639,6 +644,7 @@ type App struct {
 	openImages             func() ([]string, error)
 	fileIndexer            func(string) ([]string, error)
 	revealItem             func(string)
+	openTerminal           func(terminal.Request) error
 	// notify shows a desktop notification. Nil uses mygo (see notify.go);
 	// tests replace it to capture what the app would show.
 	notify func(desktopNotification)
@@ -838,6 +844,10 @@ func New(opts Options) *App {
 	a.revealItem = opts.RevealItem
 	if a.revealItem == nil {
 		a.revealItem = func(path string) { mygo.Shell.ShowItemInFolder(path) }
+	}
+	a.openTerminal = opts.OpenTerminal
+	if a.openTerminal == nil {
+		a.openTerminal = terminal.Open
 	}
 	a.loadSettings(opts.DataDir, strings.TrimSpace(opts.Workspace) == "")
 	a.loadSessionArchive(opts.DataDir)
@@ -1253,6 +1263,7 @@ func (a *App) header(c *mui.Context) {
 				// Let layout cut the title to the room the actions leave, so it
 				// ellipsizes by width instead of at a fixed rune count.
 				mui.Text(c, title).FontSize(15).Bold().SingleLine().MinWidth(0)
+				a.resumeInTerminalAction(c, chat)
 			})
 			sub := a.statusLine()
 			if chat != nil && strings.TrimSpace(chat.Workspace) != "" {

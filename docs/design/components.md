@@ -114,6 +114,7 @@
   `Center()`；收起时为 `chevron-left`、展开入口为 `menu`，SVG 固定 16 × 16 DIP 并继承按钮 ink。
   不用 `‹` / `≡` 文字字符，避免字宽、基线导致按钮不方正或图形偏心。完整动作名同时作 Label 与 Tooltip，
   英文为 `Hide sidebar` / `Show sidebar`，中文为「收起侧栏」/「展开侧栏」；换图标和 hover/pressed 均不改变几何。
+- 标题后的「在终端中继续」按钮用同一 `squareIconButton`（`terminalIcon`，13 DIP glyph、21 × 21 DIP），各自 Label/Tooltip 都走词典；只在有可 resume 的内置 agent 会话时出现，见 [terminal-resume.md](terminal-resume.md)。
 
 ## components.go
 

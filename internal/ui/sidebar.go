@@ -331,11 +331,7 @@ func (a *App) conversationRow(c *mui.Context, chat *Chat) {
 		}
 		mui.Popover(c, menu, &chat.MenuOpen, func() {
 			mui.Column(c).Width(132).Gap(2).Children(func() {
-				sessionID := chat.Info.SessionID
-				if strings.TrimSpace(sessionID) == "" {
-					sessionID = chat.pendingSessionID
-				}
-				if a.copySessionIDMenuItem(c, chat.Agent.ID, sessionID) {
+				if a.copySessionIDMenuItem(c, chat.Agent.ID, chat.resumableSessionID()) {
 					chat.MenuOpen = false
 				}
 				if quietButton(c, T("Rename")).FillWidth().FontSize(a.workspaceFont(11)).Clicked() {

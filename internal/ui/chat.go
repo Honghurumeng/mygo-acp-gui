@@ -286,6 +286,19 @@ func (c *Chat) canForceStop() bool {
 	return c != nil && !c.Closed && c.live()
 }
 
+// resumableSessionID is the agent-side session ID a native CLI can resume:
+// the live or archived session, else the one history replay is loading. A
+// draft has none. It is the same choice the Copy ID menu makes.
+func (c *Chat) resumableSessionID() string {
+	if c == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(c.Info.SessionID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(c.pendingSessionID)
+}
+
 // sleeping reports whether the chat kept its transcript and ACP session id
 // but its agent process is closed. Idle hibernation uses this state; sending
 // the next prompt resumes the session with session/load.

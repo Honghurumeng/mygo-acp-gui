@@ -43,7 +43,7 @@ ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagen
 
 当前实现只覆盖 draft 的一部分：没有解析 `session_message_chunk`，`session_message` 没有按 `messageId` 做 upsert，`subagent_update` 的 `null` 清除语义未实现；`state.idle` 被当成完成态，非 private 通道的 child 在父回合结束时仍会被强制结束（OpenCode private 通道已按真实状态收尾）。完整差异、风险和待办见 [acp-conformance.md](acp-conformance.md)。
 - 每个会话保留自己的消息列表滚动位置、输入草稿、图片附件、配置选择和计划面板。
-- 顶部工具栏只保留侧栏开关、会话标题和 `Cancel`（仅连接中）；右侧面板的开关由窗口最右缘的窄图标栏完成，会话由工作区上的 `＋` 创建。
+- 顶部工具栏只保留侧栏开关、会话标题、标题后的「在终端中继续」图标按钮（仅内置 agent 且有 session id 时显示，点击在系统终端启动原生 CLI resume 当前会话，见 [terminal-resume.md](terminal-resume.md)）和 `Cancel`（仅连接中）；右侧面板的开关由窗口最右缘的窄图标栏完成，会话由工作区上的 `＋` 创建。
 - 右侧 Files 面板按当前 workspace 懒加载文件树，显示 Git 状态，支持右键揭示/重命名/删除、新建文件和文件夹、拖动移动，点文件在共享卡片里查看/编辑；详见 [files.md](files.md)、[viewer.md](viewer.md)。
 - 关闭窗口只是关闭窗口：应用留在后台，所有会话（包括流式中的回复）继续运行；macOS 再点 Dock 图标会按当前状态重新开窗。只有退出（⌘Q / Quit）才取消连接并关闭进程组。
 - 应用退出时取消所有正在连接的会话，并关闭所有已登记 session 的进程组。
