@@ -65,6 +65,25 @@ const (
 	ToolDrop        ToolPolicy = "drop"
 )
 
+// ModelLimits are the token limits a model list entry declares to agy. Zero
+// leaves that limit unset so agy keeps its own default. ContextWindow is served
+// as inputTokenLimit in the gateway catalog (agy uses it for the usage ring and
+// compaction); MaxOutputTokens is served as outputTokenLimit and is also forced
+// into generationConfig.maxOutputTokens on every turn for the model.
+type ModelLimits struct {
+	ContextWindow   int
+	MaxOutputTokens int
+}
+
+// ModelInfo is one model the settings panel can fetch from an endpoint or the
+// gateway can serve to agy. Limits are zero when the source does not report
+// them.
+type ModelInfo struct {
+	ID              string
+	ContextWindow   int
+	MaxOutputTokens int
+}
+
 // Config describes the endpoint the bridge talks to.
 type Config struct {
 	// Protocol is the endpoint's wire format. OpenAI and Anthropic are
@@ -90,6 +109,11 @@ type Config struct {
 	// bridge only overrides what the settings panel configured, because agy
 	// never transmits the selected thought_level in gateway mode.
 	Reasoning map[string]string
+	// Limits holds per-model context window and max output tokens. The context
+	// window travels through the gateway's model list (agy reads
+	// inputTokenLimit); the max output is both advertised there and enforced
+	// on every request so an open session picks up a new value immediately.
+	Limits map[string]ModelLimits
 	// HTTPClient sends the upstream requests. Nil uses a client with a
 	// 10-minute timeout so a long turn still finishes.
 	HTTPClient *http.Client
@@ -189,6 +213,7 @@ func normalizeConfig(config Config) (Config, error) {
 	config.APIKey = strings.TrimSpace(config.APIKey)
 	config.Models = normalizeModels(config.Models)
 	config.Reasoning = normalizeReasoning(config.Reasoning)
+	config.Limits = normalizeLimits(config.Limits)
 	if config.HTTPClient == nil {
 		// Follow the system proxy (PAC or manual settings on macOS, including
 		// Clash and similar local proxies) like the app's web view does;
@@ -222,6 +247,37 @@ func normalizeModels(models []string) []string {
 		}
 		seen[model] = true
 		out = append(out, model)
+	}
+	return out
+}
+
+// normalizeLimits trims model ids, clears negative limits and drops entries
+// with no limit at all. A model outside a curated list keeps its entry: the
+// list can be nil (the endpoint's catalog), while the settings panel may still
+// name limits for that model.
+func normalizeLimits(limits map[string]ModelLimits) map[string]ModelLimits {
+	if len(limits) == 0 {
+		return nil
+	}
+	out := make(map[string]ModelLimits, len(limits))
+	for model, value := range limits {
+		model = strings.TrimSpace(model)
+		if model == "" {
+			continue
+		}
+		if value.ContextWindow < 0 {
+			value.ContextWindow = 0
+		}
+		if value.MaxOutputTokens < 0 {
+			value.MaxOutputTokens = 0
+		}
+		if value.ContextWindow == 0 && value.MaxOutputTokens == 0 {
+			continue
+		}
+		out[model] = value
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

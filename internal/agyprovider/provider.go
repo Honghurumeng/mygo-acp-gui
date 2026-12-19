@@ -252,17 +252,26 @@ var legacyReasoningLevels = [...]string{"low", "medium", "high", "xhigh"}
 // accepts whatever spelling it accepts, and a non-empty value is sent as is on
 // every turn of that model. Empty means agy's own setting applies.
 //
+// ContextWindow and MaxOutputTokens are optional token limits. agy reads them
+// from the gateway model list as inputTokenLimit and outputTokenLimit, which
+// set its context window (usage ring and compaction) and request output cap.
+// The bridge also enforces MaxOutputTokens on every turn so an already running
+// session picks it up on its next request. Zero leaves agy's own default.
+//
 // ReasoningMapping keeps a level-to-value mapping from an earlier version
 // readable; the first value becomes Reasoning.
 type ModelEntry struct {
 	ID               string            `json:"id"`
 	Reasoning        string            `json:"reasoning,omitempty"`
+	ContextWindow    int               `json:"contextWindow,omitempty"`
+	MaxOutputTokens  int               `json:"maxOutputTokens,omitempty"`
 	ReasoningMapping map[string]string `json:"reasoningMapping,omitempty"`
 	Levels           []string          `json:"levels,omitempty"`
 }
 
 // NormalizeModelEntries trims the ids and reasoning values, drops empty entries
-// and duplicates (the first entry wins, so the user's order is kept).
+// and duplicates (the first entry wins, so the user's order is kept), and
+// clears negative token limits so they mean agy's default.
 func NormalizeModelEntries(entries []ModelEntry) []ModelEntry {
 	out := make([]ModelEntry, 0, len(entries))
 	seen := make(map[string]bool, len(entries))
@@ -273,6 +282,12 @@ func NormalizeModelEntries(entries []ModelEntry) []ModelEntry {
 		}
 		seen[entry.ID] = true
 		entry.Reasoning = strings.TrimSpace(entry.Reasoning)
+		if entry.ContextWindow < 0 {
+			entry.ContextWindow = 0
+		}
+		if entry.MaxOutputTokens < 0 {
+			entry.MaxOutputTokens = 0
+		}
 		// The legacy fields are read before they are cleared: a file written by
 		// the level picker keeps its value this way.
 		entry = adoptLegacyReasoning(entry)
@@ -331,16 +346,33 @@ func ModelIDs(entries []ModelEntry) []string {
 	return ids
 }
 
+// EntryFor returns the configured entry for a model id.
+func EntryFor(entries []ModelEntry, model string) (ModelEntry, bool) {
+	for _, entry := range entries {
+		if entry.ID == model {
+			return entry, true
+		}
+	}
+	return ModelEntry{}, false
+}
+
 // ReasoningFor returns the reasoning effort the bridge forces on a model's
 // turns, and whether it forces one at all. The value is sent verbatim, so the
 // endpoint receives exactly what the settings panel holds.
 func ReasoningFor(entries []ModelEntry, model string) (string, bool) {
-	for _, entry := range entries {
-		if entry.ID == model && entry.Reasoning != "" {
-			return entry.Reasoning, true
-		}
+	if entry, ok := EntryFor(entries, model); ok && entry.Reasoning != "" {
+		return entry.Reasoning, true
 	}
 	return "", false
+}
+
+// LimitsFor returns a model's configured context window and max output tokens.
+// Zero means the setting is left empty and agy's own default applies.
+func LimitsFor(entries []ModelEntry, model string) (contextWindow, maxOutputTokens int) {
+	if entry, ok := EntryFor(entries, model); ok {
+		return entry.ContextWindow, entry.MaxOutputTokens
+	}
+	return 0, 0
 }
 
 // WithReasoning returns the entry with its forced effort replaced. An empty

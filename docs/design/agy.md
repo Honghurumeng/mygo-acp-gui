@@ -248,13 +248,39 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   首尾空白不会进入 settings.json；改列表会更新同一监听的配置，已有会话的 URL 继续可用。
 - **Clear list** 把编辑器清空后保存省略模型字段，即回到「由端点决定」。
 
+## 模型上下文与最大输出（每个模型）
+
+`agy 1.6.1` 实测会读取 `GET /v1beta/models` 里每个模型的
+`inputTokenLimit` / `outputTokenLimit`：前者成为 ACP `usage_update.size`
+（上下文环和 agy 自己的上下文窗口判断），后者成为 agy 后续请求里的
+`generationConfig.maxOutputTokens`。网关不返回这两个字段时，1.6.1 对未知模型使用
+`size: 200000` 和 `maxOutputTokens: 65535`；返回 `128000` / `4096` 时这两个值分别
+变成 `128000` / `4096`。
+
+- Settings 模型行里的 **Context window** / **Max output** 分别保存为
+  `modelEntries[].contextWindow` / `modelEntries[].maxOutputTokens`；留空表示沿用
+  agy 的默认值。只接受正整数（单位 token），非数字或负数在保存时报错，不会静默写成 0。
+- 本地模型列表非空时，桥把每个条目的值写进 `/v1beta/models` 响应的
+  `inputTokenLimit` / `outputTokenLimit`，未填写的字段省略；不查询端点目录。
+- 本地模型列表为空时，桥读取端点目录并保留其中的 `inputTokenLimit` /
+  `outputTokenLimit`（Gemini），以及 OpenAI 兼容目录常见的 `context_length` /
+  `context_window` / `max_output_tokens` / `top_provider.max_completion_tokens`。
+  **Fetch models** 也会把这些值填进编辑器。Anthropic 没有目录接口，只能在编辑器里手填。
+- **Max output** 除目录字段外，桥在所有协议的每个请求（Gemini 透传、OpenAI/Anthropic
+  翻译、工具循环、`:generateContent`）上把 `generationConfig.maxOutputTokens` 覆盖为
+  该模型的值；保存后已连接的网关会话下一轮即生效。
+- **Context window** 依赖 agy 在 `session/new` 读取模型目录，保存后需要新建会话（或重连）
+  才生效；新会话的 `usage_update.size` 随之变化。两者都只改本应用的模型目录/桥，
+  不读写 agy 自己的 `settings.json`。
+
 ## 手动推理档位（每个模型）
 
-`agyProvider.modelEntries` 是模型列表的权威形式：一条 entry 是 `id` + 单个 `reasoning` 字符串，
-`models` 只是给只认 id 列表的工具看的派生字段。
+`agyProvider.modelEntries` 是模型列表的权威形式：一条 entry 是 `id`、可选的单个
+`reasoning` 字符串、可选的 `contextWindow` 与 `maxOutputTokens`；`models` 只是给只认 id
+列表的工具看的派生字段。
 
 ```json
-{"modelEntries":[{"id":"deepseek-chat","reasoning":"high"}],
+{"modelEntries":[{"id":"deepseek-chat","reasoning":"high","contextWindow":128000,"maxOutputTokens":8192}],
  "models":["deepseek-chat"]}
 ```
 
@@ -430,7 +456,9 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyProtocol -v -count=1
 不需要真实 `agy`；`internal/ui` 另测 spec/env 文件、输入框真实键盘输入/复制/清空/保存往返、
 保存后原 URL 继续可用、关闭供应商保留旧连接及退出时清理。`internal/agybridge` 对三个协议
 验证用户值覆盖 agy 的空值、档位、预算与未知档位，另测 `Server.Update` 不打断在途请求、
-无效更新不替换旧配置；`internal/session` 用假 agent 验证认证调用与失败上报。
+无效更新不替换旧配置；目录字段 `inputTokenLimit` / `outputTokenLimit` 与
+`generationConfig.maxOutputTokens` 覆盖（Gemini / OpenAI / Anthropic）也有单测。
+`internal/session` 用假 agent 验证认证调用与失败上报。
 
 真实 `agy` + 本地 Gemini 兼容 mock（不访问 Google、不花额度）：
 
@@ -441,7 +469,9 @@ ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGateway -v -count=1
 覆盖网关启动变量、`authenticate("gateway")`、端点 `/v1beta/models` 的模型列表和一次流式
 prompt。该用例还给 mock 的 SSE 加上 `cachedContentTokenCount` / `thoughtsTokenCount`，断言
 `PromptResponse.usage` 确实被填上（total/input/cachedRead/thought 都 > 0）——否则用量面板会漏记
-每个 agy 回合（见上文「用量」）。另用真实 agy + 本地桥验证 Gemini Always、Auto JSON 与 Auto 不支持流式回退（不访问外网、不花额度）：
+每个 agy 回合（见上文「用量」）。`TestRealAgyGatewayModelLimits` 验证模型目录里的
+`inputTokenLimit` / `outputTokenLimit` 变成 ACP `usage_update.size` 和上游请求的
+`generationConfig.maxOutputTokens`。另用真实 agy + 本地桥验证 Gemini Always、Auto JSON 与 Auto 不支持流式回退（不访问外网、不花额度）：
 
 ```bash
 ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGeminiJSONBridge -v -count=1
@@ -523,3 +553,8 @@ printf '%s\n' \
     `{"thinkingLevel":"HIGH"}`，不能残留 `thinkingBudget`；切回 **Use agy's setting** 后请求应
     与 agy 原文一致（可带 `thinkingBudget: 0`）。
 19. 连发两轮：第二轮请求的 `messages` 里 assistant 只有答案正文，思考文本不重复进入上下文。
+20. 模型行填 **Context window** `128000`、**Max output** `4096` → 保存 → 新建会话：
+    新会话的 `usage_update.size` 为 `128000`，发消息时上游请求的
+    `generationConfig.maxOutputTokens` 为 `4096`（OpenAI/Anthropic 翻译后分别是
+    `max_completion_tokens` / `max_tokens`）。修改 **Max output** 保存后，已连接会话下一轮
+    即收到新值；只改 **Context window** 需要新建会话或重连。

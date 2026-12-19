@@ -2,6 +2,7 @@ package ui
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -76,7 +77,9 @@ func (a *App) closeAgyBridge() {
 // agyBridgeConfig translates the settings into the gateway's own config. The
 // forced reasoning efforts travel with it, because agy never transmits the
 // selected thought_level in gateway mode: whatever the CLI asks for, the bridge
-// sends the value configured for that model.
+// sends the value configured for that model. Per-model token limits travel
+// too: contextWindow becomes inputTokenLimit in the catalog, maxOutputTokens
+// is both advertised and enforced on requests.
 func agyBridgeConfig(provider agyprovider.Config) (agybridge.Config, error) {
 	config := agybridge.Config{
 		BaseURL: provider.BaseURL,
@@ -85,13 +88,21 @@ func agyBridgeConfig(provider agyprovider.Config) (agybridge.Config, error) {
 		Models:  provider.Models,
 	}
 	for _, entry := range provider.ModelEntries {
-		if entry.Reasoning == "" {
-			continue
+		if entry.Reasoning != "" {
+			if config.Reasoning == nil {
+				config.Reasoning = make(map[string]string, len(provider.ModelEntries))
+			}
+			config.Reasoning[entry.ID] = entry.Reasoning
 		}
-		if config.Reasoning == nil {
-			config.Reasoning = make(map[string]string, len(provider.ModelEntries))
+		if entry.ContextWindow > 0 || entry.MaxOutputTokens > 0 {
+			if config.Limits == nil {
+				config.Limits = make(map[string]agybridge.ModelLimits, len(provider.ModelEntries))
+			}
+			config.Limits[entry.ID] = agybridge.ModelLimits{
+				ContextWindow:   entry.ContextWindow,
+				MaxOutputTokens: entry.MaxOutputTokens,
+			}
 		}
-		config.Reasoning[entry.ID] = entry.Reasoning
 	}
 	switch provider.EffectiveProtocol() {
 	case agyprovider.ProtocolOpenAI:
@@ -118,19 +129,35 @@ func agyBridgeConfig(provider agyprovider.Config) (agybridge.Config, error) {
 
 // bridgeKey identifies one bridge configuration, so a save that changes nothing
 // relevant keeps serving the agy processes already pointed at it. The forced
-// efforts are part of it so a save updates the next request's configuration.
+// efforts and token limits are part of it so a save updates the next request's
+// configuration.
 func bridgeKey(config agybridge.Config) string {
-	models := make([]string, 0, len(config.Reasoning))
+	seen := make(map[string]bool, len(config.Reasoning)+len(config.Limits))
+	models := make([]string, 0, len(config.Reasoning)+len(config.Limits))
 	for model := range config.Reasoning {
-		models = append(models, model)
+		if !seen[model] {
+			seen[model] = true
+			models = append(models, model)
+		}
+	}
+	for model := range config.Limits {
+		if !seen[model] {
+			seen[model] = true
+			models = append(models, model)
+		}
 	}
 	sort.Strings(models)
-	var reasoning strings.Builder
+	var overrides strings.Builder
 	for _, model := range models {
-		reasoning.WriteString(model)
-		reasoning.WriteByte('\x00')
-		reasoning.WriteString(config.Reasoning[model])
-		reasoning.WriteByte('\x01')
+		limits := config.Limits[model]
+		overrides.WriteString(model)
+		overrides.WriteByte('\x00')
+		overrides.WriteString(config.Reasoning[model])
+		overrides.WriteByte('\x00')
+		overrides.WriteString(strconv.Itoa(limits.ContextWindow))
+		overrides.WriteByte('\x00')
+		overrides.WriteString(strconv.Itoa(limits.MaxOutputTokens))
+		overrides.WriteByte('\x01')
 	}
 	return strings.Join([]string{
 		string(config.Protocol),
@@ -140,7 +167,7 @@ func bridgeKey(config agybridge.Config) string {
 		config.APIKey,
 		config.Headers,
 		strings.Join(config.Models, "\x00"),
-		reasoning.String(),
+		overrides.String(),
 	}, "\x00")
 }
 
@@ -171,7 +198,7 @@ func (a *App) agyRemoveModel(index int) {
 		return
 	}
 	a.setAgyDraftModels(append(append([]agyprovider.ModelEntry(nil), entries[:index]...), entries[index+1:]...))
-	a.syncAgyProviderReasoningText()
+	a.syncAgyProviderModelText()
 	a.AgyProviderNotice = ""
 }
 
@@ -197,6 +224,82 @@ func (a *App) agySetAllModelReasoning(reasoning string) {
 	}
 	a.setAgyDraftModels(entries)
 	a.AgyProviderNotice = ""
+}
+
+// agySetModelContextWindow updates one model's context window from the editor
+// text. An empty or invalid value stores zero (agy's default); saveAgyProvider
+// checks the raw editor text again so a typo is reported instead of silently
+// dropped.
+func (a *App) agySetModelContextWindow(index int, text string) {
+	entries := append([]agyprovider.ModelEntry(nil), a.AgyProviderDraft.ModelEntries...)
+	if index < 0 || index >= len(entries) {
+		return
+	}
+	value, _ := parseAgyTokenLimit(text)
+	entries[index].ContextWindow = value
+	a.setAgyDraftModels(entries)
+	a.AgyProviderNotice = ""
+}
+
+// agySetModelMaxOutputTokens updates one model's max output from the editor
+// text, using the same empty/invalid handling as the context field.
+func (a *App) agySetModelMaxOutputTokens(index int, text string) {
+	entries := append([]agyprovider.ModelEntry(nil), a.AgyProviderDraft.ModelEntries...)
+	if index < 0 || index >= len(entries) {
+		return
+	}
+	value, _ := parseAgyTokenLimit(text)
+	entries[index].MaxOutputTokens = value
+	a.setAgyDraftModels(entries)
+	a.AgyProviderNotice = ""
+}
+
+// parseAgyTokenLimit parses an editor token limit. Empty means zero (leave the
+// limit to agy); any other value must be a positive whole number.
+func parseAgyTokenLimit(text string) (int, bool) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, true
+	}
+	value, err := strconv.Atoi(text)
+	if err != nil || value <= 0 {
+		return 0, false
+	}
+	return value, true
+}
+
+// agyTokenLimitText formats a saved limit for a text field; zero shows empty.
+func agyTokenLimitText(value int) string {
+	if value <= 0 {
+		return ""
+	}
+	return strconv.Itoa(value)
+}
+
+// applyAgyProviderTokenTexts commits the raw token-limit editor fields into
+// the draft. It validates every non-empty field so save cannot silently store
+// zero for a typo.
+func (a *App) applyAgyProviderTokenTexts(draft agyprovider.Config) (agyprovider.Config, string) {
+	entries := append([]agyprovider.ModelEntry(nil), draft.ModelEntries...)
+	for i := range entries {
+		if text, ok := a.AgyProviderContextWindow[entries[i].ID]; ok {
+			value, valid := parseAgyTokenLimit(text)
+			if !valid {
+				return draft, Tf("%s: %s must be a positive whole number of tokens", entries[i].ID, T("Context window"))
+			}
+			entries[i].ContextWindow = value
+		}
+		if text, ok := a.AgyProviderMaxOutputTokens[entries[i].ID]; ok {
+			value, valid := parseAgyTokenLimit(text)
+			if !valid {
+				return draft, Tf("%s: %s must be a positive whole number of tokens", entries[i].ID, T("Max output"))
+			}
+			entries[i].MaxOutputTokens = value
+		}
+	}
+	draft.ModelEntries = entries
+	draft.Models = agyprovider.ModelIDs(entries)
+	return draft, ""
 }
 
 // setAgyDraftModels normalizes the draft list and keeps both the entries and
@@ -242,15 +345,28 @@ func (a *App) fetchAgyModels() {
 			default:
 				// Keep what is already configured for an id the endpoint also
 				// serves, so fetching does not discard the reasoning setup.
+				// Limits reported by the endpoint fill the fields; an older
+				// saved value stays when the catalog does not report one.
 				entries := make([]agyprovider.ModelEntry, 0, len(models))
 				for _, model := range models {
-					entry := agyprovider.ModelEntry{ID: model}
-					if reasoning, ok := agyprovider.ReasoningFor(a.AgyProviderDraft.ModelEntries, model); ok {
-						entry = entry.WithReasoning(reasoning)
+					entry := agyprovider.ModelEntry{
+						ID:              model.ID,
+						ContextWindow:   model.ContextWindow,
+						MaxOutputTokens: model.MaxOutputTokens,
+					}
+					if existing, ok := agyprovider.EntryFor(a.AgyProviderDraft.ModelEntries, model.ID); ok {
+						entry = entry.WithReasoning(existing.Reasoning)
+						if entry.ContextWindow == 0 {
+							entry.ContextWindow = existing.ContextWindow
+						}
+						if entry.MaxOutputTokens == 0 {
+							entry.MaxOutputTokens = existing.MaxOutputTokens
+						}
 					}
 					entries = append(entries, entry)
 				}
 				a.setAgyDraftModels(entries)
+				a.syncAgyProviderModelText()
 				a.AgyProviderNotice = Tf("Loaded %d models from the endpoint. Edit the list and save to keep it.", len(models))
 			}
 		})

@@ -17,7 +17,7 @@ import (
 // can start from what the endpoint serves and then edit the list. It uses the
 // same code path the bridge uses when it has no curated list. It needs no
 // listener: the settings panel calls the endpoint once, with its own timeout.
-func ListModels(config Config) ([]string, error) {
+func ListModels(config Config) ([]ModelInfo, error) {
 	normalized, err := normalizeConfig(config)
 	if err != nil {
 		return nil, err
@@ -26,11 +26,11 @@ func ListModels(config Config) ([]string, error) {
 	return (&gateway{config: normalized}).listModels(nil)
 }
 
-// listModels reads the endpoint's catalog and returns the model IDs. OpenAI
-// lists GET <base>/models; Anthropic's API has no catalog call, so the panel
-// suggests typing the ids there and an empty list keeps agy's built-in
-// fallback.
-func (b *gateway) listModels(r *http.Request) ([]string, error) {
+// listModels reads the endpoint's catalog and returns the model IDs together
+// with any token limits the catalog reports. OpenAI lists GET <base>/models;
+// Anthropic's API has no catalog call, so the panel suggests typing the ids
+// there and an empty list keeps agy's built-in fallback.
+func (b *gateway) listModels(r *http.Request) ([]ModelInfo, error) {
 	ctx := context.Background()
 	if r != nil {
 		ctx = r.Context()
@@ -43,14 +43,79 @@ func (b *gateway) listModels(r *http.Request) ([]string, error) {
 	}
 }
 
+// catalogModel is one entry of a GET <base>/models response. Gemini uses
+// inputTokenLimit/outputTokenLimit; OpenAI-compatible catalogs commonly expose
+// context_length or context_window and max_completion_tokens, including inside
+// top_provider. Zero means the field was absent.
+type catalogModel struct {
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	InputTokenLimit     int    `json:"inputTokenLimit"`
+	OutputTokenLimit    int    `json:"outputTokenLimit"`
+	ContextWindow       int    `json:"context_window"`
+	ContextLength       int    `json:"context_length"`
+	MaxOutputTokens     int    `json:"max_output_tokens"`
+	MaxCompletionTokens int    `json:"max_completion_tokens"`
+	TopProvider         *struct {
+		MaxCompletionTokens int `json:"max_completion_tokens"`
+	} `json:"top_provider"`
+}
+
+func (m catalogModel) info() ModelInfo {
+	maxOutput := m.OutputTokenLimit
+	if maxOutput <= 0 {
+		maxOutput = m.MaxOutputTokens
+	}
+	if maxOutput <= 0 {
+		maxOutput = m.MaxCompletionTokens
+	}
+	if maxOutput <= 0 && m.TopProvider != nil {
+		maxOutput = m.TopProvider.MaxCompletionTokens
+	}
+	contextWindow := m.InputTokenLimit
+	if contextWindow <= 0 {
+		contextWindow = m.ContextWindow
+	}
+	if contextWindow <= 0 {
+		contextWindow = m.ContextLength
+	}
+	if contextWindow < 0 {
+		contextWindow = 0
+	}
+	if maxOutput < 0 {
+		maxOutput = 0
+	}
+	return ModelInfo{ContextWindow: contextWindow, MaxOutputTokens: maxOutput}
+}
+
 // openAIModels reads GET <base>/models, following a paginated reply.
-func (b *gateway) openAIModels(ctx context.Context) ([]string, error) {
+func (b *gateway) openAIModels(ctx context.Context) ([]ModelInfo, error) {
 	endpoint := b.config.BaseURL + "/models"
 	var (
-		ids    []string
+		models []ModelInfo
+		index  = make(map[string]int, 32)
 		cursor string
-		seen   = make(map[string]bool, 32)
 	)
+	// add merges duplicate ids from data/models (or a paginated repeat) while
+	// keeping the first order; a later non-zero limit fills a missing one.
+	add := func(id string, info ModelInfo) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if i, ok := index[id]; ok {
+			if models[i].ContextWindow == 0 && info.ContextWindow > 0 {
+				models[i].ContextWindow = info.ContextWindow
+			}
+			if models[i].MaxOutputTokens == 0 && info.MaxOutputTokens > 0 {
+				models[i].MaxOutputTokens = info.MaxOutputTokens
+			}
+			return
+		}
+		info.ID = id
+		index[id] = len(models)
+		models = append(models, info)
+	}
 	for page := 0; page < maxModelPages; page++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
@@ -68,26 +133,28 @@ func (b *gateway) openAIModels(ctx context.Context) ([]string, error) {
 			return nil, fmt.Errorf("models: upstream %d: %s", response.StatusCode, upstreamMessage(raw))
 		}
 		var parsed struct {
-			Data []struct {
-				ID string `json:"id"`
-			} `json:"data"`
-			Models []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"models"`
-			HasMore    bool   `json:"has_more"`
-			LastID     string `json:"last_id"`
-			NextCursor string `json:"next_cursor"`
+			Data       []catalogModel `json:"data"`
+			Models     []catalogModel `json:"models"`
+			HasMore    bool           `json:"has_more"`
+			LastID     string         `json:"last_id"`
+			NextCursor string         `json:"next_cursor"`
 		}
 		if err := json.Unmarshal(raw, &parsed); err != nil {
 			return nil, fmt.Errorf("models: %w", err)
 		}
 		for _, model := range parsed.Data {
-			addModelID(&ids, seen, model.ID)
+			id := model.ID
+			if strings.TrimSpace(id) == "" {
+				id = strings.TrimPrefix(strings.TrimSpace(model.Name), "models/")
+			}
+			add(id, model.info())
 		}
 		for _, model := range parsed.Models {
-			addModelID(&ids, seen, model.ID)
-			addModelID(&ids, seen, strings.TrimPrefix(model.Name, "models/"))
+			info := model.info()
+			add(model.ID, info)
+			if name := strings.TrimPrefix(strings.TrimSpace(model.Name), "models/"); name != model.ID {
+				add(name, info)
+			}
 		}
 		next := strings.TrimSpace(parsed.NextCursor)
 		if next == "" && parsed.HasMore {
@@ -106,24 +173,15 @@ func (b *gateway) openAIModels(ctx context.Context) ([]string, error) {
 		parsedURL.URL.RawQuery = query.Encode()
 		endpoint = parsedURL.URL.String()
 	}
-	sort.Strings(ids)
-	return ids, nil
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	return models, nil
 }
 
 // anthropicModels has no catalog call. A model named in the "extra variables"
 // is not AB testable here, so the empty list lets agy keep its fallback models,
 // which the user still has to make resolvable on the endpoint side.
-func (b *gateway) anthropicModels(context.Context) ([]string, error) {
+func (b *gateway) anthropicModels(context.Context) ([]ModelInfo, error) {
 	return nil, errNoModels
-}
-
-func addModelID(ids *[]string, seen map[string]bool, id string) {
-	id = strings.TrimSpace(id)
-	if id == "" || seen[id] {
-		return
-	}
-	seen[id] = true
-	*ids = append(*ids, id)
 }
 
 // sseReader reads one SSE event's data payload at a time. It accepts CRLF and

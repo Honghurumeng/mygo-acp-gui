@@ -315,3 +315,41 @@ func TestValidReasoningValueFollowsTheProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestModelEntryTokenLimits(t *testing.T) {
+	entries := NormalizeModelEntries([]ModelEntry{
+		{ID: " m ", ContextWindow: 128000, MaxOutputTokens: 4096},
+		{ID: "negative", ContextWindow: -10, MaxOutputTokens: -20},
+		{ID: "m", ContextWindow: 1},
+	})
+	if len(entries) != 2 || entries[0].ID != "m" {
+		t.Fatalf("entries = %+v", entries)
+	}
+	if entries[0].ContextWindow != 128000 || entries[0].MaxOutputTokens != 4096 {
+		t.Errorf("limits were lost: %+v", entries[0])
+	}
+	if entries[1].ContextWindow != 0 || entries[1].MaxOutputTokens != 0 {
+		t.Errorf("negative limits were kept: %+v", entries[1])
+	}
+	if context, max := LimitsFor(entries, "m"); context != 128000 || max != 4096 {
+		t.Errorf("LimitsFor = %d, %d", context, max)
+	}
+	if context, max := LimitsFor(entries, "missing"); context != 0 || max != 0 {
+		t.Errorf("missing model limits = %d, %d", context, max)
+	}
+	// Empty limits stay out of settings.json; configured ones round trip.
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"contextWindow":0`) || strings.Contains(string(data), `"maxOutputTokens":0`) {
+		t.Errorf("zero limits were written: %s", data)
+	}
+	var decoded []ModelEntry
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded[0].ContextWindow != 128000 || decoded[0].MaxOutputTokens != 4096 {
+		t.Errorf("round trip = %+v", decoded[0])
+	}
+}

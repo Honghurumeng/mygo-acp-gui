@@ -194,6 +194,23 @@ func TestAgyBridgeConfigMapsOptions(t *testing.T) {
 	if gemini.Protocol != "gemini" {
 		t.Fatalf("gemini protocol = %q", gemini.Protocol)
 	}
+	limited := agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolOpenAI,
+		BaseURL:  "https://api.example.com/v1",
+		ModelEntries: []agyprovider.ModelEntry{{
+			ID:              "m",
+			ContextWindow:   128000,
+			MaxOutputTokens: 4096,
+		}},
+	}.Normalize()
+	config, err = agyBridgeConfig(limited)
+	if err != nil {
+		t.Fatalf("agyBridgeConfig limits: %v", err)
+	}
+	if got := config.Limits["m"]; got.ContextWindow != 128000 || got.MaxOutputTokens != 4096 {
+		t.Fatalf("limits = %+v", config.Limits)
+	}
 }
 
 func TestAgyBridgeKeyTracksRelevantFields(t *testing.T) {
@@ -211,6 +228,13 @@ func TestAgyBridgeKeyTracksRelevantFields(t *testing.T) {
 	other, _ := agyBridgeConfig(changed)
 	if bridgeKey(first) == bridgeKey(other) {
 		t.Fatal("a tool-policy change kept the old bridge key")
+	}
+	limited := base
+	limited.ModelEntries = []agyprovider.ModelEntry{{ID: "m", ContextWindow: 128000, MaxOutputTokens: 4096}}
+	limited.Models = []string{"m"}
+	limitedBridge, _ := agyBridgeConfig(limited)
+	if bridgeKey(first) == bridgeKey(limitedBridge) {
+		t.Fatal("a token-limit change kept the old bridge key")
 	}
 }
 
@@ -269,7 +293,7 @@ func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
 		BaseURL:  "https://gemini.example.com/v1beta",
 	}
 	app.AgyProviderDraft.ModelEntries = []agyprovider.ModelEntry{
-		{ID: "  custom-a ", Reasoning: " HIGH "},
+		{ID: "  custom-a ", Reasoning: " HIGH ", ContextWindow: 128000, MaxOutputTokens: 4096},
 		{ID: "custom-b"},
 		{ID: "custom-a"},
 		{ID: "   "},
@@ -303,7 +327,9 @@ func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
 	defer response.Body.Close()
 	var list struct {
 		Models []struct {
-			Name string `json:"name"`
+			Name             string `json:"name"`
+			InputTokenLimit  int    `json:"inputTokenLimit"`
+			OutputTokenLimit int    `json:"outputTokenLimit"`
 		} `json:"models"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
@@ -311,6 +337,12 @@ func TestAgyProviderCuratedModelsServeAGYList(t *testing.T) {
 	}
 	if len(list.Models) != 2 || list.Models[0].Name != "models/custom-a" || list.Models[1].Name != "models/custom-b" {
 		t.Fatalf("models = %+v", list.Models)
+	}
+	if list.Models[0].InputTokenLimit != 128000 || list.Models[0].OutputTokenLimit != 4096 {
+		t.Errorf("curated limits = %+v", list.Models[0])
+	}
+	if list.Models[1].InputTokenLimit != 0 || list.Models[1].OutputTokenLimit != 0 {
+		t.Errorf("unlimited entry = %+v", list.Models[1])
 	}
 }
 
@@ -337,7 +369,7 @@ func TestFetchAgyModelsFillsTheEditor(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"served-b"},{"id":"served-a"}]}`)
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"served-b"},{"id":"served-a","context_length":128000,"max_output_tokens":4096}]}`)
 	}))
 	defer endpoint.Close()
 
@@ -363,6 +395,12 @@ func TestFetchAgyModelsFillsTheEditor(t *testing.T) {
 	app.Flush()
 	if got := app.AgyProviderDraft.Models; len(got) != 2 || got[0] != "served-a" || got[1] != "served-b" {
 		t.Fatalf("models = %v", got)
+	}
+	if entry := app.AgyProviderDraft.ModelEntries[0]; entry.ContextWindow != 128000 || entry.MaxOutputTokens != 4096 {
+		t.Errorf("fetched limits = %+v", entry)
+	}
+	if app.AgyProviderContextWindow["served-a"] != "128000" || app.AgyProviderMaxOutputTokens["served-a"] != "4096" {
+		t.Errorf("editor limits = %q / %q", app.AgyProviderContextWindow["served-a"], app.AgyProviderMaxOutputTokens["served-a"])
 	}
 	if !strings.Contains(app.AgyProviderNotice, "Loaded 2 models") {
 		t.Fatalf("notice = %q", app.AgyProviderNotice)
@@ -391,7 +429,7 @@ func TestSettingsAgyProviderModelEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "vendor/model", "Reasoning effort", "reasoning_effort", "Use for every model", "Use agy's setting"} {
+	for _, want := range []string{"Models", "Fetch models", "Clear list", "Add model", "vendor/model", "Reasoning effort", "reasoning_effort", "Context window", "Max output", "inputTokenLimit", "Use for every model", "Use agy's setting"} {
 		if !tt.HasText(want) {
 			t.Errorf("provider settings missing %q; texts: %q", want, tt.Texts())
 		}
@@ -474,7 +512,7 @@ func TestAgyProviderReasoningIsFreeText(t *testing.T) {
 
 	// "Use for every model" copies it to every row.
 	app.agySetAllModelReasoning("ultra")
-	app.syncAgyProviderReasoningText()
+	app.syncAgyProviderModelText()
 	for _, model := range []string{"a", "b"} {
 		if got, ok := agyprovider.ReasoningFor(app.AgyProviderDraft.ModelEntries, model); !ok || got != "ultra" {
 			t.Fatalf("model %s reasoning = %q, %v", model, got, ok)
@@ -666,5 +704,102 @@ func readAgyStream(t *testing.T, body io.Reader) {
 	reader := bufio.NewReader(body)
 	if _, err := reader.ReadString('\n'); err != nil {
 		t.Fatalf("stream: %v", err)
+	}
+}
+
+// TestAgyProviderTokenLimitEditor covers the per-model context window and max
+// output fields: saved values appear, real keyboard input updates the draft,
+// saving round trips, and a typo is rejected instead of stored as zero.
+func TestAgyProviderTokenLimitEditor(t *testing.T) {
+	app, tt := newSettingsApp(t, t.TempDir(), t.TempDir())
+	app.AgyProvider = agyprovider.Config{
+		Enabled:      true,
+		Protocol:     agyprovider.ProtocolOpenAI,
+		BaseURL:      "https://api.example.com/v1",
+		Models:       []string{"vendor/model"},
+		ModelEntries: []agyprovider.ModelEntry{{ID: "vendor/model", ContextWindow: 128000, MaxOutputTokens: 4096}},
+	}
+	app.saveArchive()
+	app.persistSettings()
+	tt.Frame()
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Antigravity provider"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	scrollToField := func(label string) mui.AccessInfo {
+		t.Helper()
+		var info mui.AccessInfo
+		for step := 0; step < 40; step++ {
+			tt.Frame()
+			found, ok := tt.AccessByRole(mui.RoleTextField, label)
+			if ok && !found.Offscreen && found.Bounds.H >= 15 {
+				return found
+			}
+			if ok {
+				info = found
+			}
+			tt.Scroll(650, 400, 0, 80)
+		}
+		if info.Name != "" {
+			return info
+		}
+		t.Fatalf("no %s field; texts: %q", label, tt.Texts())
+		return info
+	}
+	contextField := scrollToField("Context window")
+	if contextField.Value != "128000" {
+		t.Fatalf("Context window = %q, want 128000", contextField.Value)
+	}
+	if err := tt.Click("Context window"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(mui.Cmd, mui.KeyA)
+	tt.Type("64000")
+	tt.Frame()
+	if got := app.AgyProviderDraft.ModelEntries[0].ContextWindow; got != 64000 {
+		t.Fatalf("typed context window = %d, want 64000", got)
+	}
+	maxField := scrollToField("Max output")
+	if maxField.Value != "4096" {
+		t.Fatalf("Max output = %q, want 4096", maxField.Value)
+	}
+	if err := tt.Click("Max output"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(mui.Cmd, mui.KeyA)
+	tt.Type("8192")
+	tt.Frame()
+	if got := app.AgyProviderDraft.ModelEntries[0].MaxOutputTokens; got != 8192 {
+		t.Fatalf("typed max output = %d, want 8192", got)
+	}
+
+	// Invalid text blocks Save instead of silently becoming zero.
+	app.AgyProviderContextWindow["vendor/model"] = "12x"
+	app.AgyProviderDraft.ModelEntries[0].ContextWindow = 0
+	app.saveAgyProvider()
+	if notice := app.AgyProviderNotice; !strings.HasPrefix(notice, "⚠") {
+		t.Fatalf("invalid token limit notice = %q", notice)
+	}
+	if app.AgyProvider.ModelEntries[0].ContextWindow != 128000 {
+		t.Fatalf("saved entry changed despite invalid input: %+v", app.AgyProvider.ModelEntries[0])
+	}
+
+	app.AgyProviderContextWindow["vendor/model"] = "64000"
+	app.saveAgyProvider()
+	if notice := app.AgyProviderNotice; notice == "" || strings.HasPrefix(notice, "⚠") {
+		t.Fatalf("save notice = %q", notice)
+	}
+	if entry := app.AgyProvider.ModelEntries[0]; entry.ContextWindow != 64000 || entry.MaxOutputTokens != 8192 {
+		t.Fatalf("saved entry = %+v", entry)
+	}
+	app.loadAgyProviderDraft()
+	if app.AgyProviderContextWindow["vendor/model"] != "64000" || app.AgyProviderMaxOutputTokens["vendor/model"] != "8192" {
+		t.Fatalf("reloaded editor = %q / %q", app.AgyProviderContextWindow["vendor/model"], app.AgyProviderMaxOutputTokens["vendor/model"])
 	}
 }

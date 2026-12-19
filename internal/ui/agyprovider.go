@@ -76,7 +76,7 @@ func (a *App) loadAgyProviderDraft() {
 	a.AgyProviderModelInput = ""
 	a.AgyProviderModelsFetch = ""
 	a.AgyProviderNotice = ""
-	a.syncAgyProviderReasoningText()
+	a.syncAgyProviderModelText()
 }
 
 // saveAgyProvider validates the editor, persists it, rewrites the env file and
@@ -84,7 +84,15 @@ func (a *App) loadAgyProviderDraft() {
 // bridge configuration on their next request; child environments stay intact.
 func (a *App) saveAgyProvider() {
 	draft := a.AgyProviderDraft.Normalize()
-	// The editor owns the entries; Models is derived from them.
+	// The raw token-limit fields are validated before saving so a typo cannot
+	// silently store zero. Models is derived from the entries.
+	var tokenErr string
+	draft, tokenErr = a.applyAgyProviderTokenTexts(draft)
+	if tokenErr != "" {
+		a.AgyProviderNotice = "⚠ " + tokenErr
+		return
+	}
+	draft = draft.Normalize()
 	draft.Models = agyprovider.ModelIDs(draft.ModelEntries)
 	if err := draft.Validate(); err != nil {
 		a.AgyProviderNotice = "⚠ " + err.Error()
@@ -99,7 +107,7 @@ func (a *App) saveAgyProvider() {
 	}
 	a.AgyProviderDraft = draft
 	a.AgyProvider = draft
-	a.syncAgyProviderReasoningText()
+	a.syncAgyProviderModelText()
 	a.persistSettings()
 	fileErr := a.refreshAgyEnvFile()
 	if err := a.applyAgyProvider(); err != nil {
@@ -318,8 +326,9 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 		}
 
 		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, T("Models"), T("The model ids agy offers in its picker. An empty list lets agy use the endpoint's catalog; a non-empty list is served exactly as written and the endpoint's catalog is ignored. Each row also holds that model's reasoning effort. Fetch fills the editor from the endpoint once, so you can start from what it serves and then remove or rename entries."))
+			settingsHeading(c, T("Models"), T("The model ids agy offers in its picker. An empty list lets agy use the endpoint's catalog; a non-empty list is served exactly as written and the endpoint's catalog is ignored. Each row also holds that model's reasoning effort and optional token limits. Fetch fills the editor from the endpoint once, so you can start from what it serves and then remove or rename entries."))
 			mutedText(c, a.agyProviderReasoningNote(), 9)
+			mutedText(c, T("Token limits are optional and set per model. Context window is passed to agy as inputTokenLimit and sets the context ring and compaction limit; a new session is needed to pick it up. Max output is passed as outputTokenLimit and enforced by the local gateway on every request for that model. Empty keeps agy's default."), 9)
 			a.agyProviderModelList(c)
 			mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
 				fetching := a.fetchingAgyModels()
@@ -332,7 +341,7 @@ func (a *App) agyProviderSettings(c *mui.Context) {
 				clear.Disabled(len(a.AgyProviderDraft.ModelEntries) == 0)
 				if clear.Clicked() {
 					a.setAgyDraftModels(nil)
-					a.syncAgyProviderReasoningText()
+					a.syncAgyProviderModelText()
 					a.AgyProviderNotice = ""
 				}
 				if status := a.agyModelFetchStatus(); status != "" {
@@ -422,6 +431,7 @@ func (a *App) agyProviderModelList(c *mui.Context) {
 					}
 				})
 				a.agyProviderModelReasoning(c, i, entry)
+				a.agyProviderModelTokens(c, i, entry)
 			})
 		}
 	})
@@ -470,7 +480,7 @@ func (a *App) agyProviderModelReasoning(c *mui.Context, index int, entry agyprov
 		all.Disabled(len(a.AgyProviderDraft.ModelEntries) < 2 || entry.Reasoning == "")
 		if all.Clicked() {
 			a.agySetAllModelReasoning(entry.Reasoning)
-			a.syncAgyProviderReasoningText()
+			a.syncAgyProviderModelText()
 		}
 		clear := quietButton(c, T("Use agy's setting")).FontSize(9)
 		clear.Tooltip(T("Clear this model's value and use agy's own setting"))
@@ -482,11 +492,53 @@ func (a *App) agyProviderModelReasoning(c *mui.Context, index int, entry agyprov
 	})
 }
 
-// syncAgyProviderReasoningText refreshes the per-model editor fields from the
+// agyProviderModelTokens draws one model's context window and max output as
+// free-text number fields. Both empty values leave agy's own default in place.
+func (a *App) agyProviderModelTokens(c *mui.Context, index int, entry agyprovider.ModelEntry) {
+	if a.AgyProviderContextWindow == nil {
+		a.AgyProviderContextWindow = make(map[string]string)
+	}
+	if a.AgyProviderMaxOutputTokens == nil {
+		a.AgyProviderMaxOutputTokens = make(map[string]string)
+	}
+	if _, ok := a.AgyProviderContextWindow[entry.ID]; !ok {
+		a.AgyProviderContextWindow[entry.ID] = agyTokenLimitText(entry.ContextWindow)
+	}
+	if _, ok := a.AgyProviderMaxOutputTokens[entry.ID]; !ok {
+		a.AgyProviderMaxOutputTokens[entry.ID] = agyTokenLimitText(entry.MaxOutputTokens)
+	}
+	mui.Row(c).FillWidth().Gap(8).Children(func() {
+		contextText := a.AgyProviderContextWindow[entry.ID]
+		contextInput := mui.TextInput(c, &contextText).
+			Label(T("Context window")).
+			Placeholder("128000").
+			Grow(1).MinWidth(0)
+		if contextInput.Changed() && contextText != a.AgyProviderContextWindow[entry.ID] {
+			a.AgyProviderContextWindow[entry.ID] = contextText
+			a.agySetModelContextWindow(index, contextText)
+		}
+		maxText := a.AgyProviderMaxOutputTokens[entry.ID]
+		maxInput := mui.TextInput(c, &maxText).
+			Label(T("Max output")).
+			Placeholder("8192").
+			Grow(1).MinWidth(0)
+		if maxInput.Changed() && maxText != a.AgyProviderMaxOutputTokens[entry.ID] {
+			a.AgyProviderMaxOutputTokens[entry.ID] = maxText
+			a.agySetModelMaxOutputTokens(index, maxText)
+		}
+	})
+}
+
+// syncAgyProviderModelText refreshes the per-model editor fields from the
 // draft, for the edits made on all rows at once.
-func (a *App) syncAgyProviderReasoningText() {
-	a.AgyProviderReasoning = make(map[string]string, len(a.AgyProviderDraft.ModelEntries))
-	for _, entry := range a.AgyProviderDraft.ModelEntries {
+func (a *App) syncAgyProviderModelText() {
+	entries := a.AgyProviderDraft.ModelEntries
+	a.AgyProviderReasoning = make(map[string]string, len(entries))
+	a.AgyProviderContextWindow = make(map[string]string, len(entries))
+	a.AgyProviderMaxOutputTokens = make(map[string]string, len(entries))
+	for _, entry := range entries {
 		a.AgyProviderReasoning[entry.ID] = entry.Reasoning
+		a.AgyProviderContextWindow[entry.ID] = agyTokenLimitText(entry.ContextWindow)
+		a.AgyProviderMaxOutputTokens[entry.ID] = agyTokenLimitText(entry.MaxOutputTokens)
 	}
 }

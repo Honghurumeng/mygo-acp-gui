@@ -979,8 +979,8 @@ func TestListModelsReadsEndpointCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels: %v", err)
 	}
-	if len(models) != 2 || models[0] != "alpha" || models[1] != "zeta" {
-		t.Fatalf("models = %v", models)
+	if len(models) != 2 || models[0].ID != "alpha" || models[1].ID != "zeta" {
+		t.Fatalf("models = %+v", models)
 	}
 }
 

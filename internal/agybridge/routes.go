@@ -38,7 +38,7 @@ func (b *gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.config.Models != nil {
-		writeJSON(w, http.StatusOK, geminiModels(b.config.Models))
+		writeJSON(w, http.StatusOK, geminiModels(b.curatedModels()))
 		return
 	}
 	models, err := b.listModels(r)
@@ -65,9 +65,13 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	effort := b.reasoningFor(model)
+	limits := b.limitsFor(model)
 	if b.config.Protocol == ProtocolGemini {
 		defer r.Body.Close()
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+		if err == nil {
+			body, err = applyMaxOutputTokens(body, limits.MaxOutputTokens)
+		}
 		if err == nil {
 			body, err = applyReasoningLevel(body, ProtocolGemini, effort)
 		}
@@ -79,6 +83,9 @@ func (b *gateway) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := readGeminiBody(r, b.config.Protocol, effort != "")
+	if err == nil {
+		body, err = applyMaxOutputTokens(body, limits.MaxOutputTokens)
+	}
 	if err != nil {
 		writeGeminiError(w, http.StatusBadRequest, err.Error())
 		return
@@ -281,22 +288,31 @@ func disabledThinking(spec map[string]any) bool {
 	return budget == 0 && !include
 }
 
-// geminiModels maps a list of model IDs to the Gemini list shape agy reads.
-// The IDs are what agy later puts in the request path, so they are returned
-// unchanged.
-func geminiModels(ids []string) map[string]any {
-	models := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		if id == "" {
+// geminiModels maps models to the Gemini list shape agy reads. The IDs are
+// what agy later puts in the request path, so they are returned unchanged.
+// inputTokenLimit sets agy's context window (usage ring and compaction) and
+// outputTokenLimit its default maxOutputTokens; fields with zero are omitted so
+// agy keeps its own defaults.
+func geminiModels(models []ModelInfo) map[string]any {
+	out := make([]map[string]any, 0, len(models))
+	for _, model := range models {
+		if model.ID == "" {
 			continue
 		}
-		models = append(models, map[string]any{
-			"name":                       "models/" + id,
-			"displayName":                id,
+		entry := map[string]any{
+			"name":                       "models/" + model.ID,
+			"displayName":                model.ID,
 			"supportedGenerationMethods": []string{generateAction, streamAction},
-		})
+		}
+		if model.ContextWindow > 0 {
+			entry["inputTokenLimit"] = model.ContextWindow
+		}
+		if model.MaxOutputTokens > 0 {
+			entry["outputTokenLimit"] = model.MaxOutputTokens
+		}
+		out = append(out, entry)
 	}
-	return map[string]any{"models": models}
+	return map[string]any{"models": out}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

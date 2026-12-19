@@ -565,3 +565,104 @@ func TestRealAgyKeepAliveSlowGenerateContent(t *testing.T) {
 	}
 	t.Logf("slow search_web :generateContent (%v) succeeded with %d upstream hit", delay, generateHits)
 }
+
+// TestRealAgyGatewayModelLimits is an opt-in end-to-end check that agy reads
+// the per-model token limits from the bridge catalog: inputTokenLimit becomes
+// the ACP usage window size and outputTokenLimit / the bridge override becomes
+// generationConfig.maxOutputTokens on the upstream request.
+//
+//	ACP_REAL_AGY=1 go test ./internal/session -run TestRealAgyGatewayModelLimits -v -count=1
+func TestRealAgyGatewayModelLimits(t *testing.T) {
+	if os.Getenv("ACP_REAL_AGY") == "" {
+		t.Skip("set ACP_REAL_AGY=1 to run against the real agy")
+	}
+	var (
+		mu     sync.Mutex
+		bodies []map[string]any
+	)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"limited reply"}],"role":"model"},"finishReason":"STOP","index":0}]}`+"\n\n")
+	}))
+	defer endpoint.Close()
+
+	limits := agybridge.ModelLimits{ContextWindow: 128000, MaxOutputTokens: 4096}
+	gateway, err := agybridge.Start(agybridge.Config{
+		Protocol: agybridge.ProtocolGemini,
+		BaseURL:  endpoint.URL,
+		Models:   []string{"limited-model"},
+		Limits:   map[string]agybridge.ModelLimits{"limited-model": limits},
+	})
+	if err != nil {
+		t.Fatalf("start bridge: %v", err)
+	}
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := agent.ResolveEnvironment(ctx, agent.ResolveOptions{})
+	spec, err := agent.AgyLaunchSpec(env, &agyprovider.Config{
+		Enabled:  true,
+		Protocol: agyprovider.ProtocolGemini,
+		BaseURL:  gateway.URL,
+		Models:   []string{"limited-model"},
+		ModelEntries: []agyprovider.ModelEntry{{
+			ID:              "limited-model",
+			ContextWindow:   128000,
+			MaxOutputTokens: 4096,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("launch spec: %v", err)
+	}
+	updates := make(chan Event, 512)
+	s, err := Start(ctx, Config{
+		Launch:    spec,
+		Workspace: t.TempDir(),
+		OnUpdate:  func(ev Event) { updates <- ev },
+	})
+	if err != nil {
+		t.Fatalf("start agy: %v", err)
+	}
+	defer closeSession(t, s)
+
+	if _, err := s.Prompt(ctx, "say hi"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	var (
+		replied bool
+		sawSize bool
+	)
+	deadline := time.After(10 * time.Second)
+	for !replied || !sawSize {
+		select {
+		case ev := <-updates:
+			if ev.Kind == UpdateMessageChunk && strings.Contains(ev.Text, "limited reply") {
+				replied = true
+			}
+			if ev.Kind == UpdateUsage && ev.Usage != nil && ev.Usage.Size == limits.ContextWindow {
+				sawSize = true
+			}
+		case <-deadline:
+			t.Fatalf("replied=%v sawSize=%v; usage update with size %d was not seen", replied, sawSize, limits.ContextWindow)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) == 0 {
+		t.Fatal("the endpoint received no calls")
+	}
+	for i, body := range bodies {
+		config, _ := body["generationConfig"].(map[string]any)
+		if config["maxOutputTokens"] != float64(limits.MaxOutputTokens) {
+			t.Errorf("request %d generationConfig = %+v, want maxOutputTokens %d", i, config, limits.MaxOutputTokens)
+		}
+	}
+}
