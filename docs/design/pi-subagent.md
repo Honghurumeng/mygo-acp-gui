@@ -75,7 +75,7 @@ pi --mode json -p --no-session -ne --tools <list> [--model provider/id] [--think
 
 目标：用户能像选父会话模型一样，直接决定子代理跑在哪个模型、哪个推理强度上，不必靠父代理在 `model` 参数里挑。
 
-**界面**：agent 是 pi 时，composer 动作行多一个 chip（`internal/ui/subagentmodel.go` 的 `subagentModelChip`），放在右侧控件组里、父模型 chip 左边（`用量 · 子代理模型 · 父模型 · Send`），窄窗口由这一组整体换行；其他 agent 不安装这个工具，所以不显示。
+**界面**：agent 是 pi 时，composer 动作行多一个 chip（`internal/ui/subagentmodel.go` 的 `subagentModelChip`），放在右侧控件组里、父模型 chip 左边（`用量 · 子代理模型 · 父模型 · Send`）；窄窗口右侧控件组锚定右边向左填充，第一行放不下的其余 chip（含子代理 chip）右对齐换到下一行，按钮优先留在第一行；其他 agent 不安装这个工具，所以不显示。
 
 - 文案 `Subagent: inherit` / `Subagent: provider/model` / `Subagent: provider/model · high`，tooltip 说明它影响 `acp_gui_delegate` 启动的子 pi；无障碍名是 `Subagent model: …`。
 - 面板和父模型面板同样是多列，但只有 **Provider / Model / Thinking** 三列，没有 Agent 列：子代理固定跑同一个 pi，应用也没有“给子代理换 agent”的能力。provider 只管浏览分组：点它会把该列的 ✓ 移到它上面（`Inherit parent` 的 ✓ 随之消失），Model 列换成这个 provider 的模型，但 chip 不变——真正钉住的是模型和强度。面板保持打开，可以一次点完三列。

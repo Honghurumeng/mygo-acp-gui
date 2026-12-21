@@ -496,6 +496,96 @@ func TestModelChipShowsFullModelName(t *testing.T) {
 	}
 }
 
+// The action row fills from both ends: left controls anchor to the left and
+// right controls anchor to the right, growing leftward. A row is only broken
+// once it is full, so the Stop button stays on the first row beside the left
+// controls while the remaining chips wrap right-aligned onto the next row.
+func TestComposerActionsFillRowFromBothEnds(t *testing.T) {
+	app, tt := newFakeApp(t)
+	chat := current(app)
+	chat.Agent = agent.LaunchSpec{ID: agent.PiID, Name: "pi"}
+	chat.Info.Modes = []acp.Mode{{ID: "ask", Name: "Ask"}}
+	chat.Info.CurrentModeID = "ask"
+	chat.Usage = &acp.Usage{Used: 1, Size: 100}
+	chat.Tokens = &acp.SessionUsage{TotalTokens: 3200000, InputTokens: 1234}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feature/ui\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chat.Workspace = dir
+	app.AgentConfigs[agent.PiID] = []acp.ConfigOption{
+		{
+			ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: "anthropic/claude-opus-4-5",
+			Options: []acp.ConfigOptionValue{{Value: "anthropic/claude-opus-4-5", Name: "anthropic/claude-opus-4-5"}},
+		},
+		{
+			ID: "thought_level", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "high",
+			Options: []acp.ConfigOptionValue{{Value: "high", Name: "high"}},
+		},
+	}
+	chat.Streaming = true
+
+	find := func(label string) mui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("%q missing; texts: %q", label, tt.Texts())
+		}
+		return r
+	}
+	modelLabel := Tf("Agent and model: %s", "anthropic/claude-opus-4-5 · high")
+	usageLabel := Tf("Context usage: %s", "1% · 3.2M")
+	subagentLabel := Tf("Subagent model: %s", app.subagentSelectionLabel(chat))
+
+	// At 1100 DIP the left controls and Stop fit on the first row while the
+	// three chips do not: Stop stays right-aligned on row one, the chips wrap
+	// right-aligned on row two instead of leaving Stop alone on a third row.
+	tt.SetSize(1100, 760)
+	tt.Frame()
+	attach := find(T("Attach images"))
+	stop := find(T("Stop"))
+	usage := find(usageLabel)
+	subagent := find(subagentLabel)
+	model := find(modelLabel)
+	right := attach.X + 1100 - app.sidebarPaneWidth(1100) - app.rightPaneWidth(1100) - rightRailWidth - composerActionRowInset
+	if stop.Y != attach.Y {
+		t.Errorf("Stop moved off the first row: attach y=%v stop y=%v", attach.Y, stop.Y)
+	}
+	if d := stop.X + stop.W - right; d < -0.5 || d > 0.5 {
+		t.Errorf("Stop right edge = %v, want %v (delta %v)", stop.X+stop.W, right, d)
+	}
+	if usage.Y != model.Y || subagent.Y != model.Y {
+		t.Errorf("chips did not share the wrapped row: usage y=%v subagent y=%v model y=%v", usage.Y, subagent.Y, model.Y)
+	}
+	if usage.Y <= stop.Y {
+		t.Errorf("chips stayed on the first row at 1100 DIP: usage y=%v stop y=%v", usage.Y, stop.Y)
+	}
+	if d := model.X + model.W - right; d < -0.5 || d > 0.5 {
+		t.Errorf("wrapped row right edge = %v, want %v (delta %v)", model.X+model.W, right, d)
+	}
+
+	// With enough room everything stays on one row, still anchored at both ends.
+	tt.SetSize(1400, 760)
+	tt.Frame()
+	attach = find(T("Attach images"))
+	stop = find(T("Stop"))
+	usage = find(usageLabel)
+	subagent = find(subagentLabel)
+	model = find(modelLabel)
+	right = attach.X + 1400 - app.sidebarPaneWidth(1400) - app.rightPaneWidth(1400) - rightRailWidth - composerActionRowInset
+	for _, r := range []mui.Rect{stop, usage, subagent, model} {
+		if r.Y != attach.Y {
+			t.Errorf("control wrapped at 1400 DIP: y=%v, want %v", r.Y, attach.Y)
+		}
+	}
+	if d := stop.X + stop.W - right; d < -0.5 || d > 0.5 {
+		t.Errorf("Stop right edge at 1400 = %v, want %v (delta %v)", stop.X+stop.W, right, d)
+	}
+}
+
 // Opening the slash-command list above the composer must not rebuild the
 // textarea under a new element id: the composer is keyed so focus and the
 // next typed rune stay with it.

@@ -8,6 +8,7 @@ import (
 
 	mui "github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/acp"
+	"github.com/reed/acp-gui/internal/agent"
 )
 
 const (
@@ -128,33 +129,7 @@ func (a *App) composer(c *mui.Context) {
 				return false
 			})
 
-			// The model chip grows with its label. The right-hand controls
-			// wrap as one group when the row runs out of room, so the chip
-			// never has to truncate or overlap its neighbors.
-			mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
-				mui.Row(c).Gap(6).AlignItems(mui.Center).Shrink(0).Children(func() {
-					attach := a.composerControl(signButton(c, T("Attach images"), true, a.composerFont(14))).Tooltip(T("Attach or paste images"))
-					attach.Disabled(!chat.canAttach())
-					if attach.Clicked() {
-						a.chooseImages()
-					}
-
-					a.jumpButton(c, chat)
-					a.quickMessageButton(c, chat, input)
-
-					a.gitBranchChip(c, chat)
-
-					a.modeChip(c, chat)
-					a.autoApproveChip(c, chat)
-				})
-				mui.Spacer(c)
-				mui.Row(c).Gap(6).AlignItems(mui.Center).Wrap().Children(func() {
-					a.usageChip(c, chat)
-					a.subagentModelChip(c, chat)
-					a.modelChip(c, chat)
-					a.sendButton(c, chat)
-				})
-			})
+			a.composerActions(c, chat, input)
 
 			// A press on a chip, the grip, the card's padding, one of its
 			// popovers or a panel above it gives the keyboard focus to what
@@ -187,20 +162,188 @@ func clampComposer(v float32) float32 {
 	return v
 }
 
-func (a *App) modeChip(c *mui.Context, chat *Chat) {
-	modes, currentID := a.chatModes(chat)
-	if len(modes) == 0 {
-		return
-	}
-	current := ""
-	for _, mode := range modes {
-		if mode.ID == currentID {
-			current = modeLabel(mode)
+const (
+	// composerActionGap is the spacing inside and between the action rows.
+	composerActionGap = 6
+	// composerActionRowInset is the horizontal room the composer's own
+	// padding, the card's border and the card's padding take around the
+	// action rows: 16*2 + 1*2 + 8*2.
+	composerActionRowInset = 2*16 + 2*1 + 2*8
+)
+
+// composerActionItem is one control of the right-hand group with the width
+// it needs on the action row and the code that builds it.
+type composerActionItem struct {
+	width float32
+	build func()
+}
+
+// composerActions lays out the action rows: the left controls grow from the
+// left edge, the right controls are anchored to the right edge and grow
+// leftward. Only when the parts that fit have filled one row do the remaining
+// right-hand controls move to a new row, right-aligned.
+func (a *App) composerActions(c *mui.Context, chat *Chat, input mui.Element) {
+	items := a.composerRightActionItems(c, chat)
+	leftW := composerGroupWidths(a.composerLeftWidths(c, chat))
+	avail := a.composerActionRowWidth(c) - leftW - 2*composerActionGap
+
+	// Take as many trailing items from the right group as fit beside the
+	// left group, keeping the rightmost controls (the button) on the first
+	// row when possible.
+	start := len(items)
+	suffixW := float32(0)
+	for i := len(items) - 1; i >= 0; i-- {
+		needed := items[i].width
+		if start < len(items) {
+			needed += composerActionGap + suffixW
+		}
+		if needed > avail {
 			break
 		}
+		suffixW = needed
+		start = i
 	}
-	if current == "" {
-		current = modeLabel(modes[0])
+
+	leftGroup := func() { a.composerLeftGroup(c, chat, input) }
+	mui.Row(c).Gap(composerActionGap).AlignItems(mui.Center).Children(func() {
+		mui.Row(c).Gap(composerActionGap).AlignItems(mui.Center).Shrink(0).Children(leftGroup)
+		if start < len(items) {
+			mui.Spacer(c)
+			mui.Row(c).Gap(composerActionGap).AlignItems(mui.Center).Shrink(0).Children(func() {
+				for _, item := range items[start:] {
+					item.build()
+				}
+			})
+		}
+	})
+	if start > 0 {
+		mui.Row(c).Gap(composerActionGap).AlignItems(mui.Center).Wrap().Justify(mui.End).Children(func() {
+			for _, item := range items[:start] {
+				item.build()
+			}
+		})
+	}
+}
+
+func (a *App) composerLeftGroup(c *mui.Context, chat *Chat, input mui.Element) {
+	attach := a.composerControl(signButton(c, T("Attach images"), true, a.composerFont(14))).Tooltip(T("Attach or paste images"))
+	attach.Disabled(!chat.canAttach())
+	if attach.Clicked() {
+		a.chooseImages()
+	}
+
+	a.jumpButton(c, chat)
+	a.quickMessageButton(c, chat, input)
+
+	a.gitBranchChip(c, chat)
+
+	a.modeChip(c, chat)
+	a.autoApproveChip(c, chat)
+}
+
+// composerActionRowWidth is the width the controls get inside the composer
+// card: the window minus the side columns and the composer/card insets.
+func (a *App) composerActionRowWidth(c *mui.Context) float32 {
+	windowW, _ := c.Size()
+	width := windowW - rightRailWidth - composerActionRowInset
+	if a.SidebarOpen {
+		width -= a.sidebarPaneWidth(windowW)
+	}
+	if a.GitPanelOpen {
+		width -= a.rightPaneWidth(windowW)
+	}
+	return width
+}
+
+func (a *App) composerTextWidth(c *mui.Context, text string, size float32, weight int) float32 {
+	w, _ := c.MeasureText(0, mui.Span{Text: text, Size: size, Weight: weight})
+	return w
+}
+
+func composerGroupWidths(widths []float32) float32 {
+	if len(widths) == 0 {
+		return 0
+	}
+	total := composerActionGap * float32(len(widths)-1)
+	for _, width := range widths {
+		total += width
+	}
+	return total
+}
+
+// composerLeftWidths mirrors the controls composerLeftGroup builds. A chip
+// is its horizontal padding and border (16 for chipBase) plus its content; a
+// text button is 12 (padding and border) plus its text; the attach and quick
+// message buttons are their square icon plus the same 12.
+func (a *App) composerLeftWidths(c *mui.Context, chat *Chat) []float32 {
+	size9, size10 := a.composerFont(9), a.composerFont(10)
+	widths := []float32{
+		a.composerFont(14) + 12,
+		a.composerTextWidth(c, T("Jump"), size10, 0) + 12,
+		a.composerFont(13) + 12,
+	}
+	if text, _, ok := composerBranchText(chat); ok {
+		widths = append(widths, a.composerTextWidth(c, text, size9, 0)+16)
+	}
+	if mode, ok := a.composerModeLabel(chat); ok {
+		widths = append(widths, a.composerTextWidth(c, mode, size9, 0)+16)
+	}
+	if autoApproveSupported(chat.Agent.ID) {
+		widths = append(widths, a.composerFont(20)+3+a.composerTextWidth(c, T("Auto-approve"), size9, 0)+14)
+	}
+	return widths
+}
+
+// composerRightActionItems mirrors the right-hand controls in visual order.
+// The trailing items are the ones that stay on the first row.
+func (a *App) composerRightActionItems(c *mui.Context, chat *Chat) []composerActionItem {
+	size9, size10 := a.composerFont(9), a.composerFont(10)
+	var items []composerActionItem
+	if label, hasRing, ok := composerUsageLabel(chat); ok {
+		width := a.composerTextWidth(c, label, size9, 0) + 16
+		if hasRing {
+			width += 14 + 3
+		}
+		items = append(items, composerActionItem{
+			width: width,
+			build: func() { a.usageChip(c, chat) },
+		})
+	}
+	if chat.Agent.ID == agent.PiID {
+		text := Tf("Subagent: %s", a.subagentSelectionLabel(chat))
+		items = append(items, composerActionItem{
+			width: a.composerTextWidth(c, text, size9, 0) + 16,
+			build: func() { a.subagentModelChip(c, chat) },
+		})
+	}
+	model, thinking := a.composerModelFields(chat)
+	modelWidth := a.composerTextWidth(c, model, size9, 0) + 16
+	if agentIcon(chat.Agent.ID) != nil && agentIconName(chat.Agent.ID) != "" {
+		modelWidth += 11 + 3
+	}
+	if thinking != "" {
+		modelWidth += 3 + a.composerTextWidth(c, "· "+thinking, size9, 0)
+	}
+	items = append(items, composerActionItem{
+		width: modelWidth,
+		build: func() { a.modelChip(c, chat) },
+	})
+	label := T("Send")
+	if chat.Streaming {
+		label = T("Stop")
+	}
+	items = append(items, composerActionItem{
+		width: a.composerTextWidth(c, label, size10, 700) + 12,
+		build: func() { a.sendButton(c, chat) },
+	})
+	return items
+}
+
+func (a *App) modeChip(c *mui.Context, chat *Chat) {
+	modes, currentID := a.chatModes(chat)
+	current, ok := a.composerModeLabel(chat)
+	if !ok {
+		return
 	}
 	chip := a.composerControl(chipBase(c)).Label(Tf("Session mode: %s", current))
 	chip.Children(func() {
@@ -278,6 +421,21 @@ func modeLabel(mode acp.Mode) string {
 	return mode.ID
 }
 
+// composerModeLabel is the text the session mode chip shows, and false when
+// the agent offers no modes.
+func (a *App) composerModeLabel(chat *Chat) (string, bool) {
+	modes, currentID := a.chatModes(chat)
+	if len(modes) == 0 {
+		return "", false
+	}
+	for _, mode := range modes {
+		if mode.ID == currentID {
+			return modeLabel(mode), true
+		}
+	}
+	return modeLabel(modes[0]), true
+}
+
 // autoApproveChip draws a compact toggle switch in the composer for agents
 // that send permission requests over ACP without a session mode that already
 // grants everything. Other agents never prompt here, so only they show it.
@@ -334,25 +492,7 @@ func drawMiniSwitch(p *mui.Painter, r mui.Rect, on bool, offTrack, onTrack, offT
 }
 
 func (a *App) modelChip(c *mui.Context, chat *Chat) {
-	model := ""
-	thinking := ""
-	options := a.chatConfigOptions(chat)
-	if option := modelOptionOf(options); option != nil {
-		model = configChoiceName(option, option.CurrentValue)
-	}
-	if model == "" {
-		if chat.Session != nil {
-			model = T("Model")
-		} else {
-			model = chat.agentName()
-		}
-	}
-	if option := thinkingOptionOf(options); option != nil {
-		thinking = configChoiceName(option, option.CurrentValue)
-	}
-	if model == "" {
-		model = T("Agent")
-	}
+	model, thinking := a.composerModelFields(chat)
 	chipName := model
 	if thinking != "" {
 		chipName += " · " + thinking
@@ -381,6 +521,28 @@ func (a *App) modelChip(c *mui.Context, chat *Chat) {
 		chipPanel(c, chip, panel)
 		a.modelPanel(c, chat)
 	})
+}
+
+// composerModelFields is the model and thinking text the model chip shows.
+func (a *App) composerModelFields(chat *Chat) (model, thinking string) {
+	options := a.chatConfigOptions(chat)
+	if option := modelOptionOf(options); option != nil {
+		model = configChoiceName(option, option.CurrentValue)
+	}
+	if model == "" {
+		if chat.Session != nil {
+			model = T("Model")
+		} else {
+			model = chat.agentName()
+		}
+	}
+	if option := thinkingOptionOf(options); option != nil {
+		thinking = configChoiceName(option, option.CurrentValue)
+	}
+	if model == "" {
+		model = T("Agent")
+	}
+	return model, thinking
 }
 
 // chipPanel styles a composer chip's popover as Popover does, then lines its
@@ -587,14 +749,37 @@ func (a *App) modelItem(c *mui.Context, label string, selected, disabled bool) m
 // pointer rests on it. An agent that reports session tokens without a
 // context window still gets the chip, with the total alone and no ring.
 func (a *App) usageChip(c *mui.Context, chat *Chat) {
-	total := sessionTokenTotal(chat.Tokens)
-	if chat.Usage == nil && total == "" {
+	label, hasRing, ok := composerUsageLabel(chat)
+	if !ok {
 		return
 	}
 	t := c.Theme()
-	pct, known := usagePercent(chat.Usage)
-	label := total
+	pct, _ := usagePercent(chat.Usage)
+	chip := a.composerControl(chipBase(c).Padding(3, 7)).Label(Tf("Context usage: %s", label))
+	chip.Children(func() {
+		if hasRing {
+			ring := mui.Box(c).Size(14, 14)
+			ring.Draw(func(p *mui.Painter, r mui.Rect) {
+				drawUsageRing(p, r, pct, t.Border, t.Accent)
+			})
+		}
+		mui.Text(c, label).FontSize(a.composerFont(9))
+	})
+	rows := usageDetailRows(chat)
+	chip.Description(usageDetailLabel(rows))
+	a.usageDetail(c, chip, rows)
+}
+
+// composerUsageLabel is the context chip's text, whether it carries the
+// context ring, and false when the chat has neither usage nor tokens.
+func composerUsageLabel(chat *Chat) (label string, hasRing, ok bool) {
+	total := sessionTokenTotal(chat.Tokens)
+	if chat.Usage == nil && total == "" {
+		return "", false, false
+	}
+	label = total
 	if chat.Usage != nil {
+		pct, known := usagePercent(chat.Usage)
 		percent := "—"
 		if known {
 			percent = fmt.Sprintf("%d%%", pct)
@@ -609,19 +794,7 @@ func (a *App) usageChip(c *mui.Context, chat *Chat) {
 			label += " · " + total
 		}
 	}
-	chip := a.composerControl(chipBase(c).Padding(3, 7)).Label(Tf("Context usage: %s", label))
-	chip.Children(func() {
-		if chat.Usage != nil {
-			ring := mui.Box(c).Size(14, 14)
-			ring.Draw(func(p *mui.Painter, r mui.Rect) {
-				drawUsageRing(p, r, pct, t.Border, t.Accent)
-			})
-		}
-		mui.Text(c, label).FontSize(a.composerFont(9))
-	})
-	rows := usageDetailRows(chat)
-	chip.Description(usageDetailLabel(rows))
-	a.usageDetail(c, chip, rows)
+	return label, chat.Usage != nil, true
 }
 
 // sessionTokenTotal is the session's total token count for the context chip,

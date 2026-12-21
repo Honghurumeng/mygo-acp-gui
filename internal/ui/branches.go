@@ -277,18 +277,28 @@ func (a *App) branchPopover(c *mui.Context, anchor mui.Element, state *branchPic
 	})
 }
 
+// composerBranchText is the branch chip's visible text, the branch name and
+// false when the workspace has no readable branch.
+func composerBranchText(chat *Chat) (text, branch string, ok bool) {
+	branch = chat.gitBranch()
+	if branch == "" {
+		return "", "", false
+	}
+	return "⑂ " + truncate(branch, 24), branch, true
+}
+
 // gitBranchChip is the composer's branch chip. In a draft it opens the
 // branch picker so the branch is chosen before session/new; once a session
 // exists it only reports the branch the agent started on.
 func (a *App) gitBranchChip(c *mui.Context, chat *Chat) {
-	branch := chat.gitBranch()
-	if branch == "" {
+	text, branch, ok := composerBranchText(chat)
+	if !ok {
 		return
 	}
 	draft := chat.Session == nil && !chat.Connecting && chat.Busy == "" && !chat.sleeping()
 	chip := a.composerControl(chipBase(c)).Label(Tf("Git branch: %s", branch))
 	chip.Children(func() {
-		mui.Text(c, "⑂ "+truncate(branch, 24)).FontSize(a.composerFont(9)).SingleLine()
+		mui.Text(c, text).FontSize(a.composerFont(9)).SingleLine()
 	})
 	if !draft {
 		chip.Tooltip(Tf("Git branch in %s; start a new chat to switch", chat.Workspace))

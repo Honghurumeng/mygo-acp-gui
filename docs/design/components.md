@@ -85,6 +85,7 @@
 - `controlTextColor(preferred, fill)`：按真实不透明填充修正小字号文字到至少 4.5:1；已合格的颜色保持不变。
 - `chipBase(c)`：composer 的模型/模式/用量/分支胶囊，同一套轮廓和状态，padding 收紧为 `2, 7`（含边框后保留旧尺寸）。
 - `App.composerControl(e)`：把按钮/胶囊放进 composer 动作行，高度随 `fonts.composer` 缩放（默认 22 DIP），并去掉控件自身的纵向 padding。
+- composer 动作行（`composerActions`）：左侧控件组贴左向右排，右侧控件组贴右向左排；按各控件实测宽度把右侧能放下的尾部控件留在第一行，其余右侧控件在下一行右对齐 `Wrap`。宽度由 `composerTextWidth` 按同一字号/字重测量，`composerLeftWidths` / `composerRightActionItems` 必须与实际构建的控件保持同步。
 - `menuTrigger(c, label, background, size)`：行尾「⋯」菜单按钮；label 供无障碍与 `Tester` 使用，
   三态都可辨，dots 继承 ink，size 跟随分区字号。背景与填充基色不同时用 `tintedMenuTrigger(c, label, tint, host, size)`：
   例如侧栏菜单与会话按钮是兄弟，保留选中 tint，但轮廓/焦点按实际外侧 Surface 计算。
