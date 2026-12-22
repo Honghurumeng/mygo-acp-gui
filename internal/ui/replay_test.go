@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -117,6 +119,40 @@ func TestReplayKeepsFailedTurnBoundariesAndTimes(t *testing.T) {
 	}
 	if firstTurnIndex < 0 || secondIndex < 0 || firstTurnIndex > secondIndex {
 		t.Errorf("first Took row index = %d, second prompt index = %d", firstTurnIndex, secondIndex)
+	}
+}
+
+// session/load replays ask_question's questions but not the user's answer.
+// The tool card restores the reply from the local archive by tool call id.
+func TestReplayRestoresAskQuestionAnswerFromArchive(t *testing.T) {
+	app, chat, s := replayTestApp(t)
+	app.Archived = []archive.Session{{
+		AgentID: "fake", SessionID: "s", Show: true,
+		AskQuestions: []archive.AskQuestion{{
+			ToolCallID: "q1",
+			Answers:    []archive.QuestionAnswer{{Selected: []string{"SQLite"}, Other: "Custom DB"}},
+		}},
+	}}
+	call := session.ToolCall{
+		ToolCallID: "q1", Name: "ask_question", Title: "Run ask_question", Kind: "other", Status: "completed",
+		RawInput: json.RawMessage(`{"questions":[{"question":"Which database should we use?","options":["PostgreSQL","SQLite"],"is_multi_select":false}]}`),
+	}
+	app.applyUpdate(chat, session.Event{
+		Session: s, SessionID: "s", Kind: session.UpdateToolCall, ToolCall: &call,
+	})
+	toolMessage := askQuestionToolMessage(chat)
+	if toolMessage == nil {
+		t.Fatalf("replayed ask_question tool call missing from chat: %+v", chat.Messages)
+	}
+	if len(toolMessage.ToolQuestions) != 1 || toolMessage.Detail != "" {
+		t.Fatalf("replayed question card = %+v", toolMessage)
+	}
+	if toolMessage.ToolQuestionAnswer == nil || toolMessage.ToolQuestionAnswer.Skipped {
+		t.Fatalf("replayed question answer = %+v, want archived reply", toolMessage.ToolQuestionAnswer)
+	}
+	replies := toolMessage.ToolQuestionAnswer.Replies
+	if len(replies) != 1 || !slices.Equal(replies[0].Selected, []string{"SQLite"}) || replies[0].Other != "Custom DB" {
+		t.Errorf("replayed replies = %+v", replies)
 	}
 }
 

@@ -156,6 +156,66 @@ func TestFakeAgentPermission(t *testing.T) {
 	}
 }
 
+func TestFakeAgentElicitation(t *testing.T) {
+	requests := make(chan ElicitationRequest, 1)
+	answers := make(chan acp.ElicitationResult, 1)
+	updates := make(chan Event, 256)
+	cfg := Config{
+		OnUpdate: func(ev Event) { updates <- ev },
+		OnElicitation: func(ctx context.Context, req ElicitationRequest) (acp.ElicitationResult, error) {
+			requests <- req
+			select {
+			case result := <-answers:
+				return result, nil
+			case <-ctx.Done():
+				return acp.CancelledElicitation(), nil
+			}
+		},
+	}
+	s := startFake(t, nil, cfg)
+	defer closeSession(t, s)
+
+	type result struct {
+		res acp.PromptResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := s.Prompt(context.Background(), "/agy-question")
+		done <- result{res: res, err: err}
+	}()
+
+	var req ElicitationRequest
+	select {
+	case req = <-requests:
+	case <-time.After(testTimeout):
+		t.Fatal("no elicitation request")
+	}
+	if req.Mode != "form" || req.ToolCallID == "" || req.Message == "" {
+		t.Errorf("elicitation request = %+v", req)
+	}
+	if !strings.Contains(string(req.RequestedSchema), `"q1"`) || !strings.Contains(string(req.RequestedSchema), `"q1_other"`) {
+		t.Errorf("schema = %s", req.RequestedSchema)
+	}
+	answers <- acp.AcceptElicitation(map[string]any{"q1": "2", "q1_other": "Custom DB"})
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("prompt: %v", got.err)
+		}
+		if got.res.StopReason != "end_turn" {
+			t.Errorf("stop reason = %q", got.res.StopReason)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("prompt did not finish after elicitation")
+	}
+	text, _ := drainEvents(t, updates)
+	if !strings.Contains(text, "answer: A1: SQLite, Custom DB") {
+		t.Errorf("streamed text = %q", text)
+	}
+}
+
 func fakeLaunch(t *testing.T) (agent.LaunchSpec, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {

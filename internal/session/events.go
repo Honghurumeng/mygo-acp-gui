@@ -295,6 +295,18 @@ type PermissionRequest struct {
 	Options   []acp.PermissionOption
 }
 
+// ElicitationRequest is an agent's elicitation/create form request, used by
+// Antigravity's ask_question tool for multiple-choice questions and free-form
+// "Other" answers. RequestedSchema stays raw; the UI parses it into questions.
+type ElicitationRequest struct {
+	Session         *Session
+	SessionID       string
+	ToolCallID      string
+	Mode            string
+	Message         string
+	RequestedSchema json.RawMessage
+}
+
 // Exit reports that the agent process ended.
 type Exit struct {
 	Session  *Session

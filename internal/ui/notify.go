@@ -302,9 +302,21 @@ func (a *App) notifyPermission(p *permissionPrompt) {
 	if p == nil {
 		return
 	}
-	body := toolDescription(p.Request.ToolCall.RawInput)
-	if body == "" {
-		body = strings.TrimSpace(p.Request.ToolCall.Title)
+	title := T("Permission needed")
+	body := ""
+	if p.Elicitation != nil {
+		title = T("Agent question")
+		if form, ok := parseElicitationQuestion(p.Elicitation); ok && len(form.Questions) > 0 {
+			body = form.Questions[0].Question
+		}
+		if body == "" {
+			body = strings.TrimSpace(p.Elicitation.Message)
+		}
+	} else {
+		body = toolDescription(p.Request.ToolCall.RawInput)
+		if body == "" {
+			body = strings.TrimSpace(p.Request.ToolCall.Title)
+		}
 	}
 	if body == "" {
 		body = T("The agent wants to use a tool.")
@@ -312,7 +324,7 @@ func (a *App) notifyPermission(p *permissionPrompt) {
 	key := notificationChatKey(p.Chat)
 	a.announce(p.Chat, desktopNotification{
 		ID:       "acp-gui:permission:" + key,
-		Title:    T("Permission needed"),
+		Title:    title,
 		Subtitle: p.Chat.name(),
 		Body:     body,
 		Group:    "acp-gui:" + key,

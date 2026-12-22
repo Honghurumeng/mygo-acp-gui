@@ -54,6 +54,10 @@ func (a *App) toolMessage(c *mui.Context, m *Message) {
 		})
 		return
 	}
+	if len(m.ToolQuestions) > 0 {
+		a.askQuestionToolCard(c, m, status, statusColor)
+		return
+	}
 	if m.ToolKind == "execute" {
 		a.executeToolCard(c, m, status, statusColor)
 		return
@@ -79,6 +83,113 @@ func (a *App) toolMessage(c *mui.Context, m *Message) {
 		return
 	}
 	a.textToolCard(c, m, status, statusColor)
+}
+
+// askQuestionToolCard draws an Antigravity ask_question tool call: the
+// questions and the user's reply (chosen labels and/or Other text, or that
+// they skipped it) replace the rawInput JSON the generic other card showed.
+func (a *App) askQuestionToolCard(c *mui.Context, m *Message, status string, statusColor mui.Color) {
+	t := c.Theme()
+	first := ""
+	if len(m.ToolQuestions) > 0 {
+		first = m.ToolQuestions[0].Question
+	}
+	surfaceCard(c, mui.Column(c).Gap(3).MaxWidth(chatMaxWidth).Padding(8, 10)).Children(func() {
+		parts := mui.CollapsibleBase(c, &m.DetailOpen)
+		parts.Trigger.Grow(1).Gap(6).AlignItems(mui.Center).
+			Label(Tf("Toggle tool output: %s", m.Title)).Children(func() {
+			expandArrow(c, m.DetailOpen, a.chatFont(10))
+			a.subagentCardTag(c, m)
+			sectionLabel(c, T("Question"))
+			title := mui.Text(c, first).FontSize(a.chatFont(12)).Bold().Grow(1).MinWidth(0)
+			if !m.DetailOpen {
+				title.SingleLine()
+			}
+			if len(m.ToolQuestions) > 1 {
+				mui.Row(c).Padding(1, 6).Radius(4).Background(t.Background).Shrink(0).Children(func() {
+					mutedText(c, Tf("%d questions", len(m.ToolQuestions)), a.chatFont(9))
+				})
+			}
+			if summary := toolQuestionAnswerSummary(m); summary != "" {
+				mutedText(c, truncate(Tf("Answer: %s", summary), 48), a.chatFont(10)).Shrink(0).SingleLine()
+			}
+			if elapsed := toolCardDuration(m); elapsed != "" {
+				mutedText(c, elapsed, a.chatFont(9)).Shrink(0)
+			}
+			if status != "" {
+				mui.Text(c, status).FontSize(a.chatFont(11)).TextColor(statusColor).Shrink(0)
+			}
+		})
+		parts.Panel(func() {
+			toolCardScroll(c, func() {
+				mui.Column(c).Gap(8).Children(func() {
+					for i, question := range m.ToolQuestions {
+						i, question := i, question
+						c.Key(i)
+						title := question.Question
+						if len(m.ToolQuestions) > 1 {
+							title = strconv.Itoa(i+1) + ". " + title
+						}
+						mui.Text(c, title).FontSize(a.chatFont(12)).Bold().Wrap()
+						if question.Multiple {
+							mutedText(c, T("Select all that apply."), a.chatFont(9))
+						}
+						a.toolQuestionAnswer(c, m, i)
+					}
+				})
+			})
+		}).PaddingStart(16)
+	})
+}
+
+// toolQuestionAnswerSummary is the reply text the collapsed card header
+// shows: skipped, or every question's reply joined in order.
+func toolQuestionAnswerSummary(m *Message) string {
+	if m == nil || m.ToolQuestionAnswer == nil {
+		return ""
+	}
+	if m.ToolQuestionAnswer.Skipped {
+		return T("Skipped")
+	}
+	parts := make([]string, 0, len(m.ToolQuestionAnswer.Replies))
+	for _, reply := range m.ToolQuestionAnswer.Replies {
+		if text := toolQuestionReplyText(reply); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// toolQuestionAnswer draws one question's answer inside an ask_question card.
+func (a *App) toolQuestionAnswer(c *mui.Context, m *Message, index int) {
+	if m == nil {
+		return
+	}
+	if m.ToolQuestionAnswer == nil {
+		if !toolStatusTerminal(m.Status) {
+			mutedText(c, T("Waiting for your answer…"), a.chatFont(10))
+		} else {
+			mutedText(c, T("No answer recorded."), a.chatFont(10))
+		}
+		return
+	}
+	if m.ToolQuestionAnswer.Skipped {
+		mutedText(c, T("Skipped"), a.chatFont(10))
+		return
+	}
+	reply := ToolQuestionReply{}
+	if index < len(m.ToolQuestionAnswer.Replies) {
+		reply = m.ToolQuestionAnswer.Replies[index]
+	}
+	text := toolQuestionReplyText(reply)
+	if text == "" {
+		mutedText(c, T("No answer recorded."), a.chatFont(10))
+		return
+	}
+	mui.Row(c).Gap(6).AlignItems(mui.Start).Children(func() {
+		mutedText(c, T("Answer"), a.chatFont(10)).Shrink(0)
+		mui.Text(c, text).FontSize(a.chatFont(11)).Grow(1).MinWidth(0).Wrap().Selectable()
+	})
 }
 
 // toolDiffCard reports whether the call's change is shown as a diff instead of

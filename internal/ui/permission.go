@@ -15,14 +15,68 @@ import (
 type permissionPrompt struct {
 	Chat    *Chat
 	Request session.PermissionRequest
-	result  chan acp.RequestPermissionResult
-	once    sync.Once
+	// Elicitation is set instead of Request when this prompt answers an ACP
+	// elicitation/create (Antigravity ask_question). Both kinds share one
+	// queue so background chats, attention markers and cancellation behave
+	// the same.
+	Elicitation  *session.ElicitationRequest
+	result       chan acp.RequestPermissionResult
+	elicitResult chan acp.ElicitationResult
+	once         sync.Once
+	// elicitAnswers holds the in-progress form values, UI thread only.
+	elicitAnswers []elicitationAnswer
 }
 
 func (p *permissionPrompt) respond(result acp.RequestPermissionResult) {
 	p.once.Do(func() {
-		p.result <- result
+		if p.result != nil {
+			p.result <- result
+		}
 	})
+}
+
+func (p *permissionPrompt) respondElicitation(result acp.ElicitationResult) {
+	p.once.Do(func() {
+		if p.elicitResult != nil {
+			p.elicitResult <- result
+		}
+	})
+}
+
+func (p *permissionPrompt) cancel() {
+	p.once.Do(func() {
+		if p.Elicitation != nil {
+			if p.elicitResult != nil {
+				p.elicitResult <- acp.CancelledElicitation()
+			}
+			return
+		}
+		if p.result != nil {
+			p.result <- acp.CancelledPermission()
+		}
+	})
+}
+
+func (p *permissionPrompt) session() *session.Session {
+	if p == nil {
+		return nil
+	}
+	if p.Elicitation != nil {
+		return p.Elicitation.Session
+	}
+	return p.Request.Session
+}
+
+func (p *permissionPrompt) elicitationAnswers(count int) []elicitationAnswer {
+	if len(p.elicitAnswers) != count {
+		p.elicitAnswers = make([]elicitationAnswer, count)
+	}
+	for i := range p.elicitAnswers {
+		if p.elicitAnswers[i].Selected == nil {
+			p.elicitAnswers[i].Selected = make(map[string]bool)
+		}
+	}
+	return p.elicitAnswers
 }
 
 // askPermission blocks the ACP request goroutine until the user answers in
@@ -36,7 +90,7 @@ func (a *App) askPermission(chat *Chat, ctx context.Context, req session.Permiss
 	}
 	a.Post(func() {
 		if a.closed.Load() || chat == nil || chat.Closed || chat.Session != req.Session {
-			p.respond(acp.CancelledPermission())
+			p.cancel()
 			return
 		}
 		if req.SessionID != "" && chat.Info.SessionID != "" && req.SessionID != chat.Info.SessionID {
@@ -60,11 +114,46 @@ func (a *App) askPermission(chat *Chat, ctx context.Context, req session.Permiss
 		})
 		return result, nil
 	case <-ctx.Done():
-		p.respond(acp.CancelledPermission())
+		p.cancel()
 		a.Post(func() {
 			a.removePermission(p)
 		})
 		return acp.CancelledPermission(), nil
+	}
+}
+
+// askElicitation blocks an elicitation/create request until the user answers
+// or skips in the composer's question panel. It shares the permission queue
+// so background conversations and attention/dock/notification handling stay
+// identical to permission prompts.
+func (a *App) askElicitation(chat *Chat, ctx context.Context, req session.ElicitationRequest) (acp.ElicitationResult, error) {
+	p := &permissionPrompt{
+		Chat:         chat,
+		Elicitation:  &req,
+		elicitResult: make(chan acp.ElicitationResult, 1),
+	}
+	a.Post(func() {
+		if a.closed.Load() || chat == nil || chat.Closed || chat.Session != req.Session {
+			p.cancel()
+			return
+		}
+		if req.SessionID != "" && chat.Info.SessionID != "" && req.SessionID != chat.Info.SessionID {
+			a.ensureSubagent(chat, req.SessionID, chat.Info.SessionID)
+		}
+		a.enqueuePermission(p)
+	})
+	select {
+	case result := <-p.elicitResult:
+		a.Post(func() {
+			a.removePermission(p)
+		})
+		return result, nil
+	case <-ctx.Done():
+		p.cancel()
+		a.Post(func() {
+			a.removePermission(p)
+		})
+		return acp.CancelledElicitation(), nil
 	}
 }
 
@@ -115,9 +204,9 @@ func (a *App) showNextPermission() {
 	}
 	for i := 0; i < len(a.permissionQueue); {
 		p := a.permissionQueue[i]
-		if p.Chat == nil || p.Chat.Closed || p.Chat.Session != p.Request.Session {
+		if p.Chat == nil || p.Chat.Closed || p.Chat.Session != p.session() {
 			a.permissionQueue = append(a.permissionQueue[:i], a.permissionQueue[i+1:]...)
-			p.respond(acp.CancelledPermission())
+			p.cancel()
 			a.refreshAttention(p.Chat)
 			continue
 		}
@@ -140,6 +229,14 @@ func (a *App) finishPermission(p *permissionPrompt, result acp.RequestPermission
 		return
 	}
 	p.respond(result)
+	a.removePermission(p)
+}
+
+func (a *App) finishElicitation(p *permissionPrompt, result acp.ElicitationResult) {
+	if p == nil {
+		return
+	}
+	p.respondElicitation(result)
 	a.removePermission(p)
 }
 
@@ -175,7 +272,7 @@ func (a *App) cancelPermissionsFor(chat *Chat) {
 		a.PermissionOpen = false
 	}
 	for _, p := range pending {
-		p.respond(acp.CancelledPermission())
+		p.cancel()
 	}
 	a.refreshAttention(chat)
 	a.showNextPermission()
@@ -204,6 +301,10 @@ func (a *App) permissionDialog(c *mui.Context) {
 		return
 	}
 	p := a.Permission
+	if p.Elicitation != nil {
+		// ACP form questions use the inline panel above the composer.
+		return
+	}
 	req := p.Request
 	if _, ok := parseAskQuestion(req); ok {
 		// ask_user_question has its own inline panel above the composer.
@@ -390,7 +491,7 @@ func (a *App) autoApprovePendingPermissions(chat *Chat) {
 	var approved []approval
 	kept := a.permissionQueue[:0]
 	for _, p := range a.permissionQueue {
-		if p.Chat == chat {
+		if p.Chat == chat && p.Elicitation == nil {
 			if optionID, ok := autoApproveOption(chat, p.Request); ok {
 				approved = append(approved, approval{prompt: p, optionID: optionID})
 				continue
@@ -399,7 +500,7 @@ func (a *App) autoApprovePendingPermissions(chat *Chat) {
 		kept = append(kept, p)
 	}
 	a.permissionQueue = kept
-	if a.Permission != nil && a.Permission.Chat == chat {
+	if a.Permission != nil && a.Permission.Chat == chat && a.Permission.Elicitation == nil {
 		if optionID, ok := autoApproveOption(chat, a.Permission.Request); ok {
 			approved = append(approved, approval{prompt: a.Permission, optionID: optionID})
 			a.Permission = nil

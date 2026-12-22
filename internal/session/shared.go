@@ -56,6 +56,7 @@ func StartShared(ctx context.Context, cfg Config) (*Shared, error) {
 	cfg.LoadSessionID = ""
 	cfg.OnUpdate = nil
 	cfg.OnPermission = nil
+	cfg.OnElicitation = nil
 	cfg.OnExit = nil
 	anchor, err := Start(ctx, cfg)
 	if err != nil {

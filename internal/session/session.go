@@ -61,6 +61,10 @@ type Config struct {
 	// OnPermission answers session/request_permission. It may block while
 	// the user decides; the context is cancelled when the session closes.
 	OnPermission func(context.Context, PermissionRequest) (acp.RequestPermissionResult, error)
+	// OnElicitation answers elicitation/create (for example Antigravity's
+	// ask_question). It may block while the user answers; the context is
+	// cancelled when the session closes.
+	OnElicitation func(context.Context, ElicitationRequest) (acp.ElicitationResult, error)
 	// OnStderr receives chunks of agent stderr.
 	OnStderr func(string)
 	// OnExit receives the process exit, unless startup failed.
@@ -970,22 +974,35 @@ func (s *Session) adoptSessionID(sessionID string) {
 }
 
 func (s *Session) handleRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if method != "session/request_permission" {
+	switch method {
+	case "session/request_permission":
+		var request acp.RequestPermissionParams
+		if err := json.Unmarshal(params, &request); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid permission params: " + err.Error()}
+		}
+		// In a shared process the request belongs to the conversation named
+		// by the request's sessionId. OpenCode sends the parent ACP session
+		// id even for sub-agent tool calls.
+		if s.ownsSharedProcess() {
+			if view := s.shared.view(request.SessionID); view != nil {
+				return view.answerPermission(ctx, request)
+			}
+		}
+		return s.answerPermission(ctx, request)
+	case acp.MethodElicitationCreate:
+		var request acp.ElicitationParams
+		if err := json.Unmarshal(params, &request); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid elicitation params: " + err.Error()}
+		}
+		if s.ownsSharedProcess() {
+			if view := s.shared.view(request.SessionID); view != nil {
+				return view.answerElicitation(ctx, request)
+			}
+		}
+		return s.answerElicitation(ctx, request)
+	default:
 		return nil, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "method not supported: " + method}
 	}
-	var request acp.RequestPermissionParams
-	if err := json.Unmarshal(params, &request); err != nil {
-		return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid permission params: " + err.Error()}
-	}
-	// In a shared process the permission belongs to the conversation named by
-	// the request's sessionId. OpenCode sends the parent ACP session id even
-	// for sub-agent tool calls.
-	if s.ownsSharedProcess() {
-		if view := s.shared.view(request.SessionID); view != nil {
-			return view.answerPermission(ctx, request)
-		}
-	}
-	return s.answerPermission(ctx, request)
 }
 
 func (s *Session) answerPermission(ctx context.Context, request acp.RequestPermissionParams) (any, error) {
@@ -997,6 +1014,20 @@ func (s *Session) answerPermission(ctx context.Context, request acp.RequestPermi
 		SessionID: request.SessionID,
 		ToolCall:  parseToolCall(request.ToolCall),
 		Options:   request.Options,
+	})
+}
+
+func (s *Session) answerElicitation(ctx context.Context, request acp.ElicitationParams) (any, error) {
+	if s.cfg.OnElicitation == nil {
+		return acp.CancelledElicitation(), nil
+	}
+	return s.cfg.OnElicitation(ctx, ElicitationRequest{
+		Session:         s,
+		SessionID:       request.SessionID,
+		ToolCallID:      request.ToolCallID,
+		Mode:            request.Mode,
+		Message:         request.Message,
+		RequestedSchema: request.RequestedSchema,
 	})
 }
 

@@ -43,8 +43,26 @@ type Message struct {
 	ToolLimit   int        // read 的行数
 	ToolPattern string     // search 的高亮子串
 	ToolURL     string     // fetch 的链接
+	ToolQuestions      []ToolQuestion      // ask_question 的题目（rawInput.questions）
+	ToolQuestionAnswer *ToolQuestionAnswer // 用户回复：选项标签/Other 或跳过；由本地 archive 恢复
 	ToolStart   time.Time  // 首个 update
 	ToolEnd     time.Time  // 终态 update
+}
+
+type ToolQuestion struct {
+	Question string
+	Options  []string // agent 给出的选项标签
+	Multiple bool     // is_multi_select
+}
+
+type ToolQuestionReply struct {
+	Selected []string // 选中的选项标签
+	Other    string   // 自由输入
+}
+
+type ToolQuestionAnswer struct {
+	Replies []ToolQuestionReply // 与题目顺序对齐
+	Skipped bool
 }
 
 type ToolDiff struct {
@@ -85,6 +103,12 @@ type ToolImage struct {
   在非 terminal 客户端上拼接），解析后从正文剥离。
 - `rawInput` JSON 只在它是工具可读内容时兜底（`other` 等）；`execute` / `read` / `search` / `fetch` /
   `think` 的参数已由标题和 header 表达，不再显示 JSON。
+- `ask_question`（agy）：工具名或标题为 `ask_question` 且 `rawInput.questions` 能解析成
+  `ToolQuestion[]` 时，卡片改画问题与回复，不再显示 rawInput JSON；其他工具碰巧带
+  `questions` 字段不受影响。
+- 回复（`ToolQuestionAnswer`）在用户点 `Send answer` / `Skip` 时写入消息并按 `toolCallId` 存进
+  `sessions.json` 的 `Session.AskQuestions`；`session/load` 只重放 `tool_call` 的
+  `rawInput.questions`，不重放答案，所以回放时由 archive 按 `toolCallId` 恢复（详见 [agy.md](agy.md#ask_question-与提问表单elicitationcreate)）。
 - 老 agent：`Kind == ""` 时按标题动词与 `rawInput` 保守推断，推断不了归 `other`。
 - `applyToolPresentation` 只在新更新确实带了数据时覆盖字段：状态-only 的后续更新（codex 完成时只发
   `status`）不会清掉 diff；diff 到达时清掉先前展示的 rawInput JSON。
@@ -138,6 +162,7 @@ type ToolImage struct {
 | `fetch` | `Fetch` + 主机名 | 完整 URL（`mui.Link`）+ 摘要文本 |
 | `switch_mode` | 一行事件 | 无 |
 | `other`（含 MCP） | 标题 | 图片（若有，点击看大图）；JSON 高亮（`codeLines`）或 muted 文本 |
+| `ask_question`（`other` + questions） | `Question` + 首题 + `N questions`（多题）+ `Answer: …`（回复/已跳过） | 逐题列出问题、多选提示与 `Answer` 行；等待中显示 `Waiting for your answer…`，无记录显示 `No answer recorded.` |
 
 ### edit / write / delete / move
 
@@ -192,6 +217,21 @@ type ToolImage struct {
 - 主机名来自 `rawInput.url` 或标题里的第一个 URL；header 只显示主机。
 - 展开给完整 URL（`mui.Link`，由 MyGo 校验并打开浏览器）与返回文本。
 
+### ask_question（Antigravity）
+
+- `ToolQuestion` 解析 `rawInput.questions` 的 `question` / `options` / `is_multi_select`；
+  `ParseToolCall` 清空原本的 rawInput JSON 兜底，`toolHasBody` 把有题目的卡片视为可展开。
+- 折叠 header：`Question` + 第一道题（展开前单行）+ 多题时 `N questions` 徽标 + 回复摘要
+  （`Answer: <选项标签/Other 以 ", " 连接，多题以 " · " 连接>`，跳过显示 `Answer: Skipped`）
+  + 耗时 + 状态。展开正文按题号列出问题，多选加 `Select all that apply.`，下面一行
+  `Answer` + 回复；`Other` 文本与选中标签都保留，与 agy 的 `A1: Auth, Cache, Extra` 一致。
+- 尚未回答且状态非终态显示 `Waiting for your answer…`；已终态但 archive 没有记录（例如旧版本
+  保存的会话）显示 `No answer recorded.`，不伪造答案。
+- 回复来源：elicitation 面板提交/跳过时 `elicitationReplies` 把选项 `const` 换回用户看到的
+  `title` 标签并保留 `Other`，由 `recordAskQuestionAnswer` 挂到对应 `ToolCallID` 的消息并写入
+  archive。`session/load` 回放时 `applyUpdate` 按 `toolCallId` 从 archive 取回回复；agy 自己虽
+  把回答存进其内部会话 DB，但 ACP `session/load` 只重放 `rawInput.questions`，不重放答案。
+
 ### other / MCP
 
 - MCP 标题形如 `MCP <tool> on <server>`，暂时原样显示，未拆 chip。
@@ -222,6 +262,8 @@ type ToolImage struct {
   全部走 `T` / `Tf` 并进入 `zh-Hans.json`。
 - 回合折叠：`1 thought` / `%d thoughts` / `1 tool call` / `%d tool calls` / `1 status notice` /
   `%d status notices` / `Toggle turn details: %s`。
+- ask_question 卡片：`Question` / `Answer` / `Answer: %s` / `Skipped` / `No answer recorded.`；
+  多题复用 `%d questions`，多选复用 `Select all that apply.`，等待复用 `Waiting for your answer…`。
 - 走 `T` / `Tf`，`go test ./internal/i18n` 校验字面量与动词顺序。
 - 状态文案（`Pending` / `In progress` / `Completed` / `Failed` / `Cancelled`）不变，测试与无障碍名稳定。
 
@@ -269,7 +311,7 @@ type ToolImage struct {
 ## 测试
 
 ```bash
-go test ./internal/ui -run 'TestParseToolCall|TestApplyToolPresentation|TestToolCard|TestEditToolCard|TestExecuteToolCard|TestReadAndSearch|TestThinkFetch' -v
+go test ./internal/ui -run 'TestParseToolCall|TestApplyToolPresentation|TestToolCard|TestEditToolCard|TestExecuteToolCard|TestReadAndSearch|TestThinkFetch|TestAskQuestion' -v
 go test ./internal/ui -run 'TestParseToolCallReadsImages|TestParseToolCallDropsImageResultJSON|TestToolCardShowsViewedImage|TestToolCardShowsEmbeddedImage' -v
 go test ./internal/files
 go test ./internal/i18n

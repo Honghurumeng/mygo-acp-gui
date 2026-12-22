@@ -48,9 +48,9 @@ ACP v1 draft（unstable）子代理通过 `initialize.clientCapabilities.subagen
 - 关闭窗口只是关闭窗口：应用留在后台，所有会话（包括流式中的回复）继续运行；macOS 再点 Dock 图标会按当前状态重新开窗。只有退出（⌘Q / Quit）才取消连接并关闭进程组。
 - 应用退出时取消所有正在连接的会话，并关闭所有已登记 session 的进程组。
 
-权限弹窗只显示当前会话的请求：后台会话请求权限时只排队，并让侧栏该会话行蓝/白闪烁提醒，不会切换会话或弹窗；用户主动打开该会话后才显示，切走时弹窗隐藏并保留请求。回答按 `Chat` 路由。弹窗只能通过自身按钮作答，点遮罩或按 Esc 不会关闭，也不会回 `cancelled`。Antigravity、OpenCode 与 Command Code 会话可打开 composer 操作行的「自动确认」开关，由客户端自动回 `allow_once`（缺省时退回其它 allow 选项）；开关按 agent 持久化，切换会话或重启后保留。
+权限弹窗只显示当前会话的请求：后台会话请求权限或提问（`ask_user_question` / ACP elicitation）时只排队，并让侧栏该会话行蓝/白闪烁提醒，不会切换会话或弹窗；用户主动打开该会话后才显示，切走时弹窗隐藏并保留请求。回答按 `Chat` 路由。弹窗只能通过自身按钮作答，点遮罩或按 Esc 不会关闭，也不会回 `cancelled`。Antigravity、OpenCode 与 Command Code 会话可打开 composer 操作行的「自动确认」开关，由客户端自动回 `allow_once`（缺省时退回其它 allow 选项）；开关按 agent 持久化，切换会话或重启后保留。
 
-Command Code 的 `ask_user_question` 被适配器桥接成权限请求，但使用 composer 上方的独立面板而不是权限弹窗：面板与输入框同宽、问题与选项自动换行，只列 agent 给出的选项和 `Skip`（回 `cancelled`），不展示传输 JSON；当前 ACP 桥没有自由文本答案通道，组件细节见 [components.md](components.md)。
+Command Code 的 `ask_user_question` 被适配器桥接成权限请求，但使用 composer 上方的独立面板而不是权限弹窗：面板与输入框同宽、问题与选项自动换行，只列 agent 给出的选项和 `Skip`（回 `cancelled`），不展示传输 JSON；Command Code 的 ACP 桥没有自由文本答案通道。Antigravity 的 `ask_question` 走 ACP `elicitation/create`，复用同一位置和队列的提问面板，但额外支持多题、多选和每题的自由输入（Other）；所有题答完后 `Send answer` 才可用，`Skip` 回 `cancel`，文本输入框聚焦时不会被 composer 抢走焦点；自动确认开关不会跳过提问。回答后对话流里的 `ask_question` 工具卡片显示题目与所选/输入的回复（跳过显示已跳过），不再显示 rawInput JSON；回复按 `toolCallId` 存进 `sessions.json` 的 `askQuestions`，`session/load` 重放时恢复（agy 自己的会话 DB 虽保存答案，但 ACP 回放只带题目，不带回复）。组件细节见 [components.md](components.md)，工具卡片见 [toolcards.md](toolcards.md)，agy 协议形状与实测见 [agy.md](agy.md#ask_question-与提问表单elicitationcreate)。
 
 ## ACP 状态提示
 
@@ -168,7 +168,7 @@ Dock 角标（`internal/ui/badge.go`，`mygo.App.SetBadgeCount`）显示等待�
 
 ## 输入框焦点与光标
 
-- 点击 composer 卡片内任何位置（chip、grip、空白 padding、模型/mode/分支 popover）都要把焦点还给输入框：MyGo 按下时会把焦点交给被按的控件，否则之后的按键会落空，光标也不再绘制。composer 在 `stack.PressedInside()` 后调用 `input.Focus()`（可覆盖 chip、grip、空白、popover 以及输入框上方的 question/mention/附件面板）；Jump/权限等 modal 打开时 MyGo 把焦点移进弹窗，关闭后自动归还给打开前的输入框。
+- 点击 composer 卡片内任何位置（chip、grip、空白 padding、模型/mode/分支 popover）都要把焦点还给输入框：MyGo 按下时会把焦点交给被按的控件，否则之后的按键会落空，光标也不再绘制。composer 在 `stack.PressedInside()` 后调用 `input.Focus()`（可覆盖 chip、grip、空白、popover 以及输入框上方的 question/mention/附件面板）；elicitation 的 Other 输入框聚焦时是例外（`questionInputFocused`），否则自由答案会失去焦点；Jump/权限等 modal 打开时 MyGo 把焦点移进弹窗，关闭后自动归还给打开前的输入框。
 - 输入框获得焦点时 composer 每 530ms 主动请求一帧：MyGo 在最后一次输入 30 秒后停止调度光标闪烁帧，最后一帧可能停在隐藏相位，光标会一直不出现；主动续帧让光标像普通编辑器一样持续闪烁。
 - 测试：`internal/ui/composer_test.go` 的 `TestComposerControlsKeepTheCaret`、`TestComposerCaretKeepsBlinking`。
 

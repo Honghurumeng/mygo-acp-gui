@@ -704,6 +704,69 @@ func (a *App) archivedUsage(agentID, sessionID string) *acp.Usage {
 	return usageFromArchive(a.Archived[index].Usage)
 }
 
+// rememberAskQuestionReply stores the user's reply to one ask_question call.
+// ACP session/load replays the tool call and its questions but never the
+// answer, so this local copy restores the tool card after a restart or reload.
+func (a *App) rememberAskQuestionReply(chat *Chat, toolCallID string, answer *ToolQuestionAnswer) {
+	if chat == nil || answer == nil {
+		return
+	}
+	toolCallID = strings.TrimSpace(toolCallID)
+	if toolCallID == "" {
+		return
+	}
+	index := a.archiveIndex(strings.TrimSpace(chat.Agent.ID), strings.TrimSpace(chat.Info.SessionID))
+	if index < 0 {
+		return
+	}
+	entry := archive.AskQuestion{ToolCallID: toolCallID, Skipped: answer.Skipped}
+	if !answer.Skipped {
+		for _, reply := range answer.Replies {
+			entry.Answers = append(entry.Answers, archive.QuestionAnswer{
+				Selected: append([]string(nil), reply.Selected...),
+				Other:    strings.TrimSpace(reply.Other),
+			})
+		}
+	}
+	record := &a.Archived[index]
+	for i := range record.AskQuestions {
+		if record.AskQuestions[i].ToolCallID == toolCallID {
+			record.AskQuestions[i] = entry
+			a.saveArchive()
+			return
+		}
+	}
+	record.AskQuestions = append(record.AskQuestions, entry)
+	a.saveArchive()
+}
+
+// archivedAskQuestionReply returns the locally stored reply for one
+// ask_question tool call, or nil when none was recorded.
+func (a *App) archivedAskQuestionReply(agentID, sessionID, toolCallID string) *ToolQuestionAnswer {
+	toolCallID = strings.TrimSpace(toolCallID)
+	if toolCallID == "" {
+		return nil
+	}
+	index := a.archiveIndex(strings.TrimSpace(agentID), strings.TrimSpace(sessionID))
+	if index < 0 {
+		return nil
+	}
+	for _, item := range a.Archived[index].AskQuestions {
+		if item.ToolCallID != toolCallID {
+			continue
+		}
+		answer := &ToolQuestionAnswer{Skipped: item.Skipped}
+		for _, reply := range item.Answers {
+			answer.Replies = append(answer.Replies, ToolQuestionReply{
+				Selected: append([]string(nil), reply.Selected...),
+				Other:    reply.Other,
+			})
+		}
+		return answer
+	}
+	return nil
+}
+
 func usageToArchive(usage *acp.Usage) *archive.Usage {
 	if usage == nil {
 		return nil

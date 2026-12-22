@@ -6,6 +6,8 @@
  *   /slow         每块间隔更久，便于测试 Stop / session/cancel
  *   /permission   先发一个 tool_call，再请求权限
  *   /question     以 Command Code 的 ask_user_question 形状请求选择
+ *   /agy-question 以 Antigravity 的 ask_question 形状发出 elicitation/create
+ *   /agy-question-multi  同上，但一次包含单选和多选两道题
  *   /thought      先流一段 agent_thought_chunk
  *   /mcp          回复最近一次 session/new 收到的 MCP server 数
  *   /image        回复收到的图片内容块数量
@@ -60,6 +62,7 @@ let lastSessionId = 'fake-session';
 let lastMCPServers = [];
 let clientSupportsSubagents = false;
 let clientSupportsChildUpdates = false;
+let clientSupportsElicitation = false;
 
 const state = {
   get modes() {
@@ -591,6 +594,107 @@ function requestQuestion(turn) {
   });
 }
 
+// requestElicitationQuestion mimics Antigravity's ask_question tool: a
+// tool_call announces the questions, then elicitation/create supplies the
+// form schema (q1 options plus a q1_other free-text field).
+function requestElicitationQuestion(turn, multi) {
+  if (!clientSupportsElicitation) {
+    sendChunk(turn, 'elicitation unsupported');
+    finishTurn(turn, 'end_turn');
+    return;
+  }
+  const permissionId = nextPermissionId++;
+  const toolCallId = `question-${permissionId}`;
+  const questions = [
+    {
+      question: 'Which database should we use?',
+      options: ['(Recommended) PostgreSQL', 'SQLite', 'MySQL'],
+      is_multi_select: false,
+    },
+  ];
+  if (multi) {
+    questions.push({
+      question: 'Which features do you need?',
+      options: ['Auth', 'Search', 'Cache'],
+      is_multi_select: true,
+    });
+  }
+  const toolCall = {
+    toolCallId,
+    name: 'ask_question',
+    title: 'Run ask_question',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput: { questions },
+  };
+  sendUpdate({
+    sessionId: turn.sessionId,
+    update: { sessionUpdate: 'tool_call', ...toolCall },
+  });
+  sendUpdate({
+    sessionId: turn.sessionId,
+    update: { sessionUpdate: 'tool_call_update', ...toolCall, status: 'pending' },
+  });
+  const properties = {};
+  questions.forEach((question, index) => {
+    const n = index + 1;
+    const choices = question.options.map((title, optionIndex) => ({
+      const: String(optionIndex + 1),
+      title,
+    }));
+    properties[`q${n}`] = question.is_multi_select
+      ? { type: 'array', title: question.question, items: { anyOf: choices } }
+      : { type: 'string', title: question.question, oneOf: choices };
+    properties[`q${n}_other`] = {
+      type: 'string',
+      title: 'Other',
+      description: `Optional free-form answer to: ${question.question}`,
+    };
+  });
+  pendingPermissions.set(permissionId, (result) => {
+    sendUpdate({
+      sessionId: turn.sessionId,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: 'completed',
+      },
+    });
+    if (result?.action !== 'accept' || !result.content) {
+      sendChunk(turn, 'Question skipped');
+      finishTurn(turn, 'end_turn');
+      return;
+    }
+    const content = result.content;
+    const answers = questions.map((question, index) => {
+      const n = index + 1;
+      const value = content[`q${n}`];
+      const selected = Array.isArray(value) ? value : value == null ? [] : [value];
+      const labels = selected.map((choice) => {
+        const title = question.options[Number(choice) - 1];
+        return title ?? String(choice);
+      });
+      const other = String(content[`q${n}_other`] ?? '').trim();
+      if (other) labels.push(other);
+      return `A${n}: ${labels.length ? labels.join(', ') : 'User Skipped'}`;
+    });
+    sendChunk(turn, `answer: ${answers.join(' | ')}`);
+    finishTurn(turn, 'end_turn');
+  });
+  send({
+    jsonrpc: '2.0',
+    id: permissionId,
+    method: 'elicitation/create',
+    params: {
+      sessionId: turn.sessionId,
+      toolCallId,
+      mode: 'form',
+      message: multi ? `The agent has ${questions.length} questions.` : 'The agent has a question.',
+      requestedSchema: { type: 'object', properties },
+    },
+  });
+}
+
 function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0) {
   if (text.includes('/empty')) {
     finishTurn(turn);
@@ -701,6 +805,16 @@ function startTurn(turn, text, images = 0, mcpCount = 0, files = 0, embedded = 0
     return;
   }
 
+  if (text.includes('/agy-question-multi')) {
+    requestElicitationQuestion(turn, true);
+    return;
+  }
+
+  if (text.includes('/agy-question')) {
+    requestElicitationQuestion(turn, false);
+    return;
+  }
+
   if (text.includes('/question')) {
     requestQuestion(turn);
     return;
@@ -760,6 +874,7 @@ rl.on('line', (line) => {
       clientSupportsSubagents = params.clientCapabilities?.subagents != null;
       clientSupportsChildUpdates =
         params.clientCapabilities?._meta?.['opencode/child-session-updates'] === true;
+      clientSupportsElicitation = params.clientCapabilities?.elicitation?.form != null;
       send({
         jsonrpc: '2.0',
         id,

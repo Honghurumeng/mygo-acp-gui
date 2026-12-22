@@ -39,10 +39,11 @@ const MetaOpenCodeChildSessionUpdates = "opencode/child-session-updates"
 // Meta carries private extension flags; agents that do not know a key ignore
 // it.
 type ClientCapabilities struct {
-	Fs        FileSystemCapabilities `json:"fs"`
-	Terminal  bool                   `json:"terminal"`
-	Subagents *SubagentCapabilities  `json:"subagents,omitempty"`
-	Meta      map[string]any         `json:"_meta,omitempty"`
+	Fs          FileSystemCapabilities   `json:"fs"`
+	Terminal    bool                     `json:"terminal"`
+	Subagents   *SubagentCapabilities    `json:"subagents,omitempty"`
+	Elicitation *ElicitationCapabilities `json:"elicitation,omitempty"`
+	Meta        map[string]any           `json:"_meta,omitempty"`
 }
 
 // DefaultClientCapabilities returns the fixed capabilities of this client.
@@ -52,8 +53,9 @@ func DefaultClientCapabilities() ClientCapabilities {
 			ReadTextFile:  false,
 			WriteTextFile: false,
 		},
-		Terminal:  false,
-		Subagents: &SubagentCapabilities{},
+		Terminal:    false,
+		Subagents:   &SubagentCapabilities{},
+		Elicitation: &ElicitationCapabilities{Form: &ElicitationFormCapabilities{}},
 		Meta: map[string]any{
 			MetaOpenCodeChildSessionUpdates: true,
 		},

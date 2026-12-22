@@ -65,6 +65,11 @@ type Session struct {
 	// tokens under. It is the agent's own value ("provider/model"); an agent
 	// without a model select leaves it empty and the panel shows "unknown".
 	Model string `json:"model,omitempty"`
+	// AskQuestions keeps the user's replies to ask_question tool calls.
+	// Antigravity persists them in its own conversation record, but ACP
+	// session/load only replays the questions (rawInput), not the answers,
+	// so the local archive is what restores the tool card after a reload.
+	AskQuestions []AskQuestion `json:"askQuestions,omitempty"`
 	// Show is false after the user deletes the session. The record is kept
 	// so a later agent session/list cannot make it reappear.
 	Show bool `json:"show"`
@@ -106,6 +111,23 @@ type SubagentTurn struct {
 	StartedAt  string  `json:"startedAt,omitempty"`
 	DurationMs int64   `json:"durationMs,omitempty"`
 	Tokens     *Tokens `json:"tokens,omitempty"`
+}
+
+// AskQuestion is the user's side of one ask_question tool call, keyed by the
+// tool call id so a replayed history can attach it again. Answers stay aligned
+// with the questions the agent sent; Skipped records that the user declined
+// to answer.
+type AskQuestion struct {
+	ToolCallID string           `json:"toolCallId"`
+	Answers    []QuestionAnswer `json:"answers,omitempty"`
+	Skipped    bool             `json:"skipped,omitempty"`
+}
+
+// QuestionAnswer is one reply to one question: chosen option labels and/or the
+// free-form text the user typed in Other.
+type QuestionAnswer struct {
+	Selected []string `json:"selected,omitempty"`
+	Other    string   `json:"other,omitempty"`
 }
 
 // OneOff is one finished one-off (non-session) call. ID is a per-run id the
@@ -276,6 +298,8 @@ type rawSession struct {
 	Usage     *Usage         `json:"usage"`
 	Tokens    *Tokens        `json:"tokens"`
 	Model     string         `json:"model"`
+	// AskQuestions stores user replies that ACP history does not replay.
+	AskQuestions []AskQuestion `json:"askQuestions"`
 	// Missing show on an older record means visible.
 	Show *bool `json:"show"`
 }
@@ -311,19 +335,20 @@ func decode(data []byte) (File, error) {
 			show = *item.Show
 		}
 		record := Session{
-			AgentID:   agentID,
-			SessionID: sessionID,
-			Cwd:       cleanPath(item.Cwd),
-			Title:     strings.TrimSpace(item.Title),
-			ShowName:  strings.TrimSpace(item.ShowName),
-			CreatedAt: strings.TrimSpace(item.CreatedAt),
-			UpdatedAt: strings.TrimSpace(item.UpdatedAt),
-			UserTurns: cleanUserTurns(item.UserTurns),
-			Subagents: cleanSubagents(item.Subagents),
-			Usage:     cleanUsage(item.Usage),
-			Tokens:    cleanTokens(item.Tokens),
-			Model:     strings.TrimSpace(item.Model),
-			Show:      show,
+			AgentID:      agentID,
+			SessionID:    sessionID,
+			Cwd:          cleanPath(item.Cwd),
+			Title:        strings.TrimSpace(item.Title),
+			ShowName:     strings.TrimSpace(item.ShowName),
+			CreatedAt:    strings.TrimSpace(item.CreatedAt),
+			UpdatedAt:    strings.TrimSpace(item.UpdatedAt),
+			UserTurns:    cleanUserTurns(item.UserTurns),
+			Subagents:    cleanSubagents(item.Subagents),
+			Usage:        cleanUsage(item.Usage),
+			Tokens:       cleanTokens(item.Tokens),
+			Model:        strings.TrimSpace(item.Model),
+			AskQuestions: cleanAskQuestions(item.AskQuestions),
+			Show:         show,
 		}
 		file.Sessions = append(file.Sessions, record)
 	}
@@ -407,6 +432,64 @@ func cleanSubagents(subagents []SubagentTurn) []SubagentTurn {
 		})
 	}
 	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// cleanAskQuestions drops empty or duplicate tool-call ids and trims the
+// recorded labels and free-form answers. The first entry of an id wins.
+func cleanAskQuestions(items []AskQuestion) []AskQuestion {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]AskQuestion, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		id := strings.TrimSpace(item.ToolCallID)
+		if id == "" || seen[id] {
+			continue
+		}
+		var answers []QuestionAnswer
+		if !item.Skipped {
+			answers = cleanQuestionAnswers(item.Answers)
+			if len(answers) == 0 {
+				continue
+			}
+		}
+		seen[id] = true
+		out = append(out, AskQuestion{ToolCallID: id, Answers: answers, Skipped: item.Skipped})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func cleanQuestionAnswers(answers []QuestionAnswer) []QuestionAnswer {
+	if len(answers) == 0 {
+		return nil
+	}
+	out := make([]QuestionAnswer, len(answers))
+	filled := false
+	for i, answer := range answers {
+		var selected []string
+		seen := make(map[string]bool, len(answer.Selected))
+		for _, label := range answer.Selected {
+			label = strings.TrimSpace(label)
+			if label == "" || seen[label] {
+				continue
+			}
+			seen[label] = true
+			selected = append(selected, label)
+		}
+		other := strings.TrimSpace(answer.Other)
+		if len(selected) > 0 || other != "" {
+			filled = true
+		}
+		out[i] = QuestionAnswer{Selected: selected, Other: other}
+	}
+	if !filled {
 		return nil
 	}
 	return out

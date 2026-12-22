@@ -169,7 +169,15 @@
   组全零费率表示移除可选价格而保留组；命名空间冲突/校验错误在组表单下方显示。独立价格列表、表单和 `UsagePrice*` 状态已删除，已有模型价格仍保留并参与估算。
 - 新标题、提示、空态、表单与无障碍名称都走 `T` / `Tf`；格式动词顺序必须保留，日期格式用双语 `TS`，不把原始模型值翻译成文案。
 
-## 提问面板（ask_user_question）
+## 提问面板（ask_user_question / ask_question）
+
+两类提问都用 composer 上方、与输入卡片同宽的独立卡片，不套 `DialogBase`，也不展示传输
+JSON：Command Code 的 `ask_user_question`（`question.go`）和 Antigravity 的
+`ask_question`（`elicitation/create`，`elicitquestion.go`），由 `questionPanel` 按
+`permissionPrompt.Elicitation` 分派；两者共用权限请求的队列、后台会话提醒、Dock 角标和
+自动确认排除逻辑。
+
+### Command Code 形状
 
 Command Code 的 `ask_user_question` 没有独立的 ACP 方法，适配器把它桥接成 `session/request_permission`，通用权限弹窗会把传输结构原样展示（`other · pending`、`Input` JSON、长选项挤在按钮行）。`question.go` 为它提供 composer 上方的独立面板。
 
@@ -182,9 +190,45 @@ Command Code 的 `ask_user_question` 没有独立的 ACP 方法，适配器把�
 
 `parseAskQuestion` 只在以下条件全部成立时接管请求，否则退回通用权限弹窗：`kind == "other"`；`rawInput` 能解析出非空 `question` 和非空 `options`；每个 permission option 的 id 都是 `option_<i>` 且 `i < len(options)`。标题的 `header: ` 前缀和选项 `name` 的 `label: description` 后缀会被拆开展示，`rawInput` 里的标签是权威标签。
 
-面板不套 `DialogBase`：在 `composer()` 内、`planPanel` 之前，与输入卡片同宽；问题、选项标签和 description 都用默认换行的 `Text`，选项为纵向全宽 `ButtonBase` 行，页脚是提示 + `Skip`。点击选项走 `finishPermission(..., SelectedPermission(optionID))`，`Skip` 回 `cancelled`，队列与后台会话标记沿用权限请求的现有逻辑。**自定义答案当前不支持**：ACP 结果只有 `selected(optionId)` / `cancelled`，适配器也只认预置的 `option_<i>`，CLI 的 “Type something” 不经过 ACP；以后适配器若增加可携带文本的选项，再在面板补输入框。
+面板在 `composer()` 内、`planPanel` 之前；问题、选项标签和 description 都用默认换行的 `Text`，选项为纵向全宽 `ButtonBase` 行，页脚是提示 + `Skip`。点击选项走 `finishPermission(..., SelectedPermission(optionID))`，`Skip` 回 `cancelled`，队列与后台会话标记沿用权限请求的现有逻辑。**Command Code 的自定义答案不支持**：ACP 结果只有 `selected(optionId)` / `cancelled`，适配器也只认预置的 `option_<i>`，CLI 的 “Type something” 不经过 ACP；自由输入由下面的 Antigravity elicitation 面板提供。
 
 `scripts/fake-agent.mjs` 的 `/question` 复刻该形状；`internal/ui/question_test.go` 覆盖解析、点击选项、`Skip`、面板位于输入框上方以及长 description 自动换行且不超出 composer 宽度。
+
+### Antigravity `ask_question`（elicitation/create）
+
+Antigravity 通过 ACP 稳定的 `elicitation/create` 发送 `mode: "form"` 的
+`requestedSchema`：`q1`/`q2` 等属性是题目（`type: "string"` + `oneOf` 为单选，
+`type: "array"` + `items.anyOf` 为多选），`qN_other` 是自由输入字段；客户端回
+`accept` + `content`（单选回 `const`，多选回 `const[]`，自由输入回 `qN_other`）或
+`cancel`/`decline`（agy 记为 `User Skipped`）。完整协议形状、真实 agy 实测与手动检查见
+[agy.md](agy.md#ask_question-与提问表单elicitationcreate)。
+
+`elicitquestion.go` 的解析与交互约定：
+
+- 题目按 `q<n>` 数字顺序排序，组标题缺失时退回描述或字段名；选项标签取 `title`，
+  缺失时退回 `const`；同时支持 `enum`。
+- 单选行的语义是 `RoleRadio` / `AccessSelected`，多选用 `RoleCheckBox` / `Checked`；
+  选中行用强调色按钮，未选中行沿用安静按钮。题目超过一题时加 `1. …` 前缀并显示
+  `%d questions` 徽标。
+- 每题提供 Other `mui.TextInput`（标签 `Other: <问题>`，占位 `Type your own answer…`），
+  上方显示 `Other` 小标签；单选输入非空会清空已选选项，单选点击选项会清空 Other；
+  多选两者并存并在提交时由 agy 合并。
+- 页脚提示 + `Skip`（`finishElicitation` 回 `CancelledElicitation`）+ `Send answer`
+  （所有题都有选择或非空 Other 时才启用；文本输入框按 Enter 也可提交）。
+- 无法解析的 form 显示 `message` + `Skip` 的兜底面板，避免请求悬挂；`mode != "form"`
+  不会当作选择题。
+- 文本输入框聚焦时 `App.questionInputFocused` 阻止 composer 的
+  `stack.PressedInside()` 把焦点抢回主输入框；切走会话时草稿保存在 `permissionPrompt`
+  上，回来仍可见。
+- 通知标题为 `Agent question`（`Agent 提问`），正文第一道题；Webhook 仍按权限事件发送，
+  受 `Permission requests` 开关控制。自动确认不处理 elicitation。
+- 回答/跳过同时写进对应 `ask_question` 工具消息与 `sessions.json` 的 `askQuestions`；工具卡片
+  （`toolcards.go`）显示问题和回复摘要/逐题 `Answer`，`session/load` 回放时按 `toolCallId`
+  恢复，详见 [toolcards.md](toolcards.md#ask_questionantigravity) 与 [agy.md](agy.md#ask_question-与提问表单elicitationcreate)。
+- `scripts/fake-agent.mjs` 的 `/agy-question`、`/agy-question-multi` 复刻单题与
+  单选+多选；`internal/ui/elicitquestion_test.go` 覆盖解析、选项、Other 输入与焦点、
+  多题/多选、`Skip`、自动确认、通知与换行布局；`internal/session` 的
+  `TestFakeAgentElicitation` 覆盖回调往返。
 
 ## 使用位置
 
@@ -192,7 +236,7 @@ Command Code 的 `ask_user_question` 没有独立的 ACP 方法，适配器把�
 - 共享查看卡片：`gitpanel.go` 的 Git diff / 文件、`filepanel.go` 的文件行，
   加载中 `busyLine`、错误 `dangerAlert`、Diff 两边相同与空 Markdown `emptyState`。
 - 权限弹窗：`permission.go`，`codeBlock` + `arrive`/`shade` 的遮罩与面板。
-- 提问面板：`question.go`，composer 上方的全宽卡片；问题与选项都用默认换行的 `Text`，选项为纵向 `ButtonBase` 行，不套 `DialogBase`。
+- 提问面板：`question.go`（Command Code）与 `elicitquestion.go`（Antigravity elicitation），composer 上方的全宽卡片；问题与选项都用默认换行的 `Text`，选项为纵向 `ButtonBase` 行或带 Other `TextInput` 的表单，不套 `DialogBase`。
 - 用量图/设置：四个 `usage*.go` 领域组件；总览和设置互斥 modal，图用 `ui/chart`，只读行详情与分组（含价格）表单/模型分配列表分离。
 
 ## 不替换

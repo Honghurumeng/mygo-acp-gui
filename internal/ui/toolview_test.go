@@ -159,6 +159,66 @@ func TestParseToolCallInfersKindAndKeepsFallback(t *testing.T) {
 	}
 }
 
+// Antigravity's ask_question tool call carries the questions in rawInput.
+// They become the structured question view instead of generic rawInput JSON.
+func TestParseToolCallReadsAskQuestion(t *testing.T) {
+	call := session.ToolCall{
+		ToolCallID: "q1", Name: "ask_question", Title: "Run ask_question", Kind: "other",
+		Status: "in_progress",
+		RawInput: json.RawMessage(`{"questions":[
+			{"question":"Which database should we use?","options":["(Recommended) PostgreSQL","SQLite","MySQL"],"is_multi_select":false},
+			{"question":"Which features do you need?","options":["Auth","Search","Cache"],"is_multi_select":true}
+		]}`),
+	}
+	view := parseToolCall(call)
+	if len(view.Questions) != 2 {
+		t.Fatalf("questions = %+v, want two", view.Questions)
+	}
+	first, second := view.Questions[0], view.Questions[1]
+	if first.Question != "Which database should we use?" || first.Multiple ||
+		len(first.Options) != 3 || first.Options[1] != "SQLite" {
+		t.Errorf("first question = %+v", first)
+	}
+	if second.Question != "Which features do you need?" || !second.Multiple ||
+		len(second.Options) != 3 || second.Options[2] != "Cache" {
+		t.Errorf("second question = %+v", second)
+	}
+	if view.Detail != "" {
+		t.Errorf("detail = %q, want questions to replace the rawInput JSON", view.Detail)
+	}
+	if !toolHasBody(&Message{ToolQuestions: view.Questions, Status: "completed"}) {
+		t.Error("an ask_question card with parsed questions has no body")
+	}
+
+	// Another tool's unrelated questions field keeps the generic fallback.
+	other := parseToolCall(session.ToolCall{
+		Title: "MCP server", Kind: "other",
+		RawInput: json.RawMessage(`{"questions":[{"question":"not agy"}]}`),
+	})
+	if len(other.Questions) != 0 || other.Detail == "" {
+		t.Errorf("unrelated questions field = %+v, want raw fallback", other)
+	}
+}
+
+// An ask_question answer update must attach to the tool message and survive
+// later status-only updates.
+func TestApplyAskQuestionPresentation(t *testing.T) {
+	message := &Message{Title: "Run ask_question", ToolKind: "other"}
+	applyToolPresentation(message, session.ToolCall{
+		ToolCallID: "q1", Name: "ask_question", Title: "Run ask_question", Kind: "other",
+		Status:   "in_progress",
+		RawInput: json.RawMessage(`{"questions":[{"question":"Which database should we use?","options":["SQLite","MySQL"],"is_multi_select":false}]}`),
+	})
+	if len(message.ToolQuestions) != 1 || message.Detail != "" {
+		t.Fatalf("question presentation = %+v", message)
+	}
+	message.ToolQuestionAnswer = &ToolQuestionAnswer{Replies: []ToolQuestionReply{{Selected: []string{"SQLite"}}}}
+	applyToolPresentation(message, session.ToolCall{Status: "completed"})
+	if len(message.ToolQuestions) != 1 || message.ToolQuestionAnswer == nil {
+		t.Errorf("status-only update cleared question presentation: %+v", message)
+	}
+}
+
 // The presentation step must move a diff out of rawInput JSON and keep later
 // status-only updates from clearing it again.
 func TestApplyToolPresentationMovesDiffIntoCard(t *testing.T) {

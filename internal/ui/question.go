@@ -118,6 +118,10 @@ func (a *App) questionPanel(c *mui.Context, chat *Chat) {
 	if !a.PermissionOpen || p == nil || p.Chat != chat {
 		return
 	}
+	if p.Elicitation != nil {
+		a.elicitationPanel(c, p)
+		return
+	}
 	question, ok := parseAskQuestion(p.Request)
 	if !ok {
 		return

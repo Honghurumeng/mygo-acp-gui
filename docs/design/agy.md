@@ -52,6 +52,9 @@ Google Antigravity CLI（`agy`）支持 ACP。`agy acp` 是一个 ACP v1 server
 要点：
 
 - `agentCapabilities` 没有 `fs` / `terminal`，与本应用 `fs: false`、`terminal: false` 的铁律兼容。
+- 本应用在 `initialize` 额外声明 `clientCapabilities.elicitation = {"form":{}}`（ACP v1 稳定的
+  form elicitation 能力）。agy 只有看到它才会把 `ask_question` 走 `elicitation/create`；
+  不声明时 agy 会退回一条纯文本 `agent_message_chunk`（编号选项列表）并结束回合。
 - `loadSession: true` + `sessionCapabilities.load`：休眠/唤醒和存档会话走通用 `session/load`
   路径；实测在新进程里 `session/load` 会先重放 `user_message_chunk` / `agent_message_chunk`
   再返回，和 pi / OpenCode 一样由 `resetConversation` + `replaying` 处理。
@@ -347,6 +350,84 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
   实测未发过 prompt 的会话不会立刻出现在列表里；跑过一轮后即可列出，并按现有
   `syncSavedSessionsOnce` 合并进侧栏存档（只保留已添加的 workspace）。
 
+## ask_question 与提问表单（elicitation/create）
+
+agy 的内置 `ask_question` 工具让模型一次询问 1–N 道选择题（`questions[]` 的
+`question` / `options[]` / 可选的 `is_multi_select`）。在 ACP 上它由两部分组成：
+
+1. `session/update`：先发 `tool_call`（`name: "ask_question"`、`kind: "other"`、
+   `title: "Run ask_question"`、`status: "in_progress"`），随后 `tool_call_update`
+   变为 `pending`；`rawInput.questions` 是原始问题数组。
+2. agent → client 请求 `elicitation/create`：
+
+```json
+{"sessionId":"…","toolCallId":"…","mode":"form","message":"The agent has a question.",
+ "requestedSchema":{"type":"object","properties":{
+   "q1":{"type":"string","title":"Which database should we use?","oneOf":[
+      {"const":"1","title":"(Recommended) PostgreSQL"},
+      {"const":"2","title":"SQLite"},
+      {"const":"3","title":"MySQL"}]},
+   "q1_other":{"type":"string","title":"Other",
+      "description":"Optional free-form answer to: Which database should we use?"}}}}
+```
+
+- 单选题为 `type: "string"` + `oneOf`；多选题为 `type: "array"` +
+  `items.anyOf`（选项的 `const` 是编号字符串，`title` 是展示文案）。
+- 每道题附带 `qN_other`（`type: "string"`）作为自由输入的 “Other”，即使不选任何预置
+  选项也可以只填它。
+- 客户端 `accept` 时回 `{"action":"accept","content":{...}}`：单选 `q1` 回 `const`
+  （如 `"2"`），多选 `q2` 回 `const` 数组（如 `["1","3"]`），自由输入回
+  `q1_other` / `q2_other`。agy 会把它们拼成工具结果（`A1: SQLite`、
+  `A2: Auth, Cache`），同时把 `tool_call_update` 推到 `completed` 并继续同一回合。
+- 返回 `{"action":"cancel"}` 或 `{"action":"decline"}`（以及空的 `content`）都等价于
+  用户跳过，agy 把结果记为 `User Skipped` 并让模型继续处理，不会卡住回合。
+- 该请求与 `session/request_permission` 共用 `session.handleRequest`，由
+  `session.Config.OnElicitation` 回调阻塞等待 `acp.ElicitationResult`；共享进程按
+  `sessionId` 路由到所属视图。`internal/acp/elicitation.go` 定义能力、参数与结果。
+
+UI 在 composer 上方显示与输入框同宽的提问面板（`internal/ui/elicitquestion.go`）：
+
+- 同时展示本次请求的所有题目：单选行是 radio，多选行是 checkbox；每题都有
+  `Other` 自由输入框（`mui.TextInput`，Enter 可在答完所有题时提交）。
+- 单选点击会切换并清空该题的 Other 文本；在单选的 Other 输入文字会取消已选选项；
+  多选可同时保留选中的选项与 Other 文本（agy 会把两者拼在一起）。
+- 页脚提示 + `Skip`（回 `cancel`）+ `Send answer`（所有题都至少有一个选项或非空
+  Other 时才可用）。点击选项不会像 Command Code 那样立即发送，而是等统一提交。
+- 面板值保存在 `permissionPrompt` 内（仅 UI 线程），切换会话/再次显示时保留草稿；
+  文本输入框聚焦时 composer 不再把焦点抢回输入框（`App.questionInputFocused`）。
+- 队列、后台会话闪烁、Dock 角标与取消逻辑沿用权限请求的共享队列；自动确认开关
+  **永不**自动回答 elicitation / `ask_question`。提问通知标题为 `Agent question`
+  （中文「Agent 提问」），正文第一道题，Webhook 仍按权限请求事件发送。
+- 无法识别的 form schema（非上述选择题形状或 `mode != "form"`）显示兜底面板，仅展示
+  `message` 和 `Skip`，不会把传输 JSON 当表单作答。
+
+`scripts/fake-agent.mjs` 的 `/agy-question`（单题）和 `/agy-question-multi`（单选 + 多选）
+复刻该 shape；`internal/ui/elicitquestion_test.go` 覆盖解析、选项/多选/多题、Other
+自由输入与焦点、`Skip`、自动确认不跳过、通知标题、换行布局，`internal/session`
+的 `TestFakeAgentElicitation` 验证回调收到请求并返回答案。
+
+### 工具卡片与 agy 的会话记录
+
+- **工具卡片**：`ask_question` 的 ACP `tool_call` 仍是 `kind: "other"`、标题
+  `Run ask_question`、`rawInput.questions`，但对话流里的工具卡片改为专用
+  `ask_question` 形态（`internal/ui/toolcards.go`）：折叠 header 显示 `Question`、首题、
+  多题数量与 `Answer: …` 回复摘要，展开后逐题显示问题、`Answer` 行（选中标签 + 自由输入的
+  `Other`；跳过显示 `Skipped`；未回答显示 `Waiting for your answer…` 或
+  `No answer recorded.`），不再显示 rawInput JSON。回复在 `Send answer` / `Skip` 时按
+  `toolCallId` 写入 `sessions.json` 的 `Session.AskQuestions`（`archive.AskQuestion` /
+  `QuestionAnswer`），供 `session/load` 回放时恢复。
+- **agy 自己会保存吗**：会。2026-12-22 用本机 `agy 1.6.1` + 本地 Gemini mock（不访问 Google、
+  不花额度）实测：用户回答后 agy 把 `A1: SQLite, Custom DB` 作为 `ask_question` 工具的
+  `functionResponse.response.output` 回给模型（下一轮请求可见），并写进自己的
+  `~/.gemini/antigravity-cli/conversations/<id>.db`（`steps` 里保留 `AskQuestion` 的
+  questions 与 `A1: …` 结果）；所以 agy 的会话记录与模型上下文都包含问题和回复。
+- **但 ACP `session/load` 不会重放回复**：同一次实测中，重新 `session/load` 只收到
+  `tool_call`（`rawInput.questions`、`status: "completed"`），`rawOutput` / `content` 为空，
+  没有 `tool_call_update` 带答案。因此本应用把回复额外存进本地 `sessions.json` 的
+  `askQuestions`（`toolCallId` + 每题 `selected` 标签 / `other` 文本 / `skipped`）；回放
+  `tool_call` 时按 `toolCallId` 恢复卡片作答。删除/迁移数据目录后，旧会话卡片只能显示问题
+  和 `No answer recorded.`，不会伪造回复。
+
 ## 进程与清理
 
 - 本应用给每个会话启动独立的 `agy acp`（`SharedProcess` 未设置），并沿用
@@ -359,7 +440,7 @@ agy 的 gateway 只认 Gemini 一种线格式：`GET <root>/v1beta/models` 与
 - 不向 `agy` 传 `--dangerously-skip-permissions`、`--sandbox`、`--mode` 等会话级参数：
   模式走 ACP `set_mode`，权限走 ACP `session/request_permission`，保持和用户 CLI 设置一致。
   权限弹窗与通知优先使用 `toolCall.rawInput.toolSummary` 作为主标题，工具 `title` 降为次行，完整入参仍在 JSON 块中。
-  选中 Antigravity 时，输入框操作行在模式 chip 旁显示「自动确认 / Auto-approve」开关（选择记入 `lastSelections.agy.autoApprove`；OpenCode 与 Command Code 也提供同一开关，见 [opencode.md](opencode.md#权限与自动确认)、[command-code.md](command-code.md#权限与自动确认)）；开启后由客户端自动选择 `allow_once`（缺省时退回其它 `allow` 选项）应答权限请求，不弹窗、不发通知，但永不自动跳过 `ask_user_question` 或无允许选项的请求；关闭后立即恢复手动确认。
+  选中 Antigravity 时，输入框操作行在模式 chip 旁显示「自动确认 / Auto-approve」开关（选择记入 `lastSelections.agy.autoApprove`；OpenCode 与 Command Code 也提供同一开关，见 [opencode.md](opencode.md#权限与自动确认)、[command-code.md](command-code.md#权限与自动确认)）；开启后由客户端自动选择 `allow_once`（缺省时退回其它 `allow` 选项）应答权限请求，不弹窗、不发通知，但永不自动跳过 `ask_user_question`、Antigravity `ask_question`（`elicitation/create`）或无允许选项的请求；关闭后立即恢复手动确认。
   `--env-file` 是唯一可能附加的参数，且只在供应商开启、env 文件存在、构建支持时才用。
 
 ## 版本与更新
@@ -553,7 +634,13 @@ printf '%s\n' \
     `{"thinkingLevel":"HIGH"}`，不能残留 `thinkingBudget`；切回 **Use agy's setting** 后请求应
     与 agy 原文一致（可带 `thinkingBudget: 0`）。
 19. 连发两轮：第二轮请求的 `messages` 里 assistant 只有答案正文，思考文本不重复进入上下文。
-20. 模型行填 **Context window** `128000`、**Max output** `4096` → 保存 → 新建会话：
+20. 让 agy 调用 `ask_question`（例如问「Which database should we use?」）：composer 上方出现
+    选项和 Other 输入；选选项或输入自由答案后 agent 收到回答并继续；`Skip` 让 agent 看到
+    `User Skipped`；多选/多题可一次性提交；开启「自动确认」时仍需手动回答。回答后对话流里的
+    `ask_question` 工具卡片显示题目与所选/输入的回复（跳过显示 `Skipped`），不再显示 rawInput
+    JSON；切换到其它会话再切回、或重启应用后打开该历史会话，卡片仍显示题目和回复（来自
+    `sessions.json` 的 `askQuestions`）。
+21. 模型行填 **Context window** `128000`、**Max output** `4096` → 保存 → 新建会话：
     新会话的 `usage_update.size` 为 `128000`，发消息时上游请求的
     `generationConfig.maxOutputTokens` 为 `4096`（OpenAI/Anthropic 翻译后分别是
     `max_completion_tokens` / `max_tokens`）。修改 **Max output** 保存后，已连接会话下一轮

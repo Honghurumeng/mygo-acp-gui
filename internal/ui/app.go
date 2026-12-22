@@ -152,6 +152,11 @@ type Message struct {
 	ToolLimit   int
 	ToolPattern string
 	ToolURL     string
+	// ToolQuestions and ToolQuestionAnswer hold one ask_question exchange:
+	// the questions parsed from rawInput and the user's reply, which is kept
+	// in the local archive because ACP session/load does not replay replies.
+	ToolQuestions      []ToolQuestion
+	ToolQuestionAnswer *ToolQuestionAnswer
 	// ToolStart and ToolEnd bracket a call's runtime for its header.
 	ToolStart time.Time
 	ToolEnd   time.Time
@@ -582,6 +587,9 @@ type App struct {
 	Permission      *permissionPrompt
 	PermissionOpen  bool
 	permissionQueue []*permissionPrompt
+	// questionInputFocused keeps the composer from stealing focus back while
+	// the user types into an elicitation "Other" field above it.
+	questionInputFocused bool
 
 	MD markdown.Options
 	// ViewerMD renders Markdown previews in the floating viewer card with the
@@ -2429,11 +2437,15 @@ func applyToolPresentation(message *Message, call session.ToolCall) {
 		message.ToolImages = view.Images
 		message.toolImageCache = nil
 	}
+	if len(view.Questions) > 0 && !toolQuestionsEqual(message.ToolQuestions, view.Questions) {
+		message.ToolQuestions = view.Questions
+	}
 	switch {
 	case view.Detail != "":
 		message.Detail = view.Detail
-	case len(view.Diffs) > 0:
-		// The diff replaces the rawInput JSON the first update showed.
+	case len(view.Diffs) > 0 || len(view.Questions) > 0:
+		// The diff or question card replaces the rawInput JSON the first
+		// update showed.
 		message.Detail = ""
 	}
 	if message.ToolStart.IsZero() {

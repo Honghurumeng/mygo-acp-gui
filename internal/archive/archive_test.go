@@ -71,6 +71,53 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAskQuestionsRoundTripAndClean(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	data := `{"version":1,"sessions":[{"agentId":"agy","sessionId":"s1","show":true,"askQuestions":[
+		{"toolCallId":" q1 ","answers":[{"selected":[" SQLite ","SQLite",""],"other":" Custom DB "}]},
+		{"toolCallId":"q2","skipped":true,"answers":[{"other":"ignored"}]},
+		{"toolCallId":"q3","answers":[]},
+		{"toolCallId":"q1","skipped":true},
+		{"toolCallId":"","skipped":true}
+	]}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := Open(path)
+	file, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := file.Sessions[0].AskQuestions
+	if len(got) != 2 {
+		t.Fatalf("ask questions = %+v, want two cleaned entries", got)
+	}
+	if got[0].ToolCallID != "q1" || got[0].Skipped || len(got[0].Answers) != 1 {
+		t.Fatalf("first ask question = %+v", got[0])
+	}
+	if labels := got[0].Answers[0].Selected; len(labels) != 1 || labels[0] != "SQLite" {
+		t.Errorf("selected labels = %+v, want one cleaned SQLite", labels)
+	}
+	if got[0].Answers[0].Other != "Custom DB" {
+		t.Errorf("other = %q, want Custom DB", got[0].Answers[0].Other)
+	}
+	if got[1].ToolCallID != "q2" || !got[1].Skipped || got[1].Answers != nil {
+		t.Errorf("skipped ask question = %+v", got[1])
+	}
+	if err := store.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.Sessions[0].AskQuestions) != 2 ||
+		reloaded.Sessions[0].AskQuestions[0].Answers[0].Other != "Custom DB" ||
+		!reloaded.Sessions[0].AskQuestions[1].Skipped {
+		t.Errorf("reloaded ask questions = %+v", reloaded.Sessions[0].AskQuestions)
+	}
+}
+
 func TestLoadMissingFileIsEmpty(t *testing.T) {
 	file, err := Open(filepath.Join(t.TempDir(), "missing.json")).Load()
 	if err != nil {

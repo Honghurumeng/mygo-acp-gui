@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,22 +26,47 @@ type ToolDiff struct {
 // DiffStats counts the lines a tool call added and removed.
 type DiffStats struct{ Added, Removed int }
 
+// ToolQuestion is one question from an Antigravity ask_question tool call.
+// Options are the labels the agent offered; Multiple marks a multi-select
+// question.
+type ToolQuestion struct {
+	Question string
+	Options  []string
+	Multiple bool
+}
+
+// ToolQuestionReply is the user's answer to one ToolQuestion: chosen option
+// labels and/or a free-form Other answer.
+type ToolQuestionReply struct {
+	Selected []string
+	Other    string
+}
+
+// ToolQuestionAnswer is the complete reply to one ask_question call. A nil
+// answer on a Message means no reply is known (still waiting, or history
+// from before the local archive recorded it).
+type ToolQuestionAnswer struct {
+	Replies []ToolQuestionReply
+	Skipped bool
+}
+
 // toolCallView is the structured form of one tool call. Fields the agent did
 // not send stay empty, and Detail keeps the flat text fallback so a call the
 // parser does not understand still shows everything it came with.
 type toolCallView struct {
-	Kind    string
-	Paths   []string
-	Diffs   []ToolDiff
-	Images  []ToolImage
-	Exit    *int
-	Cwd     string
-	Offset  int
-	Limit   int
-	Pattern string
-	URL     string
-	Text    string
-	Detail  string
+	Kind      string
+	Paths     []string
+	Diffs     []ToolDiff
+	Images    []ToolImage
+	Questions []ToolQuestion
+	Exit      *int
+	Cwd       string
+	Offset    int
+	Limit     int
+	Pattern   string
+	URL       string
+	Text      string
+	Detail    string
 }
 
 // parseToolCall reads the ACP fields of a tool call into the structured view
@@ -80,6 +106,7 @@ func parseToolCall(call session.ToolCall) toolCallView {
 		view.Diffs = toolRawInputDiffs(call)
 	}
 	view.Kind = inferToolKind(view.Kind, call, view.Diffs)
+	view.Questions = parseAskQuestionToolCall(call)
 	view.Images = images
 	if len(view.Images) == 0 {
 		view.Images = toolCallPathImages(view.Kind, view.Paths, input)
@@ -112,10 +139,90 @@ func parseToolCall(call session.ToolCall) toolCallView {
 	// A command's, read's or search's arguments are not its output: the title
 	// and header already name the target, so rawInput JSON would only add
 	// transport noise. Other tools keep it as their readable payload.
-	if view.Detail == "" && len(view.Diffs) == 0 && toolKeepsRawInput(view.Kind) {
+	if view.Detail == "" && len(view.Diffs) == 0 && len(view.Questions) == 0 && toolKeepsRawInput(view.Kind) {
 		view.Detail = compactJSON(call.RawInput)
 	}
 	return view
+}
+
+// parseAskQuestionToolCall reads Antigravity's ask_question rawInput
+// ({"questions":[{"question","options","is_multi_select"}]}). Only calls whose
+// tool name or title names ask_question are recognized, so another tool's
+// arbitrary questions field stays on its normal card.
+func parseAskQuestionToolCall(call session.ToolCall) []ToolQuestion {
+	if !isAskQuestionToolCall(call) {
+		return nil
+	}
+	var input struct {
+		Questions []struct {
+			Question string   `json:"question"`
+			Options  []string `json:"options"`
+			Multiple bool     `json:"is_multi_select"`
+		} `json:"questions"`
+	}
+	if len(call.RawInput) == 0 || json.Unmarshal(call.RawInput, &input) != nil {
+		return nil
+	}
+	out := make([]ToolQuestion, 0, len(input.Questions))
+	for _, item := range input.Questions {
+		question := strings.TrimSpace(item.Question)
+		if question == "" {
+			continue
+		}
+		options := make([]string, 0, len(item.Options))
+		for _, option := range item.Options {
+			if option = strings.TrimSpace(option); option != "" {
+				options = append(options, option)
+			}
+		}
+		out = append(out, ToolQuestion{
+			Question: question,
+			Options:  options,
+			Multiple: item.Multiple,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func isAskQuestionToolCall(call session.ToolCall) bool {
+	if strings.EqualFold(strings.TrimSpace(call.Name), "ask_question") {
+		return true
+	}
+	title := strings.ToLower(strings.TrimSpace(call.Title))
+	return title == "ask_question" || title == "run ask_question" ||
+		strings.HasPrefix(title, "ask_question ")
+}
+
+func toolQuestionsEqual(left, right []ToolQuestion) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i].Question != right[i].Question || left[i].Multiple != right[i].Multiple ||
+			!slices.Equal(left[i].Options, right[i].Options) {
+			return false
+		}
+	}
+	return true
+}
+
+// toolQuestionReplyText renders one reply as the labels and/or Other text the
+// user actually chose, joined the way Antigravity joins them in its tool
+// result (for example "Auth, Cache, Extra").
+func toolQuestionReplyText(reply ToolQuestionReply) string {
+	parts := make([]string, 0, len(reply.Selected)+1)
+	for _, selected := range reply.Selected {
+		if selected = strings.TrimSpace(selected); selected != "" {
+			parts = append(parts, selected)
+		}
+	}
+	if other := strings.TrimSpace(reply.Other); other != "" {
+		parts = append(parts, other)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // toolKeepsRawInput reports whether a kind's rawInput is the tool's readable
@@ -150,7 +257,8 @@ func toolHasBody(m *Message) bool {
 	if m == nil {
 		return false
 	}
-	return len(m.ToolDiffs) > 0 || len(m.ToolImages) > 0 || strings.TrimSpace(m.Detail) != ""
+	return len(m.ToolDiffs) > 0 || len(m.ToolImages) > 0 || len(m.ToolQuestions) > 0 ||
+		strings.TrimSpace(m.Detail) != ""
 }
 
 // toolContentBlock is the subset of an ACP tool call content block the cards

@@ -116,6 +116,70 @@ func TestToolCardBodyStopsAtMaxHeight(t *testing.T) {
 	}
 }
 
+// ask_question's card shows the questions and the user's reply (selected
+// labels and custom Other text) instead of rawInput JSON.
+func TestAskQuestionToolCardShowsQuestionAndAnswer(t *testing.T) {
+	app := New(Options{
+		Version:   "test",
+		Workspace: t.TempDir(),
+		Agents:    []agent.LaunchSpec{{ID: "fake", Name: "fake-agent"}},
+	})
+	t.Cleanup(func() {
+		app.Shutdown()
+		app.Flush()
+	})
+	chat := app.activeChat()
+	message := &Message{
+		ID: app.nextID(), Role: RoleTool, Done: true,
+		Title: "Run ask_question", Status: "completed", ToolKind: "other",
+		ToolQuestions: []ToolQuestion{
+			{Question: "Which database should we use?", Options: []string{"PostgreSQL", "SQLite", "MySQL"}},
+			{Question: "Which features do you need?", Options: []string{"Auth", "Search", "Cache"}, Multiple: true},
+		},
+		ToolQuestionAnswer: &ToolQuestionAnswer{Replies: []ToolQuestionReply{
+			{Selected: []string{"SQLite"}, Other: "Custom DB"},
+			{Selected: []string{"Auth", "Cache"}, Other: "Extra"},
+		}},
+	}
+	chat.Messages = append(chat.Messages, message)
+	tt := mui.NewTester(app.View, 1060, 900)
+	tt.Frame()
+
+	if !tt.HasText("Question") || !tt.HasText("Which database should we use?") {
+		t.Fatalf("question header missing; texts: %q", tt.Texts())
+	}
+	if !tt.HasText("2 questions") || !tt.HasText("Answer: SQLite, Custom DB · Auth, Cache, Extra") {
+		t.Fatalf("question header missing count or answer; texts: %q", tt.Texts())
+	}
+	if tt.HasText("2. Which features do you need?") {
+		t.Fatalf("question body shown before expanding; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Toggle tool output: Run ask_question"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("2. Which features do you need?") || !tt.HasText("Auth, Cache, Extra") {
+		t.Fatalf("question body missing after expanding; texts: %q", tt.Texts())
+	}
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), `"questions"`) {
+		t.Errorf("rawInput JSON leaked into the question card; texts: %q", tt.Texts())
+	}
+
+	// Pending questions say they are waiting; a skipped reply says so.
+	message.ToolQuestionAnswer = nil
+	message.Status = "in_progress"
+	tt.Frame()
+	if !tt.HasText("Waiting for your answer…") {
+		t.Errorf("pending question has no waiting hint; texts: %q", tt.Texts())
+	}
+	message.ToolQuestionAnswer = &ToolQuestionAnswer{Skipped: true}
+	message.Status = "completed"
+	tt.Frame()
+	if !tt.HasText("Skipped") {
+		t.Errorf("skipped question is not labelled; texts: %q", tt.Texts())
+	}
+}
+
 // Tool cards, errors, notices and turn summaries keep the reply measure: on a
 // wide window they stop at chatMaxWidth instead of stretching across the list.
 func TestConversationRowsShareMaxWidth(t *testing.T) {

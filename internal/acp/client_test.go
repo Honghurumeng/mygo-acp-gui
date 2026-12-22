@@ -169,6 +169,12 @@ func TestCall(t *testing.T) {
 	if !bytes.Contains(req.Params, []byte(`"opencode/child-session-updates":true`)) {
 		t.Errorf("initialize did not opt into OpenCode child updates: %s", req.Params)
 	}
+	if params.ClientCapabilities.Elicitation == nil || params.ClientCapabilities.Elicitation.Form == nil {
+		t.Errorf("client capabilities must advertise form elicitation: %+v", params.ClientCapabilities)
+	}
+	if !bytes.Contains(req.Params, []byte(`"elicitation":{"form":{}}`)) {
+		t.Errorf("initialize did not serialize elicitation capability: %s", req.Params)
+	}
 
 	peer.writeJSON(struct {
 		JSONRPC string          `json:"jsonrpc"`

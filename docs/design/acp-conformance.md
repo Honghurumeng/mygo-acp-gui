@@ -7,7 +7,7 @@
 | 类别 | 现状 |
 | --- | --- |
 | 基础 ACP v1 链路 | 合规：`initialize`、`session/new`、`session/prompt`、`session/cancel`、`session/update`、`session/request_permission` |
-| 客户端能力 | `fs: false` / `terminal: false` 合规；`subagents` 属于 v1 draft，且默认发送；OpenCode child 通道由 `clientCapabilities._meta` 私有标志启用 |
+| 客户端能力 | `fs: false` / `terminal: false` 合规；`elicitation.form` 按稳定 v1 声明并处理 `elicitation/create`；`subagents` 属于 v1 draft，且默认发送；OpenCode child 通道由 `clientCapabilities._meta` 私有标志启用 |
 | 子代理语义 | ACP draft 部分实现；OpenCode 私有 child 通道已启用完整文本/工具/状态；仍缺 `session_message_chunk`、upsert、`null` 清除、idle 语义 |
 | pi-acp 状态/回放/会话控制 | `_meta.piAcp.*` 与 `piAcp/session/*` 都是 fork 私有扩展，不是 ACP 标准 |
 | 旧 codex-acp | `subagent_spawned` / `subagent_state_update` 是历史私有事件 |
@@ -20,9 +20,17 @@
 - `session/new` / `session/load` 使用绝对 `cwd`，始终发送 `mcpServers`（当前为空数组）。
 - `session/prompt` 使用 `text` / `image` 内容块；发送图片前检查 `promptCapabilities.image`。
 - `session/cancel` 作为 notification 发送；权限回执使用 `selected` + `optionId` 或 `cancelled`。
+- `elicitation/create`：客户端声明 `clientCapabilities.elicitation.form = {}`（不声明 url），
+  接受 `mode: "form"` 的 `requestedSchema`（`oneOf`/`anyOf`/`enum` 单多选 + `*_other` 文本），
+  回 `{"action":"accept","content":{…}}` 或 `{"action":"cancel"}`；未知表单回退到只显示
+  message 和 `Skip` 的兜底面板（仍回 `cancel`，不挂死请求）。Antigravity 的
+  `ask_question` 走这一稳定方法。注意 `session/load` 只重放 `tool_call` 的
+  `rawInput.questions`，不回放 elicitation 答案；GUI 把用户回复存进本地
+  `sessions.json` 的 `askQuestions` 并在回放时按 `toolCallId` 恢复。
 - JSON-RPC 错误保留 `code` / `data`；`-32000` 按认证错误处理。
 - `session/update` 的稳定类型已覆盖：message/thought chunk、tool call、plan、`available_commands_update`、`current_mode_update`、`config_option_update`、`session_info_update`（标题非空时）、`usage_update`。
-- 未知 `sessionUpdate` 安静忽略；未知 agent → client 请求回 `-32601`。
+- 未知 `sessionUpdate` 安静忽略；`session/request_permission` / `elicitation/create` 之外的
+  未知 agent → client 请求回 `-32601`。
 
 ## 超出稳定 v1：子代理
 

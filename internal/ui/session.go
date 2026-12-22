@@ -583,6 +583,9 @@ func (a *App) connectChat(chat *Chat) {
 		cfg.OnPermission = func(ctx context.Context, req session.PermissionRequest) (acp.RequestPermissionResult, error) {
 			return a.askPermission(chat, ctx, req)
 		}
+		cfg.OnElicitation = func(ctx context.Context, req session.ElicitationRequest) (acp.ElicitationResult, error) {
+			return a.askElicitation(chat, ctx, req)
+		}
 		cfg.OnStderr = func(chunk string) {
 			a.appendAgentLog(spec.ID, []byte(chunk))
 		}
@@ -1581,6 +1584,11 @@ func (a *App) applyUpdate(chat *Chat, ev session.Event) {
 			a.addMessage(chat, msg)
 		}
 		applyToolPresentation(msg, call)
+		if msg.ToolQuestionAnswer == nil && len(msg.ToolQuestions) > 0 && call.ToolCallID != "" {
+			// session/load replays ask_question's rawInput questions but not
+			// the user's answer; restore it from the local archive.
+			msg.ToolQuestionAnswer = a.archivedAskQuestionReply(chat.Agent.ID, chat.Info.SessionID, call.ToolCallID)
+		}
 		if msg.Title == "" {
 			msg.Title = T("Tool call")
 		}

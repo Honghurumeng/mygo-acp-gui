@@ -29,6 +29,7 @@ func (a *App) composer(c *mui.Context) {
 		return
 	}
 	t := c.Theme()
+	a.questionInputFocused = false
 	c.Key("composer")
 	stack := mui.Column(c).Padding(0, 16, 12, 16)
 	stack.Children(func() {
@@ -135,7 +136,7 @@ func (a *App) composer(c *mui.Context) {
 			// popovers or a panel above it gives the keyboard focus to what
 			// was pressed, and the caret leaves the input. Give it back, so
 			// using the composer's controls never breaks typing.
-			if chat.canType() && stack.PressedInside() && !input.Focused() {
+			if chat.canType() && stack.PressedInside() && !input.Focused() && !a.questionInputFocused {
 				input.Focus()
 			}
 			if input.Focused() {
