@@ -715,14 +715,17 @@ type App struct {
 	UsageGroupNotice   string
 	// UsageNotice is the last settings write problem, shown under the panel.
 	UsageNotice string
-	// Subscriptions holds the saved OpenCode Go and Command Code API keys;
-	// SubscriptionDrafts are the panel's editable inputs. Usage snapshots and
-	// notices are transient per-provider state held in memory only.
-	Subscriptions      settings.Subscriptions
-	SubscriptionDrafts settings.Subscriptions
-	SubscriptionOpen   bool
-	OpenCodeGoSub      subscriptionState
-	CommandCodeSub     subscriptionState
+	// Subscriptions holds the saved OpenCode Go and Command Code API keys.
+	// SubscriptionKeyDrafts are the editable inputs in the subscription
+	// settings panel; snapshots and notices are transient per-key state held
+	// in memory only. SubscriptionOpen is the usage panel and
+	// SubscriptionSettingsOpen its separate key editor, mirroring Usage.
+	Subscriptions            settings.Subscriptions
+	SubscriptionKeyDrafts    subscriptionKeyDrafts
+	SubscriptionOpen         bool
+	SubscriptionSettingsOpen bool
+	SubscriptionStates       map[string]*subscriptionState
+	SubscriptionNotice       string
 	// fetchSubscription queries one provider's usage. Nil uses
 	// subscriptions.Fetch; tests replace it to stay offline.
 	fetchSubscription func(context.Context, string, string) (subscriptions.Snapshot, error)
@@ -958,7 +961,6 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.OneOff = file.OneOff.Normalize()
 	a.loadOneOffDraft()
 	a.Subscriptions = file.Subscriptions.Normalize()
-	a.SubscriptionDrafts = a.Subscriptions
 	a.QuickMessages = file.QuickMessages
 	a.QuickMessageEditorHeight = normalizeQuickMessageEditorHeight(file.QuickMessageEditorHeight)
 	for _, workspace := range file.Workspaces {

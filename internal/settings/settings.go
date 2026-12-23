@@ -84,20 +84,62 @@ type Paths struct {
 type OneOff = oneshot.Config
 
 // Subscriptions holds the API keys used by the sidebar's subscription panel.
-// They are optional and stored only in the mode-0600 settings file; an empty
-// field means that provider has no key configured.
+// Each provider may have several keys, because one user can own multiple
+// subscriptions of the same plan. Keys are optional and stored only in the
+// mode-0600 settings file; an empty list means no key is configured for that
+// provider.
 type Subscriptions struct {
-	OpenCodeGoKey  string `json:"openCodeGoKey,omitempty"`
-	CommandCodeKey string `json:"commandCodeKey,omitempty"`
+	OpenCodeGoKeys  []string `json:"openCodeGoKeys,omitempty"`
+	CommandCodeKeys []string `json:"commandCodeKeys,omitempty"`
 }
 
-// Normalize trims both keys. Validation of the key's characters happens in
-// the subscription panel, which reports the problem before saving.
+// UnmarshalJSON accepts both the current list fields and the single-key
+// fields written by older versions, so saved keys survive the upgrade.
+func (s *Subscriptions) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		OpenCodeGoKeys  []string `json:"openCodeGoKeys"`
+		CommandCodeKeys []string `json:"commandCodeKeys"`
+		OpenCodeGoKey   string   `json:"openCodeGoKey"`
+		CommandCodeKey  string   `json:"commandCodeKey"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	openCode := append([]string(nil), raw.OpenCodeGoKeys...)
+	if strings.TrimSpace(raw.OpenCodeGoKey) != "" {
+		openCode = append([]string{raw.OpenCodeGoKey}, openCode...)
+	}
+	command := append([]string(nil), raw.CommandCodeKeys...)
+	if strings.TrimSpace(raw.CommandCodeKey) != "" {
+		command = append([]string{raw.CommandCodeKey}, command...)
+	}
+	s.OpenCodeGoKeys = openCode
+	s.CommandCodeKeys = command
+	return nil
+}
+
+// Normalize trims every key, drops blank entries and removes duplicates while
+// keeping the saved order. Validation of a key's characters happens in the
+// subscription panel, which reports the problem before saving.
 func (s Subscriptions) Normalize() Subscriptions {
 	return Subscriptions{
-		OpenCodeGoKey:  strings.TrimSpace(s.OpenCodeGoKey),
-		CommandCodeKey: strings.TrimSpace(s.CommandCodeKey),
+		OpenCodeGoKeys:  normalizeSubscriptionKeys(s.OpenCodeGoKeys),
+		CommandCodeKeys: normalizeSubscriptionKeys(s.CommandCodeKeys),
 	}
+}
+
+func normalizeSubscriptionKeys(keys []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
 }
 
 // QuickMessage is one reusable prompt offered by the composer's quick message

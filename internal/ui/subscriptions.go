@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,8 +14,16 @@ import (
 	"github.com/reed/acp-gui/internal/subscriptions"
 )
 
-// subscriptionState is one provider's transient panel state. Only the key is
-// persisted (in settings.json); usage snapshots and notices live in memory.
+// subscriptionKeyDrafts holds the not-yet-saved inputs of the subscription
+// settings panel. Saved keys live in settings.json.
+type subscriptionKeyDrafts struct {
+	OpenCodeGo  string
+	CommandCode string
+}
+
+// subscriptionState is one saved key's transient panel state. The key itself
+// is persisted in settings.json; its usage snapshot and notices live in memory
+// only.
 type subscriptionState struct {
 	Busy        bool
 	HasSnapshot bool
@@ -24,125 +33,166 @@ type subscriptionState struct {
 	Cancel      context.CancelFunc
 }
 
-func (a *App) subscriptionStateFor(provider string) *subscriptionState {
-	if provider == subscriptions.ProviderOpenCodeGo {
-		return &a.OpenCodeGoSub
-	}
-	return &a.CommandCodeSub
+var subscriptionProviders = []string{subscriptions.ProviderOpenCodeGo, subscriptions.ProviderCommandCode}
+
+func subscriptionStateID(provider, key string) string {
+	return provider + "\x00" + key
 }
 
-func (a *App) subscriptionDraftFor(provider string) *string {
-	if provider == subscriptions.ProviderOpenCodeGo {
-		return &a.SubscriptionDrafts.OpenCodeGoKey
+func (a *App) subscriptionStateFor(provider, key string) *subscriptionState {
+	if a.SubscriptionStates == nil {
+		a.SubscriptionStates = make(map[string]*subscriptionState)
 	}
-	return &a.SubscriptionDrafts.CommandCodeKey
+	id := subscriptionStateID(provider, key)
+	state := a.SubscriptionStates[id]
+	if state == nil {
+		state = &subscriptionState{}
+		a.SubscriptionStates[id] = state
+	}
+	return state
 }
 
-func (a *App) subscriptionSavedKey(provider string) string {
+func (a *App) subscriptionKeys(provider string) []string {
 	saved := a.Subscriptions.Normalize()
 	if provider == subscriptions.ProviderOpenCodeGo {
-		return saved.OpenCodeGoKey
+		return saved.OpenCodeGoKeys
 	}
-	return saved.CommandCodeKey
+	return saved.CommandCodeKeys
 }
 
-func (a *App) setSubscriptionSavedKey(provider, key string) {
+func (a *App) setSubscriptionKeys(provider string, keys []string) {
 	if provider == subscriptions.ProviderOpenCodeGo {
-		a.Subscriptions.OpenCodeGoKey = key
+		a.Subscriptions.OpenCodeGoKeys = keys
 	} else {
-		a.Subscriptions.CommandCodeKey = key
+		a.Subscriptions.CommandCodeKeys = keys
 	}
 	a.Subscriptions = a.Subscriptions.Normalize()
 }
 
+func (a *App) subscriptionKeyDraftFor(provider string) *string {
+	if provider == subscriptions.ProviderOpenCodeGo {
+		return &a.SubscriptionKeyDrafts.OpenCodeGo
+	}
+	return &a.SubscriptionKeyDrafts.CommandCode
+}
+
 func (a *App) openSubscriptions() {
-	a.SubscriptionDrafts = a.Subscriptions.Normalize()
 	a.SubscriptionOpen = true
-	for _, provider := range []string{subscriptions.ProviderOpenCodeGo, subscriptions.ProviderCommandCode} {
-		state := a.subscriptionStateFor(provider)
-		state.Notice = ""
-		if a.subscriptionSavedKey(provider) == "" {
-			// Clear a previous key's result so a reopened empty card never
-			// shows an old provider's numbers.
-			state.Version++
-			if state.Cancel != nil {
-				state.Cancel()
-				state.Cancel = nil
-			}
-			state.Busy = false
-			state.HasSnapshot = false
-			state.Snapshot = subscriptions.Snapshot{}
-			continue
+	a.SubscriptionSettingsOpen = false
+	a.SubscriptionNotice = ""
+	a.SubscriptionKeyDrafts = subscriptionKeyDrafts{}
+	a.pruneSubscriptionStates()
+	for _, provider := range subscriptionProviders {
+		for _, key := range a.subscriptionKeys(provider) {
+			a.refreshSubscription(provider, key)
 		}
-		a.refreshSubscription(provider)
 	}
 }
 
-func (a *App) saveSubscriptionKey(provider string) {
-	state := a.subscriptionStateFor(provider)
-	draft, err := subscriptions.ValidateKey(*a.subscriptionDraftFor(provider))
-	if err != nil {
-		if errors.Is(err, subscriptions.ErrMissingKey) {
-			a.clearSubscriptionKey(provider)
-			return
+func (a *App) openSubscriptionSettings() {
+	a.SubscriptionSettingsOpen = true
+	a.SubscriptionNotice = ""
+	a.SubscriptionKeyDrafts = subscriptionKeyDrafts{}
+}
+
+// pruneSubscriptionStates cancels and drops states whose key is no longer
+// configured, so removing or replacing a key never leaves an orphan request.
+func (a *App) pruneSubscriptionStates() {
+	valid := make(map[string]bool)
+	for _, provider := range subscriptionProviders {
+		for _, key := range a.subscriptionKeys(provider) {
+			valid[subscriptionStateID(provider, key)] = true
 		}
-		state.Notice = "⚠ " + T("The API key contains spaces or control characters.")
-		return
 	}
-	old := a.subscriptionSavedKey(provider)
-	if old != draft {
+	for id, state := range a.SubscriptionStates {
+		if valid[id] {
+			continue
+		}
 		state.Version++
 		if state.Cancel != nil {
 			state.Cancel()
 			state.Cancel = nil
 		}
-		state.Busy = false
-		state.HasSnapshot = false
-		state.Snapshot = subscriptions.Snapshot{}
+		delete(a.SubscriptionStates, id)
 	}
-	a.setSubscriptionSavedKey(provider, draft)
-	*a.subscriptionDraftFor(provider) = draft
-	if err := a.persistSettings(); err != nil {
-		a.setSubscriptionSavedKey(provider, old)
-		state.Notice = "⚠ " + Tf("Could not save subscription settings: %s", err.Error())
-		return
-	}
-	state.Notice = ""
-	a.refreshSubscription(provider)
 }
 
-func (a *App) clearSubscriptionKey(provider string) {
-	state := a.subscriptionStateFor(provider)
-	old := a.subscriptionSavedKey(provider)
+func (a *App) forgetSubscriptionState(provider, key string) {
+	id := subscriptionStateID(provider, key)
+	state := a.SubscriptionStates[id]
+	if state == nil {
+		return
+	}
 	state.Version++
 	if state.Cancel != nil {
 		state.Cancel()
 		state.Cancel = nil
 	}
-	state.Busy = false
-	state.HasSnapshot = false
-	state.Snapshot = subscriptions.Snapshot{}
-	state.Notice = ""
-	a.setSubscriptionSavedKey(provider, "")
-	*a.subscriptionDraftFor(provider) = ""
-	if err := a.persistSettings(); err != nil {
-		a.setSubscriptionSavedKey(provider, old)
-		*a.subscriptionDraftFor(provider) = old
-		state.Notice = "⚠ " + Tf("Could not save subscription settings: %s", err.Error())
+	delete(a.SubscriptionStates, id)
+}
+
+func (a *App) addSubscriptionKey(provider string) {
+	a.SubscriptionNotice = ""
+	draft := a.subscriptionKeyDraftFor(provider)
+	key, err := subscriptions.ValidateKey(*draft)
+	if err != nil {
+		if errors.Is(err, subscriptions.ErrMissingKey) {
+			a.SubscriptionNotice = "⚠ " + T("Enter an API key first.")
+		} else {
+			a.SubscriptionNotice = "⚠ " + T("The API key contains spaces or control characters.")
+		}
 		return
 	}
-	if old != "" {
-		state.Notice = T("Key cleared.")
+	keys := a.subscriptionKeys(provider)
+	if slices.Contains(keys, key) {
+		a.SubscriptionNotice = "⚠ " + T("This key is already configured.")
+		return
+	}
+	next := append(slices.Clone(keys), key)
+	old := slices.Clone(keys)
+	a.setSubscriptionKeys(provider, next)
+	if err := a.persistSettings(); err != nil {
+		a.setSubscriptionKeys(provider, old)
+		a.SubscriptionNotice = "⚠ " + Tf("Could not save subscription settings: %s", err.Error())
+		return
+	}
+	*draft = ""
+	a.SubscriptionNotice = T("Key added.")
+	a.refreshSubscription(provider, key)
+}
+
+func (a *App) removeSubscriptionKey(provider string, index int) {
+	keys := a.subscriptionKeys(provider)
+	if index < 0 || index >= len(keys) {
+		return
+	}
+	key := keys[index]
+	old := slices.Clone(keys)
+	next := append(slices.Clone(keys[:index]), keys[index+1:]...)
+	a.setSubscriptionKeys(provider, next)
+	if err := a.persistSettings(); err != nil {
+		a.setSubscriptionKeys(provider, old)
+		a.SubscriptionNotice = "⚠ " + Tf("Could not save subscription settings: %s", err.Error())
+		return
+	}
+	a.forgetSubscriptionState(provider, key)
+	a.SubscriptionNotice = T("Key removed.")
+}
+
+func (a *App) refreshAllSubscriptions() {
+	for _, provider := range subscriptionProviders {
+		for _, key := range a.subscriptionKeys(provider) {
+			a.refreshSubscription(provider, key)
+		}
 	}
 }
 
-func (a *App) refreshSubscription(provider string) {
+func (a *App) refreshSubscription(provider, key string) {
 	if a == nil || a.closed.Load() {
 		return
 	}
-	state := a.subscriptionStateFor(provider)
-	key, err := subscriptions.ValidateKey(a.subscriptionSavedKey(provider))
-	if err != nil {
+	state := a.subscriptionStateFor(provider, key)
+	if _, err := subscriptions.ValidateKey(key); err != nil {
 		if !errors.Is(err, subscriptions.ErrMissingKey) {
 			state.Notice = "⚠ " + T("The API key contains spaces or control characters.")
 		}
@@ -199,6 +249,10 @@ func subscriptionErrorText(err error) string {
 }
 
 func (a *App) subscriptionsDialog(c *mui.Context) {
+	if a.SubscriptionSettingsOpen {
+		a.subscriptionSettingsDialog(c)
+		return
+	}
 	if !a.SubscriptionOpen {
 		return
 	}
@@ -208,24 +262,33 @@ func (a *App) subscriptionsDialog(c *mui.Context) {
 	mui.Modal(c, &a.SubscriptionOpen, func() {
 		mui.Column(c).Gap(10).Width(min(float32(760), width-80)).
 			Height(min(float32(640), height-96)).Children(func() {
+			hasKeys := len(a.Subscriptions.Normalize().OpenCodeGoKeys) > 0 ||
+				len(a.Subscriptions.Normalize().CommandCodeKeys) > 0
 			mui.Row(c).Gap(8).AlignItems(mui.Center).Shrink(0).Children(func() {
 				mui.Text(c, T("Subscriptions")).FontSize(18).Bold().Grow(1)
+				refresh := quietButton(c, T("Refresh")).Label(T("Refresh subscriptions"))
+				refresh.Disabled(!hasKeys)
+				if refresh.Clicked() {
+					a.refreshAllSubscriptions()
+				}
+				settings := quietButtonBase(c, T("Subscription settings")).Gap(4)
+				settings.Children(func() {
+					mui.Icon(c, settingsIcon).Size(13, 13)
+					mui.Text(c, T("Settings")).FontSize(11)
+				})
+				if settings.Clicked() {
+					a.openSubscriptionSettings()
+				}
 				if primaryButton(c, T("Close")).Clicked() {
 					a.SubscriptionOpen = false
 				}
 			})
-			mutedText(c, T("Enter an OpenCode Go key and a Command Code key to view each subscription's usage and expiration. Keys are stored in settings.json (mode 0600) and sent only to the matching provider."), 10)
+			mutedText(c, T("Configure one or more OpenCode Go and Command Code API keys in subscription settings to view each subscription's usage and expiration. Each key is queried separately. Keys are stored in settings.json (mode 0600) and sent only to the matching provider."), 10)
 			mui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				mui.Column(c).Gap(12).FillWidth().Children(func() {
-					a.subscriptionCard(c, subscriptions.ProviderOpenCodeGo, "OpenCode Go",
-						T("OpenCode Go API key"),
-						T("API key from OpenCode Console"),
-						T("The key is stored in settings.json (mode 0600), used only for this usage query and sent only to opencode.ai."),
+					a.subscriptionProviderSection(c, subscriptions.ProviderOpenCodeGo, "OpenCode Go",
 						T("Shows the rolling, weekly and monthly usage windows with their reset times."))
-					a.subscriptionCard(c, subscriptions.ProviderCommandCode, "Command Code",
-						T("Command Code API key"),
-						T("API key from Command Code"),
-						T("The key is stored in settings.json (mode 0600), used only for this usage query and sent only to api.commandcode.ai."),
+					a.subscriptionProviderSection(c, subscriptions.ProviderCommandCode, "Command Code",
 						T("Shows the subscription plan, credits used, 5-hour and weekly limits, and the period end."))
 				})
 			})
@@ -237,52 +300,39 @@ func (a *App) subscriptionsDialog(c *mui.Context) {
 	})
 }
 
-func (a *App) subscriptionCard(c *mui.Context, provider, title, keyLabel, placeholder, help, description string) {
-	t := c.Theme()
-	state := a.subscriptionStateFor(provider)
-	mui.Column(c).Key("subscription:"+provider).Gap(8).FillWidth().Padding(12).
-		Radius(10).Border(1, t.Border).Background(t.Surface).Children(func() {
-		mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
-			mui.Text(c, title).FontSize(14).Bold().Grow(1)
-			if a.subscriptionSavedKey(provider) != "" {
-				mutedText(c, T("Key saved"), 9)
-			} else {
-				mutedText(c, T("No key configured"), 9)
-			}
-		})
+func (a *App) subscriptionProviderSection(c *mui.Context, provider, title, description string) {
+	keys := a.subscriptionKeys(provider)
+	mui.Column(c).Key("subscription-provider:" + provider).Gap(8).FillWidth().Children(func() {
+		mui.Text(c, title).FontSize(13).Bold()
 		mutedText(c, description, 10)
-		mui.Column(c).Gap(4).Children(func() {
-			settingsHeading(c, keyLabel, help)
-			mui.TextInput(c, a.subscriptionDraftFor(provider)).
-				Label(keyLabel).
-				Placeholder(placeholder).
-				Password()
-		})
-		mui.Row(c).Gap(8).Wrap().AlignItems(mui.Center).Children(func() {
-			save := primaryButton(c, T("Save key")).Label(Tf("Save %s key", title))
-			if save.Clicked() {
-				a.saveSubscriptionKey(provider)
+		if len(keys) == 0 {
+			mutedText(c, T("No keys configured. Use Settings to add keys."), 10)
+			return
+		}
+		for i, key := range keys {
+			a.subscriptionCard(c, provider, title, i, key)
+		}
+	})
+}
+
+func (a *App) subscriptionCard(c *mui.Context, provider, title string, index int, key string) {
+	state := a.subscriptionStateFor(provider, key)
+	mui.Column(c).Key(fmt.Sprintf("subscription:%s:%d", provider, index)).Gap(8).FillWidth().Padding(12).
+		Radius(10).Border(1, c.Theme().Border).Background(c.Theme().Surface).Children(func() {
+		mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
+			mui.Text(c, title).FontSize(13).Bold()
+			mutedText(c, Tf("Key %d", index+1), 10)
+			if mask := maskSubscriptionKey(key); mask != "" {
+				mutedText(c, mask, 9)
 			}
-			refresh := quietButton(c, T("Refresh")).Label(Tf("Refresh %s subscription", title))
-			refresh.Disabled(state.Busy || a.subscriptionSavedKey(provider) == "")
-			if refresh.Clicked() {
-				a.refreshSubscription(provider)
-			}
-			clear := quietButton(c, T("Clear key")).Label(Tf("Clear %s key", title))
-			clear.Disabled(a.subscriptionSavedKey(provider) == "")
-			if clear.Clicked() {
-				a.clearSubscriptionKey(provider)
-			}
+			mui.Spacer(c)
 			if state.Busy {
 				mui.Spinner(c)
 				mutedText(c, T("Checking subscription…"), 10)
 			}
 		})
 		if notice := strings.TrimSpace(state.Notice); notice != "" {
-			text := mutedText(c, notice, 10).Selectable()
-			if strings.HasPrefix(notice, "⚠") {
-				text.TextColor(t.Danger)
-			}
+			mui.Text(c, notice).FontSize(10).TextColor(c.Theme().Danger).Selectable()
 		}
 		if state.HasSnapshot {
 			switch provider {
@@ -300,6 +350,105 @@ func (a *App) subscriptionCard(c *mui.Context, provider, title, keyLabel, placeh
 			}
 		}
 	})
+}
+
+func (a *App) subscriptionSettingsDialog(c *mui.Context) {
+	width, height := c.Size()
+	t := c.Theme()
+	c.Key("subscription-settings")
+	mui.Modal(c, &a.SubscriptionSettingsOpen, func() {
+		mui.Column(c).Gap(10).Width(min(float32(760), width-80)).
+			Height(min(float32(640), height-96)).Children(func() {
+			mui.Row(c).Gap(8).AlignItems(mui.Center).Shrink(0).Children(func() {
+				mui.Text(c, T("Subscription settings")).FontSize(18).Bold().Grow(1)
+				if quietButton(c, T("Back to subscriptions")).FontSize(11).Clicked() {
+					a.SubscriptionSettingsOpen = false
+				}
+				if primaryButton(c, T("Close")).Clicked() {
+					a.SubscriptionSettingsOpen = false
+					a.SubscriptionOpen = false
+				}
+			})
+			mutedText(c, T("Add one or more API keys for each provider. Each key is queried and shown separately, so multiple subscriptions with the same plan stay apart. Keys are stored in settings.json (mode 0600) and sent only to the matching provider."), 10)
+			mui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				mui.Column(c).Gap(12).FillWidth().Children(func() {
+					a.subscriptionKeyEditor(c, subscriptions.ProviderOpenCodeGo, "OpenCode Go",
+						T("OpenCode Go API key"),
+						T("API key from OpenCode Console"),
+						T("The key is stored in settings.json (mode 0600), used only for this usage query and sent only to opencode.ai."))
+					a.subscriptionKeyEditor(c, subscriptions.ProviderCommandCode, "Command Code",
+						T("Command Code API key"),
+						T("API key from Command Code"),
+						T("The key is stored in settings.json (mode 0600), used only for this usage query and sent only to api.commandcode.ai."))
+				})
+			})
+			if notice := strings.TrimSpace(a.SubscriptionNotice); notice != "" {
+				text := mutedText(c, notice, 10).Selectable()
+				if strings.HasPrefix(notice, "⚠") {
+					text.TextColor(t.Danger)
+				}
+			}
+		})
+	})
+}
+
+func (a *App) subscriptionKeyEditor(c *mui.Context, provider, title, keyLabel, placeholder, help string) {
+	t := c.Theme()
+	keys := a.subscriptionKeys(provider)
+	mui.Column(c).Key("subscription-settings:"+provider).Gap(8).FillWidth().Padding(12).
+		Radius(10).Border(1, t.Border).Background(t.Surface).Children(func() {
+		mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
+			mui.Text(c, title).FontSize(14).Bold().Grow(1)
+		})
+		settingsHeading(c, keyLabel, help)
+		if len(keys) == 0 {
+			mutedText(c, T("No keys configured."), 10)
+		} else {
+			// A remove mutates the saved slice; iterate a snapshot so later
+			// rows keep their keys during this build.
+			for i, key := range slices.Clone(keys) {
+				i, key := i, key
+				mui.Row(c).Key(fmt.Sprintf("subscription-key:%s:%d", provider, i)).
+					FillWidth().Gap(8).AlignItems(mui.Center).Padding(5, 7).Radius(7).
+					Background(t.Background).Children(func() {
+					mui.Text(c, Tf("Key %d", i+1)).FontSize(11).Bold().Width(56).Shrink(0)
+					mui.Text(c, maskSubscriptionKey(key)).FontSize(10).Grow(1).MinWidth(0).SingleLine()
+					remove := dangerButton(c, T("Remove")).FontSize(9)
+					remove.Label(Tf("Remove %s key %d", title, i+1))
+					if remove.Clicked() {
+						a.removeSubscriptionKey(provider, i)
+					}
+				})
+			}
+		}
+		draft := a.subscriptionKeyDraftFor(provider)
+		mui.Row(c).Gap(8).AlignItems(mui.Center).FillWidth().Children(func() {
+			input := mui.TextInput(c, draft).
+				Label(keyLabel).
+				Placeholder(placeholder).
+				Password()
+			if input.Changed() {
+				a.SubscriptionNotice = ""
+			}
+			add := quietButton(c, T("Add key"))
+			add.Label(Tf("Add %s key", title))
+			add.Disabled(strings.TrimSpace(*draft) == "")
+			if input.Submitted() || add.Clicked() {
+				a.addSubscriptionKey(provider)
+			}
+		})
+	})
+}
+
+func maskSubscriptionKey(key string) string {
+	runes := []rune(strings.TrimSpace(key))
+	if len(runes) == 0 {
+		return ""
+	}
+	if len(runes) <= 8 {
+		return "••••"
+	}
+	return "••••" + string(runes[len(runes)-4:])
 }
 
 func (a *App) openCodeGoUsageView(c *mui.Context, usage subscriptions.OpenCodeGoUsage) {
@@ -350,58 +499,44 @@ func (a *App) commandCodeUsageView(c *mui.Context, usage subscriptions.CommandCo
 				mutedText(c, usage.UserName, 10)
 			}
 			mui.Spacer(c)
-			if usage.Status != "" {
-				mutedText(c, subscriptionStatusLabel(usage.Status), 10)
+			status := subscriptionStatusLabel(usage.Status)
+			if usage.HasSub {
+				renewal := T("Renews automatically")
+				if usage.CancelEnd {
+					renewal = T("Cancels at period end")
+				}
+				if status == "" {
+					status = renewal
+				} else {
+					status += " · " + renewal
+				}
+			}
+			if status != "" {
+				mutedText(c, status, 10)
 			}
 		})
-		if usage.HasCredits && usage.TotalPool > 0 {
-			percent := clampSubscriptionPercent(usage.UsagePercent)
-			tone := subscriptionTone(t, percent, usage.WindowLimited || usage.UsagePercent >= 100)
-			mui.Column(c).Gap(3).FillWidth().Children(func() {
-				mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
-					mui.Text(c, Tf("%.0f%% used", percent)).FontSize(11).Bold().TextColor(tone)
-					mui.Spacer(c)
-					mutedText(c, Tf("%s of %s remaining", formatSubscriptionUSD(usage.TotalRemaining), formatSubscriptionUSD(usage.TotalPool)), 10)
-				})
-				subscriptionMeter(c, percent, tone)
-				mutedText(c, Tf("Used %s · Monthly %s · Purchased %s · Free %s",
-					formatSubscriptionUSD(usage.Used),
-					formatSubscriptionUSD(usage.MonthlyRemaining),
-					formatSubscriptionUSD(usage.PurchasedRemaining),
-					formatSubscriptionUSD(usage.FreeRemaining)), 9)
-			})
-		}
-		if usage.HasSub {
-			expires := formatSubscriptionTime(usage.PeriodEnd)
-			if !usage.PeriodEnd.IsZero() {
-				days := int(math.Ceil(time.Until(usage.PeriodEnd).Hours() / 24))
-				if days >= 0 {
-					expires = Tf("%s (%d days left)", expires, days)
-				} else {
-					expires = Tf("%s (expired)", expires)
-				}
-			}
-			mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
-				mui.Text(c, T("Expires")).FontSize(11).Bold().Width(78).Shrink(0)
-				mui.Text(c, expires).FontSize(11).Grow(1)
-				if usage.CancelEnd {
-					mutedText(c, T("Cancels at period end"), 9)
-				}
-			})
-			mutedText(c, Tf("Current period: %s → %s",
-				formatSubscriptionTime(usage.PeriodFrom),
-				formatSubscriptionTime(usage.PeriodEnd)), 9)
-			if !usage.CancelEnd {
-				mutedText(c, T("Renews automatically"), 9)
-			}
-		} else {
-			mutedText(c, T("No active subscription found for this key."), 10)
-		}
 		if usage.FiveHour.Cap > 0 || usage.FiveHour.Used > 0 {
 			a.commandCodeLimitRow(c, T("5-hour window"), usage.FiveHour)
 		}
 		if usage.Weekly.Cap > 0 || usage.Weekly.Used > 0 {
 			a.commandCodeLimitRow(c, T("Weekly window"), usage.Weekly)
+		}
+		if usage.HasCredits && usage.TotalPool > 0 {
+			percent := clampSubscriptionPercent(usage.UsagePercent)
+			detail := fmt.Sprintf("%s / %s", formatSubscriptionUSD(usage.Used), formatSubscriptionUSD(usage.TotalPool))
+			tooltip := Tf("Used %s · Monthly %s · Purchased %s · Free %s",
+				formatSubscriptionUSD(usage.Used),
+				formatSubscriptionUSD(usage.MonthlyRemaining),
+				formatSubscriptionUSD(usage.PurchasedRemaining),
+				formatSubscriptionUSD(usage.FreeRemaining))
+			reset := ""
+			if usage.HasSub && !usage.PeriodEnd.IsZero() {
+				reset = Tf("Resets %s", formatSubscriptionResetWithDays(usage.PeriodEnd))
+			}
+			a.commandCodeUsageRow(c, T("Monthly"), percent, detail, reset, usage.UsagePercent >= 100, tooltip)
+		}
+		if !usage.HasSub {
+			mutedText(c, T("No active subscription found for this key."), 10)
 		}
 		if usage.Requests > 0 || usage.TokensIn > 0 || usage.TokensOut > 0 {
 			var parts []string
@@ -418,25 +553,54 @@ func (a *App) commandCodeUsageView(c *mui.Context, usage subscriptions.CommandCo
 }
 
 func (a *App) commandCodeLimitRow(c *mui.Context, label string, limit subscriptions.WindowLimit) {
-	t := c.Theme()
 	percent := 0.0
 	if limit.Cap > 0 {
 		percent = clampSubscriptionPercent(limit.Used / limit.Cap * 100)
 	}
 	exceeded := limit.Exceeded || (limit.Cap > 0 && limit.Used >= limit.Cap)
-	tone := subscriptionTone(t, percent, exceeded)
+	detail := fmt.Sprintf("%s / %s", formatSubscriptionUSD(limit.Used), formatSubscriptionUSD(limit.Cap))
+	reset := ""
+	if !limit.ResetAt.IsZero() {
+		reset = Tf("Resets %s", formatSubscriptionTime(limit.ResetAt))
+	}
+	a.commandCodeUsageRow(c, label, percent, detail, reset, exceeded, "")
+}
+
+// commandCodeUsageRow matches the compact OpenCode Go window row: label,
+// colored percentage, dollar detail, reset time and one thin meter.
+func (a *App) commandCodeUsageRow(c *mui.Context, label string, percent float64, detail, reset string, limited bool, tooltip string) {
+	t := c.Theme()
+	percent = clampSubscriptionPercent(percent)
+	tone := subscriptionTone(t, percent, limited)
 	mui.Column(c).Gap(3).FillWidth().Children(func() {
 		mui.Row(c).Gap(8).AlignItems(mui.Center).Children(func() {
 			mui.Text(c, label).FontSize(11).Bold().Width(100).Shrink(0)
-			mui.Text(c, fmt.Sprintf("%s / %s", formatSubscriptionUSD(limit.Used), formatSubscriptionUSD(limit.Cap))).
-				FontSize(10).TextColor(tone)
+			mui.Text(c, Tf("%.0f%% used", percent)).FontSize(10).TextColor(tone)
+			if detail != "" {
+				text := mutedText(c, detail, 10)
+				if tooltip != "" {
+					text.Tooltip(tooltip)
+				}
+			}
 			mui.Spacer(c)
-			if !limit.ResetAt.IsZero() {
-				mutedText(c, Tf("Resets %s", formatSubscriptionTime(limit.ResetAt)), 10)
+			if reset != "" {
+				mutedText(c, reset, 10)
 			}
 		})
 		subscriptionMeter(c, percent, tone)
 	})
+}
+
+func formatSubscriptionResetWithDays(at time.Time) string {
+	if at.IsZero() {
+		return "—"
+	}
+	text := formatSubscriptionTime(at)
+	days := int(math.Ceil(time.Until(at).Hours() / 24))
+	if days >= 0 {
+		return Tf("%s (%d days left)", text, days)
+	}
+	return Tf("%s (expired)", text)
 }
 
 func subscriptionMeter(c *mui.Context, percent float64, tone mui.Color) {
@@ -461,11 +625,16 @@ func clampSubscriptionPercent(percent float64) float64 {
 	return percent
 }
 
-func subscriptionTone(t *mui.Theme, percent float64, limited bool) mui.Color {
+// subscriptionTone colors by remaining allowance, not by the amount already
+// used: 6% used is healthy (green), while 6% remaining is nearly exhausted
+// (red). The Command Code windowLimits.limited flag only says that rolling
+// limits are configured, so it must not be treated as rate limiting.
+func subscriptionTone(t *mui.Theme, usedPercent float64, limited bool) mui.Color {
+	remaining := 100 - clampSubscriptionPercent(usedPercent)
 	switch {
-	case limited || percent >= 95:
+	case limited || remaining <= 10:
 		return t.Danger
-	case percent >= 75:
+	case remaining <= 25:
 		return t.Warning
 	default:
 		return t.Success

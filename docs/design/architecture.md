@@ -20,7 +20,7 @@ MyGo 原生窗口 (Go + ui)
   │    └─ Files：workspace 文件树、Git 状态、查看/编辑文本、新建/重命名/删除、拖动移动
   ├─ 共享浮动查看卡片：Diff / View / Edit，可拖动左缘改宽度
   ├─ 用量：Settings 下方入口 → 本月每日/本年每月双柱堆叠图（左 Token / 右花费）→ 独立 Usage settings（模型分组含价格/模型分配两页，替换总览）
-  ├─ 订阅：Usage 下方入口 → OpenCode Go / Command Code key 与实时用量、限额与到期/重置时间（见 subscriptions.md）
+  ├─ 订阅：Usage 下方入口 → OpenCode Go / Command Code 多个 key 的设置面板与实时用量、限额与到期/重置时间（见 subscriptions.md）
   ├─ 窗口最右缘 38 DIP 图标栏：Git / Files 无文字图标按钮，切换或关闭右侧面板
   ├─ ui/markdown.Stream / View      ← agent_message_chunk
   ├─ ui.List(FollowEnd)             ← 消息列表
@@ -86,7 +86,7 @@ MyGo 原生窗口 (Go + ui)
   → internal/settings 读取 PathUserData/settings.json（上次 agent/工作区、外观/主题、分区字号、左右分栏宽度、查看卡片宽度、路径覆盖、Antigravity 供应商、一次性任务 API）
   → internal/archive 读取 PathUserData/sessions.json，立即按 cwd 展示已保存会话（不等 agent）
   → internal/usage 读 PathUserData/usage.json v2 的价格/分组/显式分配/显示设置，只读 sessions.json 的 userTurns/subagents/oneOffs 构建本月/本年用量图，入口在侧栏 Settings 下方（见 usage.md）
-  → internal/subscriptions 读 PathUserData/settings.json 的 OpenCode Go / Command Code key，按需查询各自用量接口，入口在侧栏 Usage 下方（结果不落盘，见 subscriptions.md）
+  → internal/subscriptions 读 PathUserData/settings.json 的 OpenCode Go / Command Code key 列表，按需逐个查询各自用量接口，入口在侧栏 Usage 下方（结果不落盘，见 subscriptions.md）
   → internal/agent.ResolveEnvironment（环境变量 > settings paths > 登录 shell；node/pi/command-code/codex/opencode/agy 绝对路径）
   → internal/agent.BuiltinLaunchResults
       pi: vendored bundle + Node 22+

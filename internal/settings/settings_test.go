@@ -879,10 +879,13 @@ func TestQuickMessagesDropBlankTextAndFillMissingTitle(t *testing.T) {
 func TestSubscriptionsRoundTripAndNormalize(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	store := Open(path)
-	want := Subscriptions{OpenCodeGoKey: "sk-go-key", CommandCodeKey: "user-code-key"}
+	want := Subscriptions{
+		OpenCodeGoKeys:  []string{"sk-go-one", "sk-go-two"},
+		CommandCodeKeys: []string{"user-code-key"},
+	}
 	if err := store.Save(File{Version: CurrentVersion, Subscriptions: Subscriptions{
-		OpenCodeGoKey:  "  sk-go-key  ",
-		CommandCodeKey: "\tuser-code-key\n",
+		OpenCodeGoKeys:  []string{"  sk-go-one  ", "", "sk-go-two", "sk-go-one"},
+		CommandCodeKeys: []string{"\tuser-code-key\n", "   "},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +893,7 @@ func TestSubscriptionsRoundTripAndNormalize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Subscriptions != want {
+	if !reflect.DeepEqual(got.Subscriptions, want) {
 		t.Fatalf("subscriptions = %+v, want %+v", got.Subscriptions, want)
 	}
 	info, err := os.Stat(path)
@@ -899,5 +902,23 @@ func TestSubscriptionsRoundTripAndNormalize(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("settings mode = %o, want 600", info.Mode().Perm())
+	}
+}
+
+func TestSubscriptionsLoadLegacySingleKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"subscriptions":{"openCodeGoKey":"sk-old","commandCodeKey":"user-old"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Subscriptions{
+		OpenCodeGoKeys:  []string{"sk-old"},
+		CommandCodeKeys: []string{"user-old"},
+	}
+	if !reflect.DeepEqual(got.Subscriptions, want) {
+		t.Fatalf("subscriptions = %+v, want %+v", got.Subscriptions, want)
 	}
 }
