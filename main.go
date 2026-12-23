@@ -6,12 +6,14 @@ package main
 
 import (
 	"log"
+	"path/filepath"
 	"runtime"
 
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans" // MyGo's own strings in Chinese
 	"github.com/egoist/mygo/ui"
 	"github.com/reed/acp-gui/internal/i18n"
+	"github.com/reed/acp-gui/internal/protolab"
 	appui "github.com/reed/acp-gui/internal/ui"
 )
 
@@ -23,6 +25,20 @@ func main() {
 	// menus and dialogs pick between them with the app's texts (internal/i18n
 	// says those). SetLocale then shows the one the settings chose.
 	app.SetLanguages(i18n.Languages...)
+
+	// Protolab serves its web UI as the app's frontend (embedded files, one
+	// origin) and talks to Go through the bound Protolab service: no HTTP
+	// server and no port. Its data lives beside the other user-data files.
+	dataDir, err := app.Path(mygo.PathUserData)
+	if err != nil {
+		log.Fatalf("data: %v", err)
+	}
+	protolabService, err := protolab.Load(filepath.Join(dataDir, "protolab.json"))
+	if err != nil {
+		log.Fatalf("protolab: %v", err)
+	}
+	mygo.SetFrontend(protolab.Files())
+	mygo.BindAs("Protolab", protolabService)
 
 	// applyLocale gives MyGo's own strings the language the app shows: the
 	// setting, or the user's preference when it follows the system.
@@ -80,10 +96,6 @@ func main() {
 		resources, err := app.Path(mygo.PathResources)
 		if err != nil {
 			log.Printf("resources: %v", err)
-		}
-		dataDir, err := app.Path(mygo.PathUserData)
-		if err != nil {
-			log.Printf("data: %v", err)
 		}
 		gui = appui.New(appui.Options{
 			Version:            app.Version(),

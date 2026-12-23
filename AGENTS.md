@@ -30,6 +30,7 @@
 - `docs/design/mermaid.md`：Markdown 里的 Mermaid 图表：streameraid / go-mermaid SVG、主题调色板、尺寸、缓存、回退。
 - `docs/design/multi-session.md`：pi / Command Code / OpenCode 单进程多会话能力调查与结论。
 - `docs/design/group-chat.md`：Grok Bot 群聊调研、共享事件日志 + 每 Bot 独立 runtime 的推断，以及本应用群聊 MVP（路由、handoff、权限、成本）。
+- `docs/design/protolab.md`：全宽 Protolab 面板（内嵌 Web UI 作为 app frontend、`mygo.BindAs` 绑定服务替代 REST、无端口、数据 `<PathUserData>/protolab.json`、主题/语言同步）。
 - `docs/design/git.md`、`docs/design/files.md`：右侧 Git 面板（状态/图表、加高的分支切换入口、当前分支提交总数、提交、fetch/pull/push）与 Files 面板（居中图标工具栏、懒加载文件树、Git 状态、右键、拖动移动）。
 - `docs/design/usage.md`：Settings 下方的本月/本年日历双柱堆叠图（左 Token / 右花费、独立刻度与货币切换）、hover 日/月前 10 行明细与同范围 Agent 汇总、独立用量设置（模型分组含价格/模型分配两页）、模型冒号标签解析、usage.json v2 设置与只读 archive 账本、缓存失效。
 - `docs/design/subscriptions.md`：OpenCode Go / Command Code（GOAT 等）订阅 key、实时用量与到期/重置时间、侧栏订阅按钮与面板。

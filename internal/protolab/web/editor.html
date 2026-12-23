@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>编辑器 · Protolab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%234c6ef5'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EP%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/static/app.css" />
+<style>
+  html, body { overflow: hidden; }
+  body { display: flex; flex-direction: column; height: 100vh; }
+
+  .editor-body { flex: 1; display: flex; min-height: 0; }
+
+  /* 左栏 */
+  .side {
+    width: 232px; flex: none; background: #fff; border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .side.right { width: 272px; border-right: none; border-left: 1px solid var(--line); overflow-y: auto; }
+  .side-head {
+    height: 40px; flex: none; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px 0 14px; font-size: 12px; font-weight: 600; color: var(--text-2);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .palette { padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-bottom: 1px solid var(--line); }
+  .pal {
+    height: 52px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    font-size: 11.5px; color: var(--text-2); cursor: pointer; transition: .15s; padding: 0;
+  }
+  .pal:hover { border-color: var(--brand); color: var(--brand-dark); background: var(--brand-soft); }
+  .pal .sw { width: 22px; height: 12px; border-radius: 3px; background: #d7dbe3; }
+  .pal .sw.r { border-radius: 7px; }
+
+  .layers { flex: 1; overflow-y: auto; padding: 6px; }
+  .layer {
+    display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px;
+    font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none;
+    position: relative;
+  }
+  .layer:hover { background: #f4f6f8; }
+  .layer.on { background: var(--brand-soft); color: var(--brand-dark); font-weight: 550; }
+  .layer .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; border: 1px solid rgba(0,0,0,.1); }
+  .layer .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .layer .ndot { width: 5px; height: 5px; border-radius: 50%; background: #f0a500; flex: none; }
+  .layer .dim { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .layer.on .dim { color: var(--brand); }
+
+  /* 图层树：折叠箭头 / 子级 / 拖拽 */
+  .layer .caret {
+    width: 10px; flex: none; font-size: 9px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--text-3); transition: transform .15s; cursor: pointer;
+  }
+  .layer .caret.blank { cursor: default; }
+  .layer .caret.closed { transform: rotate(-90deg); }
+  .layer.sub { background: rgba(76, 110, 245, .05); }
+  .layer.sub .nm { color: var(--brand-dark); }
+  .layer.dragging { opacity: .4; }
+  .layer.drop-in { background: var(--brand-soft); box-shadow: inset 0 0 0 1.5px var(--brand); }
+  .layer.drop-before { box-shadow: inset 0 2px 0 0 var(--brand); }
+  .layer.drop-after { box-shadow: inset 0 -2px 0 0 var(--brand); }
+  .layers-empty { padding: 18px 10px; font-size: 12px; color: var(--text-3); line-height: 1.7; }
+  .root-drop {
+    display: none; margin: 8px 4px 2px; padding: 10px; text-align: center;
+    border: 1px dashed var(--line-strong); border-radius: 8px;
+    font-size: 11px; color: var(--text-3);
+  }
+  .layers.dragging .root-drop { display: block; }
+  .root-drop.over { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+
+  /* 层级信息条 */
+  .hier {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 7px 9px; font-size: 11.5px; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .hier .hier-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hier .hier-k { color: var(--text-3); }
+  .hier .btn { margin-left: auto; height: 22px; padding: 0 6px; font-size: 11px; }
+  .icon-btn:disabled { opacity: .35; cursor: default; }
+  .icon-btn:disabled:hover { background: transparent; color: var(--text-3); }
+
+  /* 撤销 / 重做：一组紧挨着，图标用加粗描边 SVG */
+  .hist { display: flex; align-items: center; gap: 2px; }
+  .hist .icon-btn { width: 32px; height: 32px; color: var(--text-2); border-radius: 8px; }
+  .hist .icon-btn svg { display: block; width: 20px; height: 20px; }
+  .hist .icon-btn:active:not(:disabled) { transform: translateY(1px); }
+
+  /* 画布区 */
+  .stage {
+    flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center;
+    overflow: auto; padding: 44px; background:
+      radial-gradient(circle at 1px 1px, #dfe2e8 1px, transparent 0) 0 0 / 16px 16px, #f1f3f6;
+  }
+  .canvas-container { box-shadow: 0 10px 40px rgba(16, 18, 24, .12), 0 0 0 1px rgba(16, 18, 24, .06); }
+
+  /* 右侧检查器 */
+  .ins { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .ins-title { font-size: 12px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; justify-content: space-between; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid2 .field > label { font-size: 11px; }
+  .seg { display: flex; background: #f1f2f5; border-radius: 8px; padding: 3px; gap: 3px; }
+  .seg button {
+    flex: 1; height: 26px; border: none; background: transparent; border-radius: 6px;
+    font-size: 12px; color: var(--text-2); cursor: pointer; transition: .15s;
+  }
+  .seg button.on { background: #fff; color: var(--text); font-weight: 550; box-shadow: var(--shadow-sm); }
+  .color-row { display: flex; gap: 8px; }
+  .color-row input[type=color] {
+    width: 38px; height: 34px; padding: 2px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: #fff; cursor: pointer; flex: none;
+  }
+  .color-row .input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-transform: uppercase; }
+  .ins-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .ins-actions .btn { width: 100%; }
+
+  /* 备注输入 */
+  .ta { height: auto; min-height: 56px; padding: 8px 10px; line-height: 1.55; resize: vertical; font-size: 12.5px; }
+
+  /* 对齐 / 分布按钮 */
+  .align-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .align-grid.two { grid-template-columns: 1fr 1fr; }
+  .al {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    height: 46px; padding: 0; border: 1px solid var(--line); border-radius: 8px;
+    background: #fff; color: var(--text-2); font-size: 10.5px; cursor: pointer; transition: .14s;
+    font-family: inherit;
+  }
+  .al:hover { border-color: var(--brand); color: var(--brand-dark); background: var(--brand-soft); }
+  .al:active { transform: translateY(1px); }
+  .al svg { display: block; opacity: .85; }
+  .al:hover svg { opacity: 1; }
+
+  /* 多选范围统计 */
+  .stat2 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .stat2 .st {
+    display: flex; flex-direction: column; gap: 2px; padding: 6px 8px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .stat2 .st .k { font-size: 10.5px; color: var(--text-3); }
+  .stat2 .st .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 11.5px; color: var(--text-3); line-height: 1.7; }
+  .kbd {
+    display: inline-block; min-width: 17px; padding: 0 4px; height: 17px; line-height: 17px;
+    text-align: center; background: #f1f2f5; border: 1px solid var(--line-strong);
+    border-bottom-width: 2px; border-radius: 4px; font-size: 10.5px; color: var(--text-2);
+    font-family: ui-monospace, monospace;
+  }
+  .save-state { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 6px; margin-right: 4px; }
+  .save-dot { width: 6px; height: 6px; border-radius: 50%; background: #c9cdd4; }
+  .save-state.ok .save-dot { background: var(--ok); }
+  .save-state.saving .save-dot { background: #f59f00; }
+  .save-state.dirty .save-dot { background: #f59f00; }
+  .save-state.error .save-dot { background: var(--danger); }
+  .zoom-tag {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    background: rgba(22, 24, 29, .78); color: #fff; font-size: 11.5px; padding: 5px 12px;
+    border-radius: 999px; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 5;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <a class="brand" href="/"><span class="logo">P</span> Protolab</a>
+  <div class="crumb">
+    <span class="sep">/</span><a id="crumb-project" href="/">项目</a>
+    <span class="sep">/</span><span class="current" id="crumb-page">…</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="hist">
+    <button class="icon-btn" id="undo-btn" title="撤销（⌘Z）" aria-label="撤销" onclick="undo()" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 14 4 9l5-5" />
+        <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+      </svg>
+    </button>
+    <button class="icon-btn" id="redo-btn" title="重做（⇧⌘Z）" aria-label="重做" onclick="redo()" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m15 14 5-5-5-5" />
+        <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+      </svg>
+    </button>
+  </div>
+  <div class="save-state" id="save-state"><span class="save-dot"></span><span id="save-text">已保存</span></div>
+  <button class="btn" onclick="location.href='/project.html?id='+(page?page.projectId:'')">← 返回项目</button>
+  <button class="btn btn-primary" onclick="save(true)">保存</button>
+</div>
+
+<div class="editor-body">
+  <!-- 左：组件库 + 图层 -->
+  <aside class="side">
+    <div class="side-head"><span>组件库</span><span class="muted" style="font-weight:400">点击添加</span></div>
+    <div class="palette" id="palette"></div>
+    <div class="side-head"><span>图层</span><span class="muted" id="layer-count" style="font-weight:400">0</span></div>
+    <div class="layers" id="layers"></div>
+  </aside>
+
+  <!-- 中：画布 -->
+  <main class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="zoom-tag" id="zoom-tag" style="display:none"></div>
+  </main>
+
+  <!-- 右：属性 -->
+  <aside class="side right">
+    <div class="ins" id="inspector"></div>
+  </aside>
+</div>
+
+<script src="/static/fabric.min.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/editor.js"></script>
+</body>
+</html>

@@ -908,5 +908,7 @@
  "timed out": "超时",
  "turn %d": "第 %d 回合",
  "unsaved changes": "未保存的更改",
- "↓ Latest": "↓ 最新"
+ "↓ Latest": "↓ 最新",
+  "Back to chat": "返回对话",
+  "Protolab is unavailable in this window.": "当前窗口无法显示 Protolab 面板。"
 }

@@ -429,6 +429,12 @@ type App struct {
 	RightTab string
 	Git      gitPanelState
 	Files    filePanelState
+	// ProtolabOpen shows the full-width Protolab web UI in place of the
+	// conversation and side panels. protolabView is its embedded web view,
+	// created with the window and destroyed with it.
+	ProtolabOpen      bool
+	protolabView      *mygo.WebView
+	protolabHostTheme string
 
 	Chats  []*Chat
 	Active int
@@ -1032,6 +1038,7 @@ func (a *App) Attach(win *mygo.Window) {
 	if discover {
 		a.startDiscovery()
 	}
+	a.attachProtolab(win)
 }
 
 // Detach forgets win after it closed, so dialogs no longer reach a destroyed
@@ -1041,6 +1048,10 @@ func (a *App) Detach(win *mygo.Window) {
 	a.postMu.Lock()
 	if a.win == win {
 		a.win = nil
+	}
+	if a.protolabView != nil && a.protolabView.Window() == win {
+		a.protolabView = nil
+		a.protolabHostTheme = ""
 	}
 	a.postMu.Unlock()
 }
@@ -1210,6 +1221,12 @@ func (a *App) View(c *mui.Context) {
 				// the panel's left edge, so the panel stays visible and usable.
 				a.gitDiffPopover(c, a.gitPanel(c))
 			}
+		}
+		// Protolab is an overlay: the conversation stays mounted under it, so
+		// leaving Protolab does not rebuild the message list or restart its
+		// follow animation (which made the back button feel stuck).
+		if a.ProtolabOpen {
+			a.protolabPanel(c)
 		}
 		a.rightRail(c)
 	})

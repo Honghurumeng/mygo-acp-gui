@@ -88,6 +88,9 @@ var chartColumnIconSVG []byte
 //go:embed icons/credit-card.svg
 var creditCardIconSVG []byte
 
+//go:embed icons/protolab.svg
+var protolabIconSVG []byte
+
 var (
 	chevronLeftIcon    = mui.MustParseSVG(chevronLeftIconSVG)
 	menuIcon           = mui.MustParseSVG(menuIconSVG)
@@ -115,4 +118,5 @@ var (
 	settingsIcon       = mui.MustParseSVG(settingsIconSVG)
 	chartColumnIcon    = mui.MustParseSVG(chartColumnIconSVG)
 	creditCardIcon     = mui.MustParseSVG(creditCardIconSVG)
+	protolabIcon       = mui.MustParseSVG(protolabIconSVG)
 )

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Protolab · 原型设计</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%234c6ef5'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EP%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/static/app.css" />
+<style>
+  .card-menu { position: relative; }
+  .card-actions { display: flex; gap: 2px; opacity: 0; transition: .15s; }
+  .project-card:hover .card-actions { opacity: 1; }
+
+  /* 导入 */
+  .import-file {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 9px;
+  }
+  .import-file .ico {
+    width: 30px; height: 30px; border-radius: 8px; flex: none;
+    display: grid; place-items: center;
+    background: var(--brand-soft); color: var(--brand); font-size: 15px;
+  }
+  .import-file .txt { min-width: 0; }
+  .import-file .fn { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .import-file .fs { font-size: 12px; color: var(--text-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .imp-note { font-size: 12px; color: var(--text-3); line-height: 1.65; }
+  .imp-note.warn { color: #b26a00; }
+  .empty-actions { display: flex; gap: 10px; justify-content: center; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand"><span class="logo">P</span> Protolab</div>
+  <div class="crumb"><span class="sep">/</span><span class="current">项目</span></div>
+  <div class="spacer"></div>
+  <button class="btn" onclick="pickImportFile()">⤒ 导入 JSON</button>
+  <button class="btn btn-primary" onclick="openNewProject()">＋ 新建项目</button>
+</div>
+
+<div class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>原型项目</h1>
+      <p>用基础组件快速搭出页面，随时导出为 JSON 结构文档。</p>
+    </div>
+  </div>
+  <div id="list" class="grid"></div>
+</div>
+
+<div class="modal-mask" id="m-new">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>新建项目</h3>
+      <button class="icon-btn" onclick="closeModal('m-new')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>项目名称</label>
+        <input class="input" id="np-name" placeholder="例如：电商 App 原型" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label>默认页面尺寸</label>
+        <div class="presets" id="np-presets"></div>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>宽（px）</label>
+          <input class="input input-num" id="np-w" type="number" min="100" value="375" />
+        </div>
+        <div class="field">
+          <label>高（px）</label>
+          <input class="input input-num" id="np-h" type="number" min="100" value="812" />
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('m-new')">取消</button>
+      <button class="btn btn-primary" id="np-submit" onclick="createProject()">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导入 JSON -->
+<div class="modal-mask" id="m-import">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>导入项目</h3>
+      <button class="icon-btn" onclick="closeModal('m-import')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="import-file">
+        <span class="ico">⤓</span>
+        <div class="txt">
+          <div class="fn" id="im-file">…</div>
+          <div class="fs" id="im-meta">…</div>
+        </div>
+      </div>
+      <div class="field">
+        <label>项目名称</label>
+        <input class="input" id="im-name" autocomplete="off" />
+      </div>
+      <div class="imp-note" id="im-note"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('m-import')">取消</button>
+      <button class="btn btn-primary" id="im-submit" onclick="submitImport()">导入并打开</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="import-file" accept=".json,application/json" hidden />
+
+<script src="/static/common.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/index.js"></script>
+</body>
+</html>

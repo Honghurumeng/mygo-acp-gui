@@ -21,7 +21,8 @@ MyGo 原生窗口 (Go + ui)
   ├─ 共享浮动查看卡片：Diff / View / Edit，可拖动左缘改宽度
   ├─ 用量：Settings 下方入口 → 本月每日/本年每月双柱堆叠图（左 Token / 右花费）→ 独立 Usage settings（模型分组含价格/模型分配两页，替换总览）
   ├─ 订阅：Usage 下方入口 → OpenCode Go / Command Code 多个 key 的设置面板与实时用量、限额与到期/重置时间（见 subscriptions.md）
-  ├─ 窗口最右缘 38 DIP 图标栏：Git / Files 无文字图标按钮，切换或关闭右侧面板
+  ├─ 窗口最右缘 38 DIP 图标栏：Git / Files / Protolab 无文字图标按钮，切换或关闭面板
+  ├─ Protolab 全宽面板：原生标题栏（返回对话）+ 内嵌 WebView；页面走绑定服务 Protolab，无 HTTP/端口（见 protolab.md）
   ├─ ui/markdown.Stream / View      ← agent_message_chunk
   ├─ ui.List(FollowEnd)             ← 消息列表
   ├─ ui.Collapsible                 ← thought / tool_call
@@ -56,6 +57,7 @@ MyGo 原生窗口 (Go + ui)
   internal/feishu/        飞书自定义机器人 Webhook：地址校验 + 纯文本消息（设置里的通知通道，见 webhook.md）
   internal/i18n/           应用文案词典（英文原文为 key，zh-Hans.json 内置）、语言解析与 Set/T/Tf（见 i18n.md）
   internal/git/            Git 探测、status 解析、提交、本地分支创建/切换、远端操作（不经过 shell）
+  internal/protolab/       原型设计器：store/service/内嵌 web UI，作为 Protolab 绑定服务与 app frontend（无端口，见 protolab.md）
   internal/ui/             多会话侧栏、聊天、流式 Markdown（含 Mermaid 图表）、权限队列、系统通知、Dock 角标、用量日历图与独立设置、Git / Files 面板、主题系统、窗口更新（已实现）
   internal/ui/icons/       pi / Command Code / Codex / OpenCode / Antigravity 图标（SVG，侧栏 + 标题栏）
   resources/
@@ -74,8 +76,8 @@ MyGo 原生窗口 (Go + ui)
 - `go.mod`：module `github.com/reed/acp-gui`，Go 1.27.3（`GOTOOLCHAIN=auto` 会自动拉取）。
 - 直接依赖：MyGo（UI/编辑器/Markdown）、`github.com/momaek/streameraid`（flowchart/sequenceDiagram 纯 Go 布局与 SVG）、`github.com/zkrebbekx/go-mermaid`（其他 Mermaid 类型，见 [mermaid.md](mermaid.md)）和 `github.com/Token-360/llm-protocol-translator`（agy 桥协议翻译，见 [agy.md](agy.md)）；其余是间接依赖。
 - MyGo CLI 通过 `tool github.com/egoist/mygo/cmd/mygo` 固定在 `go.mod`，统一用 `go tool mygo`。
-- 无前端构建：原生 UI，入口 `main.go`，配置在 `mygo.json`。
-- App：name `ACP GUI`、slug `acp-gui`、identifier `dev.reed.acp-gui`、version `0.8.0`。
+- 原生 UI 无前端构建：入口 `main.go`，配置在 `mygo.json`；Protolab 的内嵌 web 资源通过 `mygo.SetFrontend` 提供，页面调用 `mygo.BindAs("Protolab", ...)` 的绑定方法（见 protolab.md）。
+- App：name `ACP GUI`、slug `acp-gui`、identifier `dev.reed.acp-gui`、version `0.9.0`。
 - `go tool mygo build` 产物在 `build/<os>-<arch>/`（已 gitignore）；`resources/` 整目录进 `.app`。
 - 当前已实现 `internal/acp`、`internal/agent`、`internal/session`、`internal/archive`、`internal/ui` 的 MVP 链路（见下方“当前链路”）。
 
@@ -272,5 +274,6 @@ logs/                每个 agent 的 stderr / 协议日志（1 MiB 滚动，保
 - [飞书 Webhook 通知](webhook.md)
 - [UI 组件库](components.md)
 - [右侧 Git 面板](git.md)
+- [Protolab 面板](protolab.md)
 - [右侧 Files 文件面板](files.md)
 - [测试与计划](plan.md)

@@ -4,7 +4,9 @@ import (
 	mui "github.com/egoist/mygo/ui"
 )
 
-// The right column has two tabs that share its width and open state.
+// The right column has two tabs that share its width and open state. The
+// rail also carries the Protolab entry, which opens a full-width panel
+// instead of the right column.
 const (
 	rightTabGit   = "git"
 	rightTabFiles = "files"
@@ -29,6 +31,7 @@ func (a *App) rightRail(c *mui.Context) {
 		Role(mui.RoleTabList).Label(T("Right panel tabs")).Children(func() {
 		a.rightRailButton(c, gitBranchIcon, "Git", rightTabGit)
 		a.rightRailButton(c, folderTreeIcon, T("Files"), rightTabFiles)
+		a.rightRailButton(c, protolabIcon, "Protolab", protolabTab)
 	})
 }
 
@@ -37,7 +40,8 @@ func (a *App) rightRail(c *mui.Context) {
 // assistive technology use, so it stays a sentence rather than a glyph.
 func (a *App) rightRailButton(c *mui.Context, icon *mui.SVG, name, tab string) {
 	t := c.Theme()
-	active := a.GitPanelOpen && a.RightTab == tab
+	active := (tab == protolabTab && a.ProtolabOpen) ||
+		(tab != protolabTab && !a.ProtolabOpen && a.GitPanelOpen && a.RightTab == tab)
 	label := Tf("Show %s panel", name)
 	if active {
 		label = Tf("Hide %s panel", name)
@@ -64,6 +68,14 @@ func (a *App) rightRailButton(c *mui.Context, icon *mui.SVG, name, tab string) {
 		mui.Icon(c, icon).Size(rightRailIconSize, rightRailIconSize).TextColor(fg)
 	})
 	if b.Clicked() {
+		if tab == protolabTab {
+			a.toggleProtolab()
+			return
+		}
+		if a.ProtolabOpen {
+			a.leaveProtolabTo(tab)
+			return
+		}
 		a.toggleRightPanel(tab)
 	}
 }

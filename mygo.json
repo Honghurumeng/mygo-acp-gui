@@ -2,9 +2,9 @@
   "name": "ACP GUI",
   "slug": "acp-gui",
   "identifier": "dev.reed.acp-gui",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "out": "build",
   "linux": {
-    "webview": false
+    "webview": true
   }
 }

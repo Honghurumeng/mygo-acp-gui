@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>项目详情 · Protolab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%234c6ef5'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EP%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/static/app.css" />
+<style>
+  .summary {
+    display: flex; align-items: center; gap: 22px; flex-wrap: wrap;
+    padding: 14px 18px; margin-bottom: 22px;
+  }
+  .stat { display: flex; flex-direction: column; gap: 3px; }
+  .stat .k { font-size: 11px; color: var(--text-3); letter-spacing: .3px; text-transform: uppercase; }
+  .stat .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat + .stat { border-left: 1px solid var(--line); padding-left: 22px; }
+
+  /* 导出树 */
+  .ex-toolbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px; background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 9px; font-size: 12px; color: var(--text-2);
+  }
+  .tree { border: 1px solid var(--line); border-radius: 10px; max-height: 46vh; overflow: auto; }
+  .tree-group + .tree-group { border-top: 1px solid var(--line); }
+  .tree-page {
+    display: flex; align-items: center; gap: 9px;
+    padding: 9px 12px; background: #fafbfc; cursor: pointer;
+    font-size: 13px; font-weight: 550;
+  }
+  .tree-page:hover { background: #f4f6f8; }
+  .tree-page .dims { font-weight: 400; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tree-page .caret { color: var(--text-3); font-size: 10px; width: 10px; transition: .15s; }
+  .tree-group.collapsed .caret { transform: rotate(-90deg); }
+  .tree-group.collapsed .tree-comps { display: none; }
+  .tree-comps { padding: 4px 0 6px; }
+  .tree-comp {
+    display: flex; align-items: center; gap: 9px;
+    padding: 5px 12px 5px 34px; font-size: 12.5px; color: var(--text-2); cursor: pointer;
+  }
+  .tree-comp:hover { background: #f7f9fb; }
+  .tree-comp .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(0,0,0,.12); flex: none; }
+  .tree-comp .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-comp .dims { color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+  input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); cursor: pointer; margin: 0; flex: none; }
+
+  .ex-note { font-size: 12px; color: var(--text-3); line-height: 1.65; }
+  .ex-count { margin-left: auto; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <a class="brand" href="/"><span class="logo">P</span> Protolab</a>
+  <div class="crumb">
+    <span class="sep">/</span><a href="/">项目</a>
+    <span class="sep">/</span><span class="current" id="pj-name">…</span>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn" onclick="openRename()">重命名</button>
+  <button class="btn" onclick="openExport()">⤓ 导出 JSON</button>
+  <button class="btn btn-primary" onclick="openNewPage()">＋ 新建页面</button>
+</div>
+
+<div class="wrap">
+  <div class="page-head">
+    <div>
+      <h1 id="h-title">…</h1>
+      <p id="h-sub">页面列表 — 点击任意页面进入编辑</p>
+    </div>
+  </div>
+
+  <div class="card summary" id="summary"></div>
+  <div class="grid" id="pages"></div>
+</div>
+
+<!-- 新建 / 编辑页面 -->
+<div class="modal-mask" id="m-page">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="mp-title">新建页面</h3>
+      <button class="icon-btn" onclick="closeModal('m-page')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field" id="mp-copy-wrap">
+        <label>复制自</label>
+        <select class="select" id="npag-copy" onchange="onCopySourceChange()">
+          <option value="">空白页面</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>页面名称</label>
+        <input class="input" id="npag-name" placeholder="例如：首页、商品详情" autocomplete="off" />
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>宽（px）</label>
+          <input class="input input-num" id="npag-w" type="number" min="100" />
+        </div>
+        <div class="field">
+          <label>高（px）</label>
+          <input class="input input-num" id="npag-h" type="number" min="100" />
+        </div>
+      </div>
+      <div class="ex-note" id="mp-note">默认沿用项目的页面尺寸，可自行调整。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-danger" id="mp-del" style="margin-right:auto;display:none" onclick="deleteCurrentPage()">删除页面</button>
+      <button class="btn" id="mp-dup" style="display:none" onclick="duplicateCurrentPage()">复制为副本</button>
+      <button class="btn" onclick="closeModal('m-page')">取消</button>
+      <button class="btn btn-primary" id="mp-submit" onclick="submitPage()">创建并编辑</button>
+    </div>
+  </div>
+</div>
+
+<!-- 重命名项目 -->
+<div class="modal-mask" id="m-rename">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>编辑项目</h3>
+      <button class="icon-btn" onclick="closeModal('m-rename')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>项目名称</label>
+        <input class="input" id="rn-name" autocomplete="off" />
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>默认页面宽（px）</label>
+          <input class="input input-num" id="rn-w" type="number" min="100" />
+        </div>
+        <div class="field">
+          <label>默认页面高（px）</label>
+          <input class="input input-num" id="rn-h" type="number" min="100" />
+        </div>
+      </div>
+      <div class="ex-note">仅影响之后新建页面的默认尺寸，已有页面尺寸不变。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('m-rename')">取消</button>
+      <button class="btn btn-primary" onclick="saveProject()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导出 -->
+<div class="modal-mask" id="m-export">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h3>导出 JSON</h3>
+      <button class="icon-btn" onclick="closeModal('m-export')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="ex-toolbar">
+        <input type="checkbox" id="ex-all" />
+        <label for="ex-all" style="cursor:pointer">全选</label>
+        <span class="ex-count" id="ex-count">0 / 0 个组件</span>
+      </div>
+      <div class="tree" id="ex-tree"></div>
+      <div class="ex-note">
+        导出内容包含：项目信息、所选页面的画布尺寸，以及每个组件的名称、形状、圆角、颜色、宽高、坐标（x / y）、旋转与透明度。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('m-export')">取消</button>
+      <button class="btn btn-primary" id="ex-submit" onclick="doExport()">下载 JSON</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/common.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/project.js"></script>
+</body>
+</html>
