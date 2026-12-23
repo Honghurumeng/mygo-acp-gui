@@ -32,6 +32,7 @@ func (a *App) persistSettings() error {
 		QuickMessages:            a.QuickMessages,
 		QuickMessageEditorHeight: normalizeQuickMessageEditorHeight(a.QuickMessageEditorHeight),
 		AgyProvider:              a.AgyProvider.Normalize(),
+		Subscriptions:            a.Subscriptions.Normalize(),
 	}
 	if len(a.lastSelections) > 0 {
 		file.LastSelections = make(map[string]settings.Selection, len(a.lastSelections))

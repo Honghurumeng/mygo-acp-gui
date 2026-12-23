@@ -484,11 +484,13 @@ func (a *App) sidebarStatus(c *mui.Context) {
 				}
 			})
 
-			// The two footer actions stack, settings first: the usage button
-			// sits below the gear, so the gear keeps the place it had.
+			// The footer actions stack, settings first: the usage and
+			// subscription buttons sit below the gear, so the gear keeps the
+			// place it had.
 			mui.Column(c).Gap(2).Shrink(0).Children(func() {
 				a.sidebarFooterButton(c, settingsIcon, T("Settings"), a.openSettings)
 				a.sidebarFooterButton(c, chartColumnIcon, T("Usage"), a.openUsage)
+				a.sidebarFooterButton(c, creditCardIcon, T("Subscriptions"), a.openSubscriptions)
 			})
 		})
 	})

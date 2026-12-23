@@ -875,3 +875,29 @@ func TestQuickMessagesDropBlankTextAndFillMissingTitle(t *testing.T) {
 		t.Errorf("long fallback title = %q", title)
 	}
 }
+
+func TestSubscriptionsRoundTripAndNormalize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	want := Subscriptions{OpenCodeGoKey: "sk-go-key", CommandCodeKey: "user-code-key"}
+	if err := store.Save(File{Version: CurrentVersion, Subscriptions: Subscriptions{
+		OpenCodeGoKey:  "  sk-go-key  ",
+		CommandCodeKey: "\tuser-code-key\n",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Subscriptions != want {
+		t.Fatalf("subscriptions = %+v, want %+v", got.Subscriptions, want)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("settings mode = %o, want 600", info.Mode().Perm())
+	}
+}

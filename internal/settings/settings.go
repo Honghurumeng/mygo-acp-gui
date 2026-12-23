@@ -83,6 +83,23 @@ type Paths struct {
 // APIKey is stored only in the application's mode-0600 settings file.
 type OneOff = oneshot.Config
 
+// Subscriptions holds the API keys used by the sidebar's subscription panel.
+// They are optional and stored only in the mode-0600 settings file; an empty
+// field means that provider has no key configured.
+type Subscriptions struct {
+	OpenCodeGoKey  string `json:"openCodeGoKey,omitempty"`
+	CommandCodeKey string `json:"commandCodeKey,omitempty"`
+}
+
+// Normalize trims both keys. Validation of the key's characters happens in
+// the subscription panel, which reports the problem before saving.
+func (s Subscriptions) Normalize() Subscriptions {
+	return Subscriptions{
+		OpenCodeGoKey:  strings.TrimSpace(s.OpenCodeGoKey),
+		CommandCodeKey: strings.TrimSpace(s.CommandCodeKey),
+	}
+}
+
 // QuickMessage is one reusable prompt offered by the composer's quick message
 // button. Title is the short label the list shows; Text is inserted into the
 // message box at the caret.
@@ -277,6 +294,10 @@ type File struct {
 	// Webhook, when enabled, posts notification events to a Feishu custom bot.
 	// It is independent of the desktop switches above.
 	Webhook Webhook `json:"webhook,omitzero"`
+	// Subscriptions stores the optional OpenCode Go and Command Code API keys
+	// the sidebar's subscription panel queries. Nothing else is persisted:
+	// usage is fetched live and held in memory.
+	Subscriptions Subscriptions `json:"subscriptions,omitzero"`
 }
 
 // Store reads and writes one settings file. A nil Store or an empty path is
@@ -346,6 +367,7 @@ func (s *Store) Save(file File) error {
 	file.OneOff = file.OneOff.Normalize()
 	file.QuickMessages = sanitizeQuickMessages(file.QuickMessages)
 	file.Webhook = file.Webhook.Normalize()
+	file.Subscriptions = file.Subscriptions.Normalize()
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("settings: encode: %w", err)
@@ -425,8 +447,9 @@ type rawFile struct {
 	QuickMessages json.RawMessage `json:"quickMessages"`
 	// QuickMessageEditorHeight is the dragged message box height; zero in an
 	// older file keeps the built-in height.
-	QuickMessageEditorHeight float32  `json:"quickMessageEditorHeight"`
-	Webhook                  *Webhook `json:"webhook"`
+	QuickMessageEditorHeight float32        `json:"quickMessageEditorHeight"`
+	Webhook                  *Webhook       `json:"webhook"`
+	Subscriptions            *Subscriptions `json:"subscriptions"`
 }
 
 func decode(data []byte) (File, error) {
@@ -496,6 +519,9 @@ func decode(data []byte) (File, error) {
 			problems = append(problems, fmt.Errorf("settings: feishu webhook: %w", err))
 		}
 		file.Webhook = webhook
+	}
+	if raw.Subscriptions != nil {
+		file.Subscriptions = raw.Subscriptions.Normalize()
 	}
 	return file, errors.Join(problems...)
 }

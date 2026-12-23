@@ -85,6 +85,9 @@ var settingsIconSVG []byte
 //go:embed icons/chart-column.svg
 var chartColumnIconSVG []byte
 
+//go:embed icons/credit-card.svg
+var creditCardIconSVG []byte
+
 var (
 	chevronLeftIcon    = mui.MustParseSVG(chevronLeftIconSVG)
 	menuIcon           = mui.MustParseSVG(menuIconSVG)
@@ -111,4 +114,5 @@ var (
 	checkIcon          = mui.MustParseSVG(checkIconSVG)
 	settingsIcon       = mui.MustParseSVG(settingsIconSVG)
 	chartColumnIcon    = mui.MustParseSVG(chartColumnIconSVG)
+	creditCardIcon     = mui.MustParseSVG(creditCardIconSVG)
 )

@@ -31,6 +31,7 @@ import (
 	"github.com/reed/acp-gui/internal/oneshot"
 	"github.com/reed/acp-gui/internal/session"
 	"github.com/reed/acp-gui/internal/settings"
+	"github.com/reed/acp-gui/internal/subscriptions"
 	"github.com/reed/acp-gui/internal/terminal"
 	"github.com/reed/acp-gui/internal/updatecheck"
 	"github.com/reed/acp-gui/internal/usage"
@@ -88,6 +89,10 @@ type Options struct {
 	// uses updatecheck.Check against the npm registry; tests inject a fixed
 	// answer so discovery never reaches the network.
 	CheckUpdates func(context.Context, []updatecheck.Target) map[string]updatecheck.Result
+	// FetchSubscription queries one subscription provider with its API key.
+	// Nil uses subscriptions.Fetch; tests inject a fixed answer so the panel
+	// never reaches the network.
+	FetchSubscription func(context.Context, string, string) (subscriptions.Snapshot, error)
 	// LoadSubagentTranscript replays an OpenCode child session on the shared
 	// agent process. Nil uses (*session.Session).LoadChildTranscript; tests
 	// inject a deterministic result.
@@ -710,6 +715,17 @@ type App struct {
 	UsageGroupNotice   string
 	// UsageNotice is the last settings write problem, shown under the panel.
 	UsageNotice string
+	// Subscriptions holds the saved OpenCode Go and Command Code API keys;
+	// SubscriptionDrafts are the panel's editable inputs. Usage snapshots and
+	// notices are transient per-provider state held in memory only.
+	Subscriptions      settings.Subscriptions
+	SubscriptionDrafts settings.Subscriptions
+	SubscriptionOpen   bool
+	OpenCodeGoSub      subscriptionState
+	CommandCodeSub     subscriptionState
+	// fetchSubscription queries one provider's usage. Nil uses
+	// subscriptions.Fetch; tests replace it to stay offline.
+	fetchSubscription func(context.Context, string, string) (subscriptions.Snapshot, error)
 	// Archive/settings writes invalidate these caches, even when an existing
 	// turn is corrected without changing the number of entries. The series
 	// key also includes the local month/year boundary.
@@ -842,6 +858,10 @@ func New(opts Options) *App {
 	if a.oneOffRun == nil {
 		a.oneOffRun = oneshot.RunResult
 	}
+	a.fetchSubscription = opts.FetchSubscription
+	if a.fetchSubscription == nil {
+		a.fetchSubscription = subscriptions.Fetch
+	}
 	a.readClipboardImage = opts.ReadClipboardImage
 	if a.readClipboardImage == nil {
 		a.readClipboardImage = mygo.Clipboard.ReadImage
@@ -937,6 +957,8 @@ func (a *App) loadSettings(dataDir string, workspaceDefault bool) {
 	a.Webhook = file.Webhook.Normalize()
 	a.OneOff = file.OneOff.Normalize()
 	a.loadOneOffDraft()
+	a.Subscriptions = file.Subscriptions.Normalize()
+	a.SubscriptionDrafts = a.Subscriptions
 	a.QuickMessages = file.QuickMessages
 	a.QuickMessageEditorHeight = normalizeQuickMessageEditorHeight(file.QuickMessageEditorHeight)
 	for _, workspace := range file.Workspaces {
@@ -1199,6 +1221,7 @@ func (a *App) View(c *mui.Context) {
 	a.permissionDialog(c)
 	a.settingsDialog(c)
 	a.usageDialog(c)
+	a.subscriptionsDialog(c)
 	a.renameDialog(c)
 	a.forceStopDialog(c)
 	a.fileCreateDialog(c)
