@@ -505,3 +505,41 @@ func TestSubscriptionToneColorsByRemainingAllowance(t *testing.T) {
 		t.Fatalf("rate-limited tone = %+v, want Danger", got)
 	}
 }
+
+// The header rows mix text and icon buttons; a smaller label font made the
+// Settings and Back buttons shorter and lower than Refresh/Close beside them.
+func TestSubscriptionsHeaderButtonsShareHeightAndBaseline(t *testing.T) {
+	previous := i18n.Language()
+	t.Cleanup(func() { i18n.Set(previous) })
+	i18n.Set(i18n.English)
+	app, tt := newSubscriptionsApp(t)
+	for _, panel := range []struct {
+		name  string
+		open  func()
+		title string
+	}{
+		{"subscriptions", app.openSubscriptions, "Subscription settings"},
+		{"subscription settings", app.openSubscriptionSettings, "Back to subscriptions"},
+	} {
+		t.Run(panel.name, func(t *testing.T) {
+			panel.open()
+			tt.Frame()
+			first, ok := tt.Access(panel.title)
+			if !ok {
+				t.Fatalf("%s button missing; texts: %q", panel.title, tt.Texts())
+			}
+			for _, label := range []string{"Close"} {
+				close, ok := tt.Access(label)
+				if !ok {
+					t.Fatalf("%s button missing; texts: %q", label, tt.Texts())
+				}
+				if first.Bounds.H != close.Bounds.H || first.Bounds.Y != close.Bounds.Y {
+					t.Errorf("%s (%v) does not line up with %s (%v)", panel.title, first.Bounds, label, close.Bounds)
+				}
+			}
+			app.SubscriptionOpen = false
+			app.SubscriptionSettingsOpen = false
+			tt.Frame()
+		})
+	}
+}

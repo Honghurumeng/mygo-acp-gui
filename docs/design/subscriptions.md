@@ -110,7 +110,7 @@
   重新打开主面板时保留已有结果并立即后台刷新。
 - `internal/ui/app.go` 在 `View` 中调用 `subscriptionsDialog`；侧栏 `sidebarStatus` 的页脚按钮列保持
   `Settings` 在上、`Usage` 居中、`Subscriptions` 在下的顺序，三者共用 `sidebarFooterButton` 的
-  28 × 24 外观与无障碍标签。
+  26 × 26 正方形外观与无障碍标签。
 - 所有新增界面文案均通过 `T`/`Tf` 并提供 `zh-Hans.json` 翻译（见 [i18n.md](i18n.md)）。
 
 ## 测试

@@ -497,10 +497,11 @@ func (a *App) sidebarStatus(c *mui.Context) {
 }
 
 // sidebarFooterButton is one outlined quiet icon button of the sidebar's
-// footer. Padding includes its 1 DIP border in the original 28 × 24 footprint;
-// label remains both the tooltip and accessible name.
+// footer. It is a square 26 × 26 box (5 DIP padding plus the 1 DIP border on
+// every side of the 14 DIP icon); label remains both the tooltip and
+// accessible name.
 func (a *App) sidebarFooterButton(c *mui.Context, icon *mui.SVG, label string, action func()) {
-	b := buttonBase(c, label).Padding(4, 6).Radius(8).Shrink(0)
+	b := buttonBase(c, label).Padding(5, 5).Radius(8).Shrink(0)
 	styleQuietButton(c, b, c.Theme().Surface)
 	b.Label(label).Tooltip(label)
 	b.Children(func() {

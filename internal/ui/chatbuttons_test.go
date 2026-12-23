@@ -80,14 +80,12 @@ func TestChatButtonsSidebarFooterStatesAndFootprint(t *testing.T) {
 			mui.Column(c).Fill().Padding(16).Gap(2).AlignItems(mui.Start).Background(theme.Surface).Children(func() {
 				app.sidebarFooterButton(c, settingsIcon, "Settings", func() { settingsClicks++ })
 				app.sidebarFooterButton(c, chartColumnIcon, "Usage", func() { usageClicks++ })
-				buttonBase(c, "Old footer").Padding(5, 7).Children(func() { mui.Icon(c, settingsIcon).Size(14, 14) })
 			})
 		}, 140, 140)
-		original := buttonTestRect(t, tt, "Old footer")
 		for _, label := range []string{"Settings", "Usage"} {
 			chatButtonsTestStates(t, tt, label, func(state buttonState, r mui.Rect) {
-				if r.W != 28 || r.H != 24 || r.W != original.W || r.H != original.H {
-					t.Errorf("%s footprint %v, original %v; want 28 × 24", label, r, original)
+				if r.W != 26 || r.H != 26 {
+					t.Errorf("%s footprint %v; want 26 × 26 square", label, r)
 				}
 				colors := quietButtonColors(theme, theme.Surface, state, false)
 				chatButtonsTestColors(t, tt, r, colors, theme.Surface)

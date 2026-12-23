@@ -274,7 +274,7 @@ func (a *App) subscriptionsDialog(c *mui.Context) {
 				settings := quietButtonBase(c, T("Subscription settings")).Gap(4)
 				settings.Children(func() {
 					mui.Icon(c, settingsIcon).Size(13, 13)
-					mui.Text(c, T("Settings")).FontSize(11)
+					mui.Text(c, T("Settings"))
 				})
 				if settings.Clicked() {
 					a.openSubscriptionSettings()
@@ -361,7 +361,7 @@ func (a *App) subscriptionSettingsDialog(c *mui.Context) {
 			Height(min(float32(640), height-96)).Children(func() {
 			mui.Row(c).Gap(8).AlignItems(mui.Center).Shrink(0).Children(func() {
 				mui.Text(c, T("Subscription settings")).FontSize(18).Bold().Grow(1)
-				if quietButton(c, T("Back to subscriptions")).FontSize(11).Clicked() {
+				if quietButton(c, T("Back to subscriptions")).Clicked() {
 					a.SubscriptionSettingsOpen = false
 				}
 				if primaryButton(c, T("Close")).Clicked() {
