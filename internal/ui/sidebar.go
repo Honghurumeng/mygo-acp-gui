@@ -318,6 +318,9 @@ func (a *App) conversationRow(c *mui.Context, chat *Chat) {
 			}
 			agentBadge(c, chat.Agent.ID, 11)
 			mui.Text(c, chat.name()).FontSize(a.workspaceFont(11)).Grow(1).MinWidth(0).SingleLine()
+			if stamp := savedTimeLabel(a.chatActivityAt(chat)); stamp != "" {
+				mutedText(c, stamp, a.workspaceFont(8))
+			}
 		})
 		if button.Clicked() {
 			a.selectChat(chat)

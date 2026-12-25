@@ -329,7 +329,7 @@ func (a *App) savedSessionRow(c *mui.Context, item savedSession) {
 			mutedText(c, icon, a.workspaceFont(9))
 			agentBadge(c, item.AgentID, 10)
 			mui.Text(c, truncate(display, 60)).FontSize(a.workspaceFont(11)).Grow(1).SingleLine()
-			if stamp := savedTimeLabel(item.UpdatedAt); stamp != "" {
+			if stamp := savedUpdatedTimeLabel(item.UpdatedAt); stamp != "" {
 				mutedText(c, stamp, a.workspaceFont(8))
 			}
 		})
@@ -391,15 +391,23 @@ func savedSessionTitle(item savedSession) string {
 	return singleLine(title)
 }
 
-func savedTimeLabel(value string) string {
+func savedTimeLabel(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	local := at.Local()
+	now := time.Now()
+	if local.Year() == now.Year() && local.YearDay() == now.YearDay() {
+		return local.Format("15:04")
+	}
+	return local.Format(TS("1月2日", "Jan 2"))
+}
+
+// savedUpdatedTimeLabel formats an archived RFC3339 timestamp for the sidebar.
+func savedUpdatedTimeLabel(value string) string {
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		if parsed, err := time.Parse(layout, value); err == nil {
-			local := parsed.Local()
-			now := time.Now()
-			if local.Year() == now.Year() && local.YearDay() == now.YearDay() {
-				return local.Format("15:04")
-			}
-			return local.Format(TS("1月2日", "Jan 2"))
+			return savedTimeLabel(parsed)
 		}
 	}
 	return ""

@@ -14,6 +14,7 @@ import (
 	"github.com/reed/acp-gui/internal/acp"
 	"github.com/reed/acp-gui/internal/agent"
 	"github.com/reed/acp-gui/internal/archive"
+	"github.com/reed/acp-gui/internal/i18n"
 	"github.com/reed/acp-gui/internal/session"
 )
 
@@ -591,6 +592,50 @@ func TestWorkspaceRowsSortByLastActivity(t *testing.T) {
 		if got != id {
 			t.Fatalf("row %d = %q, want %q (rows=%+v)", i, got, id, rows)
 		}
+	}
+}
+
+func TestSidebarRowsShowLastActivityTime(t *testing.T) {
+	previous := i18n.Language()
+	t.Cleanup(func() { i18n.Set(previous) })
+	i18n.Set(i18n.English)
+	workspace := "/work/a"
+	at := time.Now().Add(-time.Minute)
+	stamp := at.Format("15:04")
+	chat := &Chat{
+		ID:        1,
+		Agent:     agent.LaunchSpec{ID: "pi"},
+		Workspace: workspace,
+		Title:     "Open chat",
+		createdAt: at,
+	}
+	saved := savedSession{
+		SessionSummary: acp.SessionSummary{
+			SessionID: "saved",
+			Cwd:       workspace,
+			Title:     "Saved chat",
+			UpdatedAt: at.UTC().Format(time.RFC3339Nano),
+		},
+		AgentID: "pi", Show: true, archived: true, workspace: workspace,
+	}
+	app := &App{Workspace: workspace, Workspaces: []string{workspace}, Chats: []*Chat{chat}}
+	tt := mui.NewTester(func(c *mui.Context) {
+		mui.Column(c).Children(func() {
+			app.conversationRow(c, chat)
+			app.savedSessionRow(c, saved)
+		})
+	}, 420, 300)
+	tt.Frame()
+	if got := countText(tt.Texts(), stamp); got != 2 {
+		t.Fatalf("activity time %q shown %d times, want 2 (open and saved rows); texts: %q", stamp, got, tt.Texts())
+	}
+
+	old := time.Date(2020, 3, 5, 12, 0, 0, 0, time.Local)
+	if got, want := savedUpdatedTimeLabel(old.Format(time.RFC3339)), old.Format(TS("1月2日", "Jan 2")); got != want {
+		t.Fatalf("old activity label = %q, want %q", got, want)
+	}
+	if got := savedUpdatedTimeLabel("not a timestamp"); got != "" {
+		t.Fatalf("invalid timestamp label = %q, want empty", got)
 	}
 }
 
